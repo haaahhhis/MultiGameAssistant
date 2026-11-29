@@ -10,7 +10,7 @@ import { AreaPermissions } from './AreaPermissions.tsx'
 
 const MODES: readonly { mode: PermissionMode; title: string; text: string }[] = [
   { mode: 'ask', title: '每次确认（推荐）', text: 'agent 的命令在沙箱里运行；安装陌生仓库、操作屏幕、沙箱外的命令、修改脚本文件等，都先问你。' },
-  { mode: 'full', title: '完全访问', text: '不用沙箱，所有需要确认的操作都自动允许，也可以修改脚本文件：agent 想改什么就改什么，不再问你。' },
+  { mode: 'full', title: '完全访问', text: '不用沙箱，所有需要确认的操作都自动允许，也可以修改脚本文件：agent 想改什么就改什么，不再问你。本软件自己的程序、数据和设置仍然不能改。' },
 ]
 
 /** 设置 → 权限: whether the agent asks before acting, and what full access allowed. */
@@ -33,7 +33,7 @@ export function PermissionsPage({ client }: { client: AdgClient }) {
     if (state?.mode === mode) return
     if (mode === 'full' && !await confirm({
       title: '打开「完全访问」？', icon: 'shield', confirmLabel: '打开', danger: true,
-      message: '打开后，agent 可以不经确认运行任何命令、修改或删除任何文件（包括脚本文件）、操作屏幕、安装软件。\n\n只在你信任当前模型、并且需要它自己完成整件事时打开。',
+      message: '打开后，agent 可以不经确认运行任何命令、修改或删除任何文件（包括脚本文件；本软件自己的程序、数据和设置除外）、操作屏幕、安装软件。\n\n只在你信任当前模型、并且需要它自己完成整件事时打开。',
     })) return
     setBusy(true)
     setError(null)
