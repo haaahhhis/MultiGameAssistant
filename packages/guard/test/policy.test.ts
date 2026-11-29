@@ -44,5 +44,5 @@ test('the app’s own files are refused with their own reason, wherever the app 
   const skill = join(APP_FILES_DIR, 'game-intel', 'skills', 'game-intel.md')
   const verdict = judgeCall({ toolName: 'edit', args: { file_path: skill } }, dirs, [])
   assert.equal(verdict?.scriptId, APP_FILES)
-  assert.match(denialReason(verdict!, '软件自带的文件'), /自带的文件.*skill_save/)
+  assert.match(denialReason(verdict!, '软件自带的文件'), /程序文件.*skill_save/)
 })
