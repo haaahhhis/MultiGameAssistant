@@ -182,8 +182,8 @@ export function SkillsPage({ client, arg }: PageProps) {
   }
   /**
    * 技能 by script: one for scripts under each of them, one for games alone under each game, one for
-   * neither under 通用. A script goes next to its game (the game page's order), scripts before the
-   * game's own skills; scripts of no known game after them, 通用 last.
+   * neither under 通用. By kind: every script first, then every game, 通用 last; inside each, in the
+   * game page's order (a script by the game it plays; one of no known game after them), then by name.
    */
   const byScript = (rows: readonly Entry[]): Group[] => {
     const groups = new Map<string, Group & { game?: string | undefined; order: number }>()
@@ -202,7 +202,7 @@ export function SkillsPage({ client, arg }: PageProps) {
       }
       if (places.length === 0) put(GENERAL, () => ({ id: GENERAL, name: '通用', icon: 'layers', items: [], order: 2 }), e)
     }
-    return [...groups.values()].sort((a, b) => Number(a.id === GENERAL) - Number(b.id === GENERAL) || rank(a.game) - rank(b.game) || a.order - b.order || a.name.localeCompare(b.name))
+    return [...groups.values()].sort((a, b) => a.order - b.order || rank(a.game) - rank(b.game) || a.name.localeCompare(b.name))
   }
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => entries.filter(e => {
