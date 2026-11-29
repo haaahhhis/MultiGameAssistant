@@ -29,6 +29,12 @@ routines:
     name: 异相仲裁
     period: event
     events: ['^异相仲裁']
+# Its builds in the emulator.
+android:
+  packages:
+    - { package: com.miHoYo.hkrpg, client: 官服 }
+    - { package: com.miHoYo.hkrpg.bilibili, client: B服 }
+    - { package: com.HoYoverse.hkrpgoversea, client: 国际服 }
 screen:
   target: window
   window: 崩坏：星穹铁道

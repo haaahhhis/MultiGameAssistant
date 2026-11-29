@@ -126,7 +126,7 @@ const TOOLS = [
   'script_env_check', 'script_env_fix', 'script_help', 'script_import', 'script_install', 'script_list', 'script_profiles', 'script_releases', 'script_remove',
   'script_rollback', 'script_run', 'script_run_log', 'script_runs', 'script_search', 'script_settings', 'script_setup_run', 'script_stop', 'script_tasks', 'script_update',
   'pack_propose', 'pack_reviewed', 'skill_focus', 'skill_save', 'skill_hub_install', 'skill_hub_list',
-  'emulator_configure', 'emulator_install', 'emulator_start', 'emulator_status', 'emulator_stop',
+  'emulator_apps', 'emulator_configure', 'emulator_install', 'emulator_start', 'emulator_status', 'emulator_stop',
   'game_launch', 'game_locate', 'game_path_set', 'intervention_done', 'monitor_incidents', 'monitor_stall_check', 'monitor_stall_set',
 ]
 

@@ -8,6 +8,10 @@ aliases: [终末地, Endfield]
 scripts: [maaend]
 timezone: Asia/Shanghai
 dailyReset: '04:00'
+# Its build in the emulator (the MaaEnd pack's game.android.package).
+android:
+  packages:
+    - { package: com.hypergryph.endfield, client: 官服 }
 screen:
   target: window
 sources:

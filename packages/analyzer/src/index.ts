@@ -19,8 +19,9 @@ import type {} from '@deepseek-ai/dsh-skill'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval/types'
 import type {} from '@adg/gateway'
+import type {} from '@adg/runner'
 import { discoverMcp, discoverSkills, mcpEndpoints } from '@adg/script-registry'
-import { guideIssues, MANIFEST_FILE, parseManifest, SKILL_FILE, strayKeys } from '@adg/pack-schema'
+import { guideIssues, MANIFEST_FILE, parseManifest, SKILL_FILE, strayKeys, type ScriptManifest } from '@adg/pack-schema'
 import { BUILTIN_PACK_VERSION, PACKS_CAPABILITY, ScriptId, type PackDraft, type PackVersion, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
 import { analyzeDir } from './analyze.ts'
@@ -64,6 +65,37 @@ export class AdgAnalyzer extends Service {
         log.warn(`pack ${packId} saved but could not attach it to ${scriptId}: ${problem}`)
         return problem
       }
+    }
+
+    /**
+     * The game's app in the emulator, for a pack with emulator tasks: looked
+     * up when the emulator is already up (it is not started for this), and the
+     * user's build kept for the script when there is exactly one.
+     */
+    const android = async (scriptId: string, manifest: ScriptManifest): Promise<AndroidCheck | undefined> => {
+      if (!manifest.tasks.some(t => t.resources.input === 'adb')) return undefined
+      const runner = ctx.get('adgRunner')?.runner
+      const emulators = ctx.get('adgEmulators')
+      if (runner === undefined || emulators?.findApps === undefined) return undefined
+      const game = manifest.game
+      const names = game?.name === undefined ? [] : [game.name]
+      const packages = game?.android?.package === undefined ? [] : [{ package: game.android.package, source: '脚本包写的包名' }]
+      if (names.length === 0 && packages.length === 0) return { note: '脚本包没写 game.name，查不了模拟器里装的是哪个游戏' }
+      let found
+      try {
+        found = await emulators.findApps({ packages, names }, AbortSignal.timeout(120_000), undefined, { start: false })
+      } catch (error) {
+        return { note: `没查模拟器里的游戏（${error instanceof Error ? error.message : String(error)}）；模拟器开着时用 emulator_apps 查` }
+      }
+      const candidates = found.candidates.map(c => ({ package: c.package, ...(c.label === undefined ? {} : { label: c.label }), ...(c.client === undefined ? {} : { client: c.client }), reason: c.reason }))
+      const saved = (await runner.launch.get(scriptId)).androidPackage
+      const only = found.candidates.length === 1 && found.candidates[0]!.score >= 80 ? found.candidates[0]! : undefined
+      // The pack's own package needs no setting of the script's: a later pack update still applies.
+      if (saved === undefined && only !== undefined && only.package !== game?.android?.package) {
+        await runner.launch.set(scriptId, { androidPackage: only.package })
+        return { device: found.device, candidates, saved_for_script: only.package }
+      }
+      return { device: found.device, candidates, ...(saved === undefined ? {} : { script_has: saved }) }
     }
 
     // ── skills ──
@@ -110,7 +142,7 @@ export class AdgAnalyzer extends Service {
     ctx.inject(['adgGateway'], gateway => gateway.adgGateway.agentPart('adg-analyzer tools', agent => {
       const registered: Array<() => void> = []
       // 设置 → 权限 decides per area (the gateway's guardTool).
-      for (const tool of analyzerTools({ library, drafts, approve, ready: scripts.ready, changed, use })) registered.push(agent.tools.register({ ...tool, execute: async (args, exec) => { await ctx.get('adgGateway')?.guardTool(exec); return tool.execute(args, exec) } }))
+      for (const tool of analyzerTools({ library, drafts, approve, ready: scripts.ready, changed, use, android })) registered.push(agent.tools.register({ ...tool, execute: async (args, exec) => { await ctx.get('adgGateway')?.guardTool(exec); return tool.execute(args, exec) } }))
       return () => { for (const dispose of registered) dispose() }
     }))
 
@@ -194,6 +226,35 @@ interface ToolDeps {
   readonly changed: (packId?: string) => void
   /** Make a saved pack its script's (reload the packs, attach it). @returns why it could not, if so. */
   readonly use: (packId: string, scriptId: string) => Promise<string | undefined>
+  /** The game's app in the emulator for a pack with emulator tasks (see the constructor). */
+  readonly android?: (scriptId: string, manifest: ScriptManifest) => Promise<AndroidCheck | undefined>
+}
+
+/** What pack_propose found of the game in the emulator. */
+export interface AndroidCheck {
+  readonly device?: string
+  readonly candidates?: ReadonlyArray<{ package: string; label?: string; client?: string; reason: string }>
+  /** Saved as the script's package (the user's build, not the pack's). */
+  readonly saved_for_script?: string
+  /** The script's package saved before. */
+  readonly script_has?: string
+  readonly note?: string
+}
+
+/** What the agent does next about the package, after pack_propose. */
+export function androidNext(manifest: ScriptManifest, check: AndroidCheck | undefined): string {
+  if (check === undefined) return ''
+  const own = manifest.game?.android?.package
+  const list = (check.candidates ?? []).map(c => `${c.label ?? c.package}${c.client === undefined ? '' : `（${c.client}）`} ${c.package}`).join('、')
+  const parts: string[] = []
+  if (own === undefined) {
+    parts.push(list === ''
+      ? `这个脚本有模拟器任务，但 game.android.package 没写：${check.note ?? '模拟器里没找到这个游戏'}。查到包名后写进 game.android.package（写官服的），再 pack_propose 一次`
+      : `这个脚本有模拟器任务，但 game.android.package 没写：模拟器里装的是 ${list}。把官服的包名写进 game.android.package（只装了渠道服时写它本身），再 pack_propose 一次`)
+  }
+  if (check.saved_for_script !== undefined) parts.push(`已把模拟器里装的 ${check.saved_for_script} 存为这个脚本的游戏包名（脚本页「启动游戏」里能看到），告诉用户`)
+  else if ((check.candidates?.length ?? 0) > 1 && check.script_has === undefined) parts.push(`模拟器里装了好几个版本（${list}）：问用户玩哪个，用 game_path_set 的 android_package 存给这个脚本`)
+  return parts.length === 0 ? '' : `${parts.join('；')}。`
 }
 
 function analyzerTools(deps: ToolDeps): ToolDefinition[] {
@@ -367,11 +428,14 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         }, a.manifest, a.skill)
         const problem = await deps.use(a.pack_id, a.script_id)
         deps.changed(a.pack_id)
+        // Emulator tasks: which app in the emulator is the game (the platform starts and closes it, the game page shows its icon).
+        const android = problem === undefined ? await deps.android?.(a.script_id, manifest).catch(() => undefined) : undefined
         return {
           ok: true, pack_id: a.pack_id, tasks: saved.tasks, in_use: problem === undefined, replaced: saved.replaced,
           ...(problem === undefined ? {} : { problem }),
+          ...(android === undefined ? {} : { android }),
           next: problem === undefined
-            ? `脚本包已经保存并生效${saved.replaced ? '（之前的版本留在历史里）' : ''}，不用用户确认。回复里告诉用户改了什么、依据了哪些文档、哪些还待确认。`
+            ? `脚本包已经保存并生效${saved.replaced ? '（之前的版本留在历史里）' : ''}，不用用户确认。${androidNext(manifest, android)}回复里告诉用户改了什么、依据了哪些文档、哪些还待确认。`
             : `脚本包已经保存，但没能接到脚本 ${a.script_id} 上：${problem}。把这个原因告诉用户。`,
         }
       },

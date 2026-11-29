@@ -209,3 +209,21 @@ test('SKILL.md frontmatter becomes a skill registration', () => {
   assert.equal(parseSkill('---\nname: x\n---\nbody', 'x'), undefined, 'a description is required')
   assert.equal(parseSkill('no frontmatter', 'x'), undefined)
 })
+
+test('after pack_propose the agent is told what is missing of the game in the emulator', async () => {
+  const { androidNext } = await import('../src/index.ts')
+  const { parseManifest } = await import('@adg/pack-schema')
+  const yaml = (pkg: string) => `id: fake\nname: Fake\nfamily: cli\nsource: { homepage: 'https://example.com' }\nlaunch: { exe: fake.exe }\ngame:\n  name: 明日方舟\n${pkg}tasks:\n  - { id: daily, title: 日常, resources: { input: adb } }\n`
+  const without = parseManifest(yaml(''))
+  const withPkg = parseManifest(yaml('  android: { package: com.hypergryph.arknights }\n'))
+  const two = { device: 'MuMu 0', candidates: [
+    { package: 'com.hypergryph.arknights', label: '明日方舟', client: '官服', reason: 'x' },
+    { package: 'com.hypergryph.arknights.bilibili', label: '明日方舟', client: 'B服', reason: 'y' },
+  ] }
+  assert.equal(androidNext(withPkg, undefined), '')
+  assert.match(androidNext(without, two), /game\.android\.package 没写：模拟器里装的是 明日方舟（官服） com\.hypergryph\.arknights、明日方舟（B服）/)
+  assert.match(androidNext(without, two), /问用户玩哪个，用 game_path_set 的 android_package 存/)
+  assert.match(androidNext(withPkg, { device: 'MuMu 0', candidates: [two.candidates[1]!], saved_for_script: 'com.hypergryph.arknights.bilibili' }), /^已把模拟器里装的 com\.hypergryph\.arknights\.bilibili 存为这个脚本的游戏包名/)
+  assert.match(androidNext(without, { note: '没查模拟器里的游戏（模拟器没有运行）；模拟器开着时用 emulator_apps 查' }), /game\.android\.package 没写：没查模拟器里的游戏（模拟器没有运行）/)
+  assert.equal(androidNext(withPkg, { device: 'MuMu 0', candidates: two.candidates, script_has: 'com.hypergryph.arknights' }), '')
+})

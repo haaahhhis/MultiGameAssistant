@@ -19,14 +19,17 @@ import type {} from '@adg/gateway'
 import type {} from '@adg/runner'
 import type {} from '@adg/script-registry'
 import { download, runElevated, type EnvChecker } from '@adg/installer'
-import { EMULATORS_CAPABILITY, EmulatorSettings, type EmulatorProvider, type RequestParams } from '@adg/protocol'
+import { EMULATORS_CAPABILITY, EmulatorSettings, type AndroidAppCandidate, type EmulatorProvider, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
-import { findMuMu, type Found } from './detect.ts'
+import { DeviceApps, eachLimited, rankApps, type AppHints, type ExecBuffer, type InstalledApp } from './apps.ts'
+import { findMuMu, findRunningEmulators, type Found, type RunningEmulator } from './detect.ts'
 import { MuMuManager, type Exec } from './mumu.ts'
 import { writeFileAtomic } from '@adg/protocol/node'
 
 export { MuMuManager, defaultMumuPort, parsePolluted, type Exec } from './mumu.ts'
-export { findMuMu, type Found } from './detect.ts'
+export { findMuMu, findRunningEmulators, EMULATOR_PROCESSES, type Found, type RunningEmulator } from './detect.ts'
+export { DeviceApps, parsePackageList, rankApps, type AppHints, type ExecBuffer, type InstalledApp } from './apps.ts'
+export { parseXml, pickIconFile, pickLabel, readApkInfo, ResourceTable, Zip, type ApkInfo, type RandomAccess } from './apk.ts'
 
 // ctx.adgEmulators is declared by @adg/runner as its EmulatorBridge; this service implements it.
 
@@ -36,7 +39,7 @@ const DEFAULTS: EmulatorSettings = { instance: 0, autoStart: true, bootTimeoutSe
 const INSTALLER_HOSTS = /(^|\.)(163\.com|netease\.com|126\.net|127\.net|nosdn\.127\.net)$/i
 
 const ConfigSchema = z.object({
-  /** Settings file and nothing else: `<dataDir>/emulators.json`. */
+  /** Settings: `<dataDir>/emulators.json`; apps' names and icons read from the emulator: `<dataDir>/android-apps/`. */
   dataDir: z.string().min(1),
   /** Where installers are downloaded: `<sharedDir>/downloads`. */
   sharedDir: z.string().min(1),
@@ -49,9 +52,6 @@ export const systemExec: Exec = (file, args, options = {}) => new Promise(resolv
     resolve({ code: typeof error?.code === 'number' ? error.code : error === null ? 0 : 1, stdout, stderr })
   })
 })
-
-/** Like {@link Exec} for programs that print binary data (`adb exec-out screencap`). */
-export type ExecBuffer = (file: string, args: readonly string[], options?: { timeoutMs?: number }) => Promise<{ code: number; stdout: Buffer; stderr: string } | undefined>
 
 export const systemExecBuffer: ExecBuffer = (file, args, options = {}) => new Promise(resolve => {
   execFile(file, [...args], { windowsHide: true, timeout: options.timeoutMs ?? 30_000, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
@@ -69,6 +69,12 @@ export class AdgEmulators extends Service {
   private readonly execBuffer: ExecBuffer
   private settings: EmulatorSettings = DEFAULTS
   private found: Found[] | undefined
+  /** Emulators running a moment ago (MAA's process table), for their adb.exe. */
+  private running: { at: number; list: Promise<RunningEmulator[]> } | undefined
+  /** Installed apps, their names and icons (apps.ts). */
+  private readonly apps: DeviceApps
+  /** Packages whose icon could not be read just now: not asked of the device again for a while. */
+  private readonly iconMisses = new Map<string, number>()
   readonly ready: Promise<void>
 
   constructor(ctx: Context, config: Config, exec: Exec = systemExec, execBuffer: ExecBuffer = systemExecBuffer) {
@@ -78,6 +84,7 @@ export class AdgEmulators extends Service {
     this.sharedDir = spec.sharedDir
     this.exec = exec
     this.execBuffer = execBuffer
+    this.apps = new DeviceApps(join(spec.dataDir, 'android-apps'), exec, execBuffer)
     this.ready = this.load()
     const log = ctx.logger('adg-emulators')
 
@@ -298,7 +305,10 @@ export class AdgEmulators extends Service {
     return path === undefined ? undefined : new MuMuManager(path, this.exec)
   }
 
-  /** adb.exe: the configured one, else MuMu's own next to MuMuManager.exe, else `adb` on PATH. */
+  /**
+   * adb.exe: the configured one, else MuMu's own next to MuMuManager.exe,
+   * else the one a running emulator ships (found as MAA finds it), else `adb` on PATH.
+   */
   private async adb(): Promise<string> {
     if (this.settings.adbPath !== undefined) return this.settings.adbPath
     const manager = this.settings.mumuManager ?? (await this.detected())[0]?.manager
@@ -306,7 +316,100 @@ export class AdgEmulators extends Service {
       const sibling = join(dirname(manager), 'adb.exe')
       if (await access(sibling).then(() => true, () => false)) return sibling
     }
+    if (process.platform === 'win32') {
+      if (this.running === undefined || Date.now() - this.running.at > 60_000) this.running = { at: Date.now(), list: findRunningEmulators(this.exec).catch(() => []) }
+      const running = (await this.running.list)[0]
+      if (running !== undefined) return running.adb
+    }
     return 'adb'
+  }
+
+  /** `adb connect` a host:port address that does not answer yet (an emulator's address needs it once per adb server). */
+  private async connect(adb: string, address: string): Promise<void> {
+    const state = await this.exec(adb, ['-s', address, 'get-state'], { timeoutMs: 10_000 })
+    if (state === undefined) throw new Error(`找不到 adb（${adb}）。可以在「设置 → 模拟器」填写 adb.exe 的位置`)
+    if (state.stdout.trim() === 'device') return
+    if (!/^[\w.-]+:\d+$/.test(address)) throw new Error(`设备 ${address} 没有连接：${(state.stderr || state.stdout).trim()}`)
+    const connected = await this.exec(adb, ['connect', address], { timeoutMs: 20_000 })
+    if (connected === undefined || !/connected to|already connected/i.test(connected.stdout)) {
+      throw new Error(`连不上模拟器 ${address}：${((connected?.stdout ?? '') + (connected?.stderr ?? '')).trim() || '没有输出'}`)
+    }
+  }
+
+  // ── apps in the emulator ──────────────────────────────────────────────
+
+  /**
+   * The installed apps that are the game the hints describe, best first, with
+   * their names and icons. Starts the emulator tasks use when it is not up
+   * (as a run would). Every app's name is read once (from its APK) and kept,
+   * so a game known only by its name is found too.
+   */
+  async findApps(hints: AppHints, signal: AbortSignal, onStatus: (text: string) => void = () => {}, options: { start?: boolean } = {}): Promise<{ device: string; installed: number; candidates: AndroidAppCandidate[] }> {
+    // start: false — only an emulator already up (saving a pack does not boot one).
+    let target: { address: string; label: string }
+    if (options.start === false) {
+      await this.ready
+      const address = await this.upAddress()
+      if (address === undefined) throw new Error('模拟器没有运行')
+      target = { address, label: this.settings.manualAddress === undefined ? `MuMu ${this.settings.instance}` : '手动配置的 ADB 地址' }
+    } else {
+      target = await this.prepare({ signal, onStatus })
+    }
+    const adb = await this.adb()
+    await this.connect(adb, target.address)
+    onStatus('读取模拟器里装的应用')
+    const listed = await this.apps.list(adb, target.address)
+    const read = new Map<string, { label?: string | undefined; icon?: { mediaType: string; data: string } | undefined }>()
+    await eachLimited(listed, 4, async app => {
+      if (signal.aborted) return
+      const info = await this.apps.info(adb, target.address, app).catch(() => undefined)
+      if (info !== undefined) read.set(app.package, info)
+    })
+    const apps: InstalledApp[] = listed.map(a => {
+      const label = read.get(a.package)?.label
+      return label === undefined ? a : { ...a, label }
+    })
+    const candidates = rankApps(apps, hints).slice(0, 8).map(c => {
+      this.iconMisses.delete(c.package)
+      const icon = read.get(c.package)?.icon
+      return icon === undefined ? c : { ...c, icon }
+    })
+    return { device: target.label, installed: listed.length, candidates }
+  }
+
+  /**
+   * An app's name and icon as last read. `live`: when none was kept, read it
+   * now if the emulator tasks use is already up (it is never started for this).
+   */
+  async appInfo(pkg: string, live = false): Promise<{ label?: string | undefined; icon?: { mediaType: string; data: string } | undefined } | undefined> {
+    await this.ready
+    const cached = await this.apps.cached(pkg)
+    if (cached !== undefined || !live) return cached
+    const missed = this.iconMisses.get(pkg)
+    if (missed !== undefined && Date.now() - missed < 5 * 60_000) return undefined
+    this.iconMisses.set(pkg, Date.now())
+    try {
+      const address = await this.upAddress()
+      if (address === undefined) return undefined
+      const adb = await this.adb()
+      await this.connect(adb, address)
+      const app = await this.apps.find(adb, address, pkg)
+      const info = app === undefined ? undefined : await this.apps.info(adb, address, app)
+      if (info !== undefined) this.iconMisses.delete(pkg)
+      return info
+    } catch {
+      return undefined
+    }
+  }
+
+  /** The address tasks use when that emulator is running now; undefined when it is not (or is not known). */
+  private async upAddress(): Promise<string | undefined> {
+    if (this.settings.manualAddress !== undefined) return this.settings.manualAddress
+    const mumu = await this.manager()
+    if (mumu === undefined) return undefined
+    const current = await mumu.instance(this.settings.instance).catch(() => undefined)
+    if (current?.ready !== true) return undefined
+    return current.adb ?? (await mumu.adbAddress(this.settings.instance).catch(() => undefined))
   }
 
   private async detected(): Promise<Found[]> {
@@ -355,6 +458,23 @@ export class AdgEmulators extends Service {
         timeoutMs: 15 * 60_000,
         title: '启动模拟器',
         execute: async (a, signal) => this.prepare({ index: optionalIndex(a['index']), signal, onStatus: () => {} }),
+      }),
+      tool({
+        name: 'emulator_apps',
+        description: '在任务用的模拟器里找某个游戏的安卓包名：读出装了哪些应用（pm list packages -3）和每个应用自己的名字，按已知包名、同一包名的其他版本（B服、渠道服）和应用名排序。写脚本包的 game.android.package 或回答「包名是什么」时用，不要猜包名。模拟器没开时会先启动它。',
+        properties: {
+          name: { type: 'string', description: '游戏名（也可以是别名），和应用名比较。' },
+          packages: { type: 'array', items: { type: 'string' }, description: '已知或猜测的包名，例如 ["com.hypergryph.arknights"]；它的其他版本也会找出来。' },
+        },
+        timeoutMs: 15 * 60_000,
+        title: '查找模拟器里的游戏',
+        execute: async (a, signal) => {
+          const names = typeof a['name'] === 'string' && a['name'].trim() !== '' ? [a['name'].trim()] : []
+          const packages = Array.isArray(a['packages']) ? a['packages'].filter((p): p is string => typeof p === 'string').map(p => ({ package: p.trim(), source: '你给的包名' })) : []
+          const found = await this.findApps({ packages, names }, signal)
+          // Icons are for the page, not the model.
+          return { ...found, candidates: found.candidates.map(({ icon: _icon, ...c }) => c) }
+        },
       }),
       tool({
         name: 'emulator_stop',

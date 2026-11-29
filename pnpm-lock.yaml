@@ -274,6 +274,9 @@ importers:
       '@adg/gateway':
         specifier: workspace:*
         version: link:../gateway
+      '@adg/runner':
+        specifier: workspace:*
+        version: link:../runner
       '@adg/script-registry':
         specifier: workspace:*
         version: link:../script-registry

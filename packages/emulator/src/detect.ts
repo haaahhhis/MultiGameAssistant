@@ -79,3 +79,47 @@ function defaultRoots(): string[] {
   const programFiles = [process.env['ProgramFiles'] ?? 'C:\\Program Files', 'D:\\Program Files', 'E:\\Program Files']
   return programFiles.flatMap(base => [join(base, 'Netease', 'MuMu Player 12'), join(base, 'Netease', 'MuMuPlayer-12.0'), join(base, 'Netease', 'MuMuPlayer'), join(base, 'Netease', 'MuMu')])
 }
+
+/**
+ * Emulators by their running process, and the adb.exe each ships, as MAA
+ * finds them (MaaWpfGui/Helper/WinAdapter.cs: `_emulatorIdDict`,
+ * `_adbRelativePathDict`): for an emulator other than MuMu, or a MuMu this
+ * did not find installed, adb is the emulator's own.
+ */
+const MUMU_ADB = ['../../../nx_main/adb.exe', '../vmonitor/bin/adb_server.exe', '../../MuMu/emulator/nemu/vmonitor/bin/adb_server.exe', 'adb.exe']
+
+/** Relative to the process's folder (forward slashes: path.join makes them Windows ones). */
+export const EMULATOR_PROCESSES: ReadonlyArray<{ readonly process: string; readonly name: string; readonly adb: readonly string[] }> = [
+  { process: 'HD-Player', name: 'BlueStacks', adb: ['HD-Adb.exe', 'Engine/ProgramFiles/HD-Adb.exe'] },
+  { process: 'dnplayer', name: '雷电模拟器', adb: ['adb.exe'] },
+  { process: 'Nox', name: '夜神模拟器', adb: ['nox_adb.exe'] },
+  { process: 'MuMuPlayer', name: 'MuMu 模拟器', adb: MUMU_ADB },
+  { process: 'MuMuNxDevice', name: 'MuMu 模拟器', adb: MUMU_ADB },
+  { process: 'MEmu', name: '逍遥模拟器', adb: ['adb.exe'] },
+]
+
+export interface RunningEmulator {
+  readonly name: string
+  readonly exe: string
+  readonly adb: string
+}
+
+/** Running emulators whose adb.exe was found next to them. */
+export async function findRunningEmulators(exec: Exec): Promise<RunningEmulator[]> {
+  const names = EMULATOR_PROCESSES.map(e => `'${e.process}'`).join(',')
+  const query = `Get-Process -Name ${names} -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object Name, Path | ConvertTo-Json -Compress`
+  const result = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { timeoutMs: 20_000 })
+  if (result?.code !== 0 || result.stdout.trim() === '') return []
+  let parsed: unknown
+  try { parsed = JSON.parse(result.stdout) } catch { return [] }
+  const out: RunningEmulator[] = []
+  for (const p of (Array.isArray(parsed) ? parsed : [parsed]) as Array<{ Name?: string; Path?: string }>) {
+    const known = EMULATOR_PROCESSES.find(e => e.process.toLowerCase() === p.Name?.toLowerCase())
+    if (known === undefined || p.Path === undefined || out.some(o => o.exe === p.Path)) continue
+    for (const relative of known.adb) {
+      const adb = join(dirname(p.Path), relative)
+      if (await stat(adb).then(s => s.isFile(), () => false)) { out.push({ name: known.name, exe: p.Path, adb }); break }
+    }
+  }
+  return out
+}

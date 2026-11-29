@@ -22,6 +22,16 @@ routines:
     period: event
     description: 赛季化的常驻玩法，每个赛季打一遍、换完功勋奖励
     events: ['卫戍协议']
+# Its builds in the emulator, as MAA's resource/config.json `packageName` lists them
+# (the client types of MAA's 游戏设置 → 客户端类型).
+android:
+  packages:
+    - { package: com.hypergryph.arknights, client: 官服 }
+    - { package: com.hypergryph.arknights.bilibili, client: B服 }
+    - { package: com.YoStarEN.Arknights, client: 国际服（YoStar EN） }
+    - { package: com.YoStarJP.Arknights, client: 日服（YoStar JP） }
+    - { package: com.YoStarKR.Arknights, client: 韩服（YoStar KR） }
+    - { package: tw.txwy.and.arknights, client: 台服（txwy） }
 screen:
   target: emulator
 sources:

@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import { MirrorSearchItem } from './scripts.ts'
 import { ClockTime } from './pipelines.ts'
+import { AndroidAppCandidate } from './emulators.ts'
 
 export const GAMES_CAPABILITY = 'games'
 
@@ -350,12 +351,37 @@ export const GamesRequests = {
   },
   /**
    * The game program's own icon (its .exe, as Explorer shows it), for the game's avatar: the program a script that plays
-   * it starts (启动游戏), else where 自动查找 finds it. No `icon`: no PC program known (a phone game), or not on Windows.
+   * it starts (启动游戏), else where 自动查找 finds it; else (first, for a game played in the emulator) its app's icon in the
+   * emulator, as read from the APK there (games/android/locate, or now when the emulator is up). No `icon`: neither is known.
    */
   'games/icon': {
     capability: GAMES_CAPABILITY,
     params: z.object({ game: z.string().min(1) }),
     result: z.object({ icon: z.object({ mediaType: z.string(), data: z.string() }).optional() }),
+  },
+  /**
+   * Which app in the emulator is the game a script plays (启动游戏 on the script
+   * page): its installed apps matched against the game's known packages (one
+   * per client, like MAA's 客户端类型), other builds of them, and the apps' own
+   * names. Starts the emulator the script's tasks use when it is not running.
+   * The icons found are kept for the game's avatar.
+   */
+  'games/android/locate': {
+    capability: GAMES_CAPABILITY,
+    params: z.object({ scriptId: z.string().min(1) }),
+    result: z.object({
+      /** The emulator looked in, for people. */
+      device: z.string(),
+      /** Third-party apps installed there. */
+      installed: z.number().int(),
+      candidates: z.array(AndroidAppCandidate),
+    }),
+  },
+  /** A saved Android package's name and icon (as last read from the emulator), for the script page; none when never read. */
+  'games/android/app': {
+    capability: GAMES_CAPABILITY,
+    params: z.object({ package: z.string().min(1) }),
+    result: z.object({ label: z.string().optional(), icon: z.object({ mediaType: z.string(), data: z.string() }).optional() }),
   },
   /**
    * Put a game on the game page by its name, whatever is known about it: one

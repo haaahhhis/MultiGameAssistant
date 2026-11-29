@@ -325,6 +325,17 @@ export class AdgGameIntel extends Service {
             const icon = await this.icon((params as RequestParams<'games/icon'>).game, call.signal)
             return icon === null ? {} : { icon }
           },
+          'games/android/locate': async (params, call) => {
+            await this.ready
+            const found = await this.locateAndroid((params as RequestParams<'games/android/locate'>).scriptId, call.signal)
+            // The icons read are kept: the game page's avatars may have one now.
+            changed()
+            return found
+          },
+          'games/android/app': async params => {
+            const info = await ctx.get('adgEmulators')?.appInfo?.((params as RequestParams<'games/android/app'>).package, false)
+            return { ...(info?.label === undefined ? {} : { label: info.label }), ...(info?.icon === undefined ? {} : { icon: info.icon }) }
+          },
           'games/image': async params => {
             await this.ready
             return this.picture((params as RequestParams<'games/image'>).url)
@@ -720,8 +731,17 @@ export class AdgGameIntel extends Service {
     return { items: items.filter(i => mine.has(i.rid)), from }
   }
 
-  /** A game's program icon, for its avatar; null when it has no PC program this app knows of. */
+  /**
+   * A game's icon, for its avatar: its PC program's, else its app's in the
+   * emulator (a game played there first: `screen.target: emulator`); null when neither is known.
+   */
   private async icon(gameId: string, signal: AbortSignal): Promise<{ mediaType: string; data: string } | null> {
+    const phoneFirst = this.games.find(g => g.manifest.id === gameId)?.manifest.screen?.target === 'emulator'
+    if (phoneFirst) return (await this.androidIcon(gameId)) ?? this.pcIcon(gameId, signal)
+    return (await this.pcIcon(gameId, signal)) ?? this.androidIcon(gameId)
+  }
+
+  private async pcIcon(gameId: string, signal: AbortSignal): Promise<{ mediaType: string; data: string } | null> {
     const program = await this.program(gameId)
     if (program === undefined) return null
     try {
@@ -730,6 +750,71 @@ export class AdgGameIntel extends Service {
       this.log.warn(`games: no icon for ${gameId} (${program}): ${e instanceof Error ? e.message : String(e)}`)
       return null
     }
+  }
+
+  /**
+   * The icon of the game's app in the emulator: one read before (on the
+   * script page's 在模拟器里查找, or earlier here), else read now when the
+   * emulator is already up; it is never started for an icon.
+   */
+  private async androidIcon(gameId: string): Promise<{ mediaType: string; data: string } | null> {
+    const emulators = this.ctx.get('adgEmulators')
+    if (emulators?.appInfo === undefined) return null
+    const packages = await this.androidPackages(gameId)
+    for (const pkg of packages) {
+      const icon = (await emulators.appInfo(pkg, false).catch(() => undefined))?.icon
+      if (icon !== undefined) return icon
+    }
+    for (const pkg of packages.slice(0, 6)) {
+      const icon = (await emulators.appInfo(pkg, true).catch(() => undefined))?.icon
+      if (icon !== undefined) return icon
+    }
+    return null
+  }
+
+  /** A game's Android packages: what its scripts start (saved on the script page, or their packs'), then the game pack's builds. */
+  private async androidPackages(gameId: string): Promise<string[]> {
+    const runner = this.ctx.get('adgRunner')?.runner
+    const library = this.ctx.get('adgScripts')?.library
+    const out: string[] = []
+    const add = (pkg: string | undefined) => { if (pkg !== undefined && !out.includes(pkg)) out.push(pkg) }
+    const scripts = this.scriptsOf(gameId)
+    for (const id of scripts) add((await runner?.launch.get(id).catch(() => undefined))?.androidPackage)
+    for (const id of scripts) {
+      let pack
+      try { pack = library?.packOf(id) ?? library?.pack(id) } catch { pack = undefined }
+      add(pack?.manifest.game?.android?.package)
+    }
+    for (const p of this.games.find(g => g.manifest.id === gameId)?.manifest.android?.packages ?? []) add(p.package)
+    return out
+  }
+
+  /**
+   * Which installed app in the emulator is the game a script plays: hints from
+   * the script's pack (game.name, game.android.package), its saved package,
+   * and the game packs that list the script (names, aliases, android.packages:
+   * one per client, like MAA's 客户端类型).
+   */
+  private async locateAndroid(scriptId: string, signal: AbortSignal) {
+    const emulators = this.ctx.get('adgEmulators')
+    if (emulators?.findApps === undefined) throw new Error('模拟器插件没有加载')
+    const library = this.ctx.get('adgScripts')?.library
+    let pack: ScriptManifest | undefined
+    try { pack = library?.packOf(scriptId)?.manifest } catch { pack = undefined }
+    const settings = await this.ctx.get('adgRunner')?.runner.launch.get(scriptId).catch(() => undefined)
+    const games = this.games.filter(g => this.scriptsOf(g.manifest.id).includes(scriptId)).map(g => g.manifest)
+    const packages: Array<{ package: string; client?: string; source: string }> = []
+    const add = (p: { package: string; client?: string | undefined; source: string }) => {
+      const same = packages.find(q => q.package.toLowerCase() === p.package.toLowerCase())
+      if (same === undefined) packages.push({ package: p.package, source: p.source, ...(p.client === undefined ? {} : { client: p.client }) })
+      else if (same.client === undefined && p.client !== undefined) same.client = p.client
+    }
+    for (const g of games) for (const p of g.android?.packages ?? []) add({ package: p.package, client: p.client, source: `「${g.name}」资料里的${p.client ?? ''}包名` })
+    if (pack?.game?.android?.package !== undefined) add({ package: pack.game.android.package, source: '脚本包写的包名' })
+    if (settings?.androidPackage !== undefined) add({ package: settings.androidPackage, source: '之前保存的包名' })
+    const names = [...new Set([pack?.game?.name, ...games.flatMap(g => [g.name, ...g.aliases])].filter((n): n is string => n !== undefined && n.trim() !== ''))]
+    if (packages.length === 0 && names.length === 0) throw new Error('不知道这个脚本玩的是哪个游戏：脚本包没有写 game，游戏页也没有关联它')
+    return emulators.findApps({ packages, names }, signal)
   }
 
   /**

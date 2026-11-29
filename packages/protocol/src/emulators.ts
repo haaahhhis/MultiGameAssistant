@@ -28,6 +28,22 @@ export const EmulatorProvider = z.object({
 })
 export type EmulatorProvider = z.infer<typeof EmulatorProvider>
 
+/** An app installed in the emulator that may be the game a script plays (games/android/locate). */
+export const AndroidAppCandidate = z.object({
+  package: z.string(),
+  /** The app's own name, from its APK. */
+  label: z.string().optional(),
+  /** Which build: 官服, B服, 国际服… when known. */
+  client: z.string().optional(),
+  /** Why it is taken for the game, for people. */
+  reason: z.string(),
+  /** 100: a package the game is known by; 85/80: another build of one; 90/70: by the app's name. */
+  score: z.number(),
+  /** The app's launcher icon (PNG, WebP, or an SVG of an adaptive icon's layers). */
+  icon: z.object({ mediaType: z.string(), data: z.string() }).optional(),
+})
+export type AndroidAppCandidate = z.infer<typeof AndroidAppCandidate>
+
 export const EmulatorSettings = z.object({
   /** MuMuManager.exe chosen by the user; otherwise found automatically. */
   mumuManager: z.string().optional(),

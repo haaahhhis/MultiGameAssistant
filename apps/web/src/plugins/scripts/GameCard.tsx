@@ -10,6 +10,10 @@ import { Select } from '../../components/Select.tsx'
 
 type View = RequestResult<'configs/launch'>
 type Found = RequestResult<'configs/launch/locate'>
+type Apps = RequestResult<'games/android/locate'>
+type AppIcon = { mediaType: string; data: string }
+
+const iconSrc = (icon: AppIcon) => `data:${icon.mediaType};base64,${icon.data}`
 
 /** Who starts the game before a run: the script itself, or MultiGameAssistant when the script does not. */
 export function GameCard({ client, scriptId, scriptName, openSession }: { client: AdgClient; scriptId: string; scriptName: string; openSession: (sessionId: string) => void }) {
@@ -23,6 +27,10 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
   const [saved, setSaved] = useState(false)
   const [found, setFound] = useState<Found | null>(null)
   const [locating, setLocating] = useState(false)
+  const [apps, setApps] = useState<Apps | null>(null)
+  const [findingApps, setFindingApps] = useState(false)
+  /** The saved package's name and icon, as last read from the emulator. */
+  const [app, setApp] = useState<RequestResult<'games/android/app'> | null>(null)
 
   useEffect(() => {
     if (status.state !== 'open') return
@@ -37,6 +45,14 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
     return () => { live = false }
   }, [client, scriptId, status.state])
 
+  const savedPackage = view?.settings.androidPackage ?? view?.game.androidPackage
+  useEffect(() => {
+    if (status.state !== 'open' || savedPackage === undefined) { setApp(null); return }
+    let live = true
+    client.connection.call('games/android/app', { package: savedPackage }).then(a => { if (live) setApp(a) }, () => { if (live) setApp(null) })
+    return () => { live = false }
+  }, [client, savedPackage, status.state, apps])
+
   const set = async (patch: Omit<Parameters<typeof client.connection.call<'configs/launch/set'>>[1], 'scriptId'>) => {
     setBusy(true)
     setError(null)
@@ -44,8 +60,8 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
     try {
       setView(await client.connection.call('configs/launch/set', { scriptId, ...patch }))
       setSaved(true)
-      // The game's and the script's avatars may now have a program to take their icon from.
-      if ('pcExe' in patch) programsChanged()
+      // The game's and the script's avatars may now have a program (or an app in the emulator) to take their icon from.
+      if ('pcExe' in patch || 'androidPackage' in patch) programsChanged()
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -72,6 +88,30 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
       setError(errorText(e))
     } finally {
       setLocating(false)
+    }
+  }
+
+  const savePackage = async (value: string) => {
+    setPkg(value)
+    await set({ androidPackage: value })
+  }
+
+  // Like MAA's 客户端类型, but from what is installed: one strong match is kept at once.
+  const findApps = async () => {
+    setFindingApps(true)
+    setError(null)
+    setSaved(false)
+    setApps(null)
+    try {
+      const result = await client.connection.call('games/android/locate', { scriptId })
+      setApps(result)
+      const strong = result.candidates.filter(c => c.score >= 80)
+      if (strong.length === 1 && result.candidates.length === 1) await savePackage(strong[0]!.package)
+      programsChanged()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setFindingApps(false)
     }
   }
 
@@ -121,10 +161,37 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
         <>
           <label className="field-label" htmlFor={`launch-pkg-${scriptId}`}>模拟器里的游戏包名（模拟器任务）</label>
           <div className="key-input">
+            {app?.icon !== undefined && <img className="app-icon" src={iconSrc(app.icon)} alt="" title={app.label} draggable={false} />}
             <input id={`launch-pkg-${scriptId}`} className="text-input plain" value={pkg} onChange={e => setPkg(e.target.value)} placeholder={game.androidPackage ?? '例如 com.example.game（不填就不在模拟器里启动游戏）'} spellCheck={false} />
             <button className="small-button" disabled={busy} onClick={() => void set({ androidPackage: pkg.trim() === '' ? null : pkg.trim() })}>保存</button>
           </div>
-          {game.androidPackage !== undefined && <p className="muted small">默认 {game.androidPackage}；B 服、国际服等版本的包名不同时在这里改。</p>}
+          {app?.label !== undefined && <p className="muted small">模拟器里的「{app.label}」{settings.androidPackage === undefined ? '（脚本包默认的包名）' : ''}</p>}
+          <div className="button-row">
+            <button className="small-button" disabled={busy || findingApps} onClick={() => void findApps()}>{findingApps ? '正在查找…' : '在模拟器里查找'}</button>
+            {game.androidPackage !== undefined && <span className="muted small">默认 {game.androidPackage}；装的是 B 服、国际服等其他版本时，查找一下或在上面改。</span>}
+          </div>
+          {findingApps && <p className="muted small">模拟器没开时会先启动它，然后读出装了哪些应用（第一次要读每个应用的名字和图标，会慢一些）。</p>}
+          {apps !== null && apps.candidates.length === 0 && (
+            <p className="muted small">模拟器（{apps.device}）里装了 {apps.installed} 个应用，没有一个像{game.name ?? '这个游戏'}。先在模拟器里装好游戏，或者直接填包名。</p>
+          )}
+          {apps !== null && apps.candidates.length === 1 && settings.androidPackage === apps.candidates[0]!.package && (
+            <p className="muted small">在模拟器（{apps.device}）里找到并保存了：{apps.candidates[0]!.label ?? apps.candidates[0]!.package}（{apps.candidates[0]!.client === undefined ? '' : `${apps.candidates[0]!.client}，`}{apps.candidates[0]!.package}）</p>
+          )}
+          {apps !== null && (apps.candidates.length > 1 || (apps.candidates.length === 1 && settings.androidPackage !== apps.candidates[0]!.package)) && (
+            <div className="candidate-list">
+              <span className="muted small">在模拟器（{apps.device}）里找到 {apps.candidates.length} 个，选你玩的那个：</span>
+              {apps.candidates.map(c => (
+                <button key={c.package} className={`candidate app-candidate ${settings.androidPackage === c.package ? 'chosen' : ''}`} disabled={busy} onClick={() => void savePackage(c.package)}>
+                  {c.icon === undefined ? <span className="app-icon blank">{[...(c.label ?? c.package)][0]}</span> : <img className="app-icon" src={iconSrc(c.icon)} alt="" draggable={false} />}
+                  <span className="app-candidate-text">
+                    <span>{c.label ?? c.package}{c.client === undefined ? '' : `（${c.client}）`}</span>
+                    <span className="mono">{c.package}</span>
+                    <span className="muted small">{c.reason}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
       {settings.mode !== 'off' && uses.desktop && (
