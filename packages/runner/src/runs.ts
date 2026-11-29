@@ -12,7 +12,7 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { renderTask, type LogRule, type ScriptManifest } from '@adg/pack-schema'
+import { launchCommand, renderTask, type LaunchCommand, type LogRule, type ScriptManifest } from '@adg/pack-schema'
 import type { AndroidAppCandidate, LaunchSettings, RunInfo, RunLogLine, ScriptInfo, TaskInfo } from '@adg/protocol'
 import { listWithNew, readChoices } from './choices.ts'
 import { closeGame, describeSelfLaunch, ensureGame, LaunchStore, type GameStart } from './game.ts'
@@ -78,8 +78,8 @@ export interface RunnerOptions {
   readonly emulators?: () => EmulatorBridge | undefined
   readonly onState: (run: RunInfo) => void
   readonly onLog: (runId: string, lines: RunLogLine[]) => void
-  /** Map the pack's program to what is actually spawned (tests run fake scripts through Node). */
-  readonly command?: (exe: string, args: readonly string[]) => { file: string; args: readonly string[] }
+  /** Map the pack's program to what is actually spawned (tests run fake scripts through Node). Default: launchCommand (a .bat through cmd.exe). */
+  readonly command?: (exe: string, args: readonly string[]) => { file: string; args: readonly string[]; verbatim?: boolean }
   readonly now?: () => number
   readonly log: { info(message: string): void; warn(message: string): void }
   /** Log file poll interval. @default 500 */
@@ -626,9 +626,9 @@ export class Runner {
 
       const exe = inside(dir, rendered.exe)
       const cwd = rendered.cwd === undefined ? dir : inside(dir, rendered.cwd)
-      const command = (this.#options.command ?? ((file, args) => ({ file, args })))(exe, rendered.args)
+      const command = (this.#options.command ?? ((file, args): LaunchCommand => launchCommand(file, args, process.platform, process.env['ComSpec'])))(exe, rendered.args)
       run.info.command = [exe, ...rendered.args]
-      const child = spawn(command.file, [...command.args], { cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(command.file, [...command.args], { cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: command.verbatim === true })
       run.child = child
       await new Promise<void>((resolve, reject) => {
         child.once('spawn', () => resolve())
