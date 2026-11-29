@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { hiddenTools, keeps, SessionRoles, subAgentSpec, teamPrompt } from '../src/roles.ts'
+import { hiddenTools, keeps, LIGHT, REPORT_SHAPE, SessionRoles, subAgentSpec, teamPrompt } from '../src/roles.ts'
 
 const INTERVENE = { id: 'intervene', name: '干预', description: '脚本出错、卡住时处理', order: 10, titles: ['干预'] }
 const GAMES = { id: 'games', name: '游戏', description: '读游戏活动和资讯', order: 20, titles: ['游戏信息', '日报'] }
@@ -26,11 +26,11 @@ test('MGA leads and children use settlement delivery while other coordination to
 
 test("the concrete work is not in an agent's one conversation; its sub-agents have it", () => {
   const scripts = { id: 'scripts', name: '脚本', description: '', order: 30, tools: ['script_*', 'screen_*', 'pipeline_*'], duty: '# 你的角色：脚本\n只管脚本' }
-  const app = new Set(['script_run', 'script_install', 'script_list', 'screen_capture', 'screen_tap', 'pipeline_run', 'pipeline_status'])
+  const app = new Set(['script_run', 'script_stop', 'script_install', 'script_config_set', 'script_list', 'screen_capture', 'screen_tap', 'pipeline_run', 'pipeline_status'])
   const visible = [...app, 'pwsh', 'write', 'edit', 'workflow', 'read', 'grep', 'web_search', 'subagent', 'agent_message']
   const hidden = hiddenTools(scripts, app, visible, true)
-  for (const tool of ['pwsh', 'write', 'edit', 'workflow', 'screen_capture', 'screen_tap', 'script_run', 'script_install']) assert.ok(hidden.includes(tool), `${tool} is hands-on`)
-  for (const tool of ['read', 'grep', 'web_search', 'script_list', 'pipeline_run', 'pipeline_status', 'subagent', 'agent_message']) assert.ok(!hidden.includes(tool), `${tool} stays`)
+  for (const tool of ['pwsh', 'write', 'edit', 'workflow', 'screen_capture', 'screen_tap', 'script_install', 'script_config_set']) assert.ok(hidden.includes(tool), `${tool} is hands-on`)
+  for (const tool of ['read', 'grep', 'web_search', 'script_list', 'pipeline_run', 'pipeline_status', 'script_run', 'script_stop', 'subagent', 'agent_message']) assert.ok(!hidden.includes(tool), `${tool} stays`)
   assert.deepEqual(hiddenTools(scripts, app, visible), [], 'another of its sessions is a one-off')
   const child = subAgentSpec(scripts)
   for (const tool of ['pwsh', 'write', 'screen_tap', 'script_run']) assert.ok(!hiddenTools(child, app, visible).includes(tool), `its sub-agent has ${tool}`)
@@ -61,8 +61,57 @@ test("a sub-agent of the agent pipelines belong to saves and times them too; oth
   // A lead without it (脚本) gives its sub-agents none of it.
   const scripts = subAgentSpec({ id: 'scripts', name: '脚本', description: '', order: 30, tools: ['script_*'] })
   for (const tool of ['pipeline_save', 'schedule_set']) assert.ok(hiddenTools(scripts, app, visible).includes(tool), `脚本's sub-agent has no ${tool}`)
-  // 助手 does not see the save tool: it drafts, or hands the change to 编排.
-  assert.ok(hiddenTools({ tools: ['pipeline_*'], hide: ['pipeline_save'] }, app, visible).includes('pipeline_save'))
+  // 助手 names the pipeline tools it keeps one by one: it neither saves nor drafts, it hands the work to 编排.
+  const main = hiddenTools({ tools: ['pipeline_get', 'schedule_task_*'] }, app, visible, true)
+  for (const tool of ['pipeline_save', 'pipeline_draft', 'schedule_set']) assert.ok(main.includes(tool), `助手 has no ${tool}`)
+  for (const tool of ['pipeline_get', 'schedule_task_save', 'schedule_create']) assert.ok(!main.includes(tool), `助手 keeps ${tool}`)
+})
+
+test('dsh tools nobody in the app uses are hidden everywhere; jobs and to-dos only in an agent\'s one conversation', () => {
+  const app = new Set(['script_list', 'history_export'])
+  const unused = ['plugin_manager', 'present', 'create_goal', 'update_goal', 'get_goal', 'list_subagent_models']
+  const visible = [...app, ...unused, 'job_list', 'job_output', 'job_kill', 'todo_write', 'read', 'web_fetch', 'schedule_create', 'send_message']
+  const lead = { tools: ['script_*', 'history_export'] }
+  assert.deepEqual(hiddenTools(lead, app, visible, true), [...unused, 'job_list', 'job_output', 'job_kill', 'todo_write'])
+  assert.deepEqual(hiddenTools(lead, app, visible), unused, 'another of its sessions runs commands: their jobs and a to-do list stay')
+  const child = hiddenTools(subAgentSpec({ id: 'main', name: '助手', description: '', order: 0, ...lead }), app, visible)
+  assert.ok(child.includes('history_export'), 'a sub-agent exports nothing: its conversation is not the user\'s chat')
+  for (const tool of ['job_list', 'todo_write', 'read']) assert.ok(!child.includes(tool), `its sub-agent keeps ${tool}`)
+})
+
+test('a lead sets the goal, the limits and when it is done; its sub-agent reports what can be checked', () => {
+  const child = subAgentSpec({ id: 'scripts', name: '脚本', description: '', order: 30, tools: ['script_*'] })
+  assert.ok(child.duty!.includes(REPORT_SHAPE), 'the report laid out the same way every time')
+  for (const part of ['结论：', '证据：', '没做成的和原因：', '需要决定的：']) assert.ok(REPORT_SHAPE.includes(part), part)
+  assert.match(child.duty!, /「边界」「完成标准」的，照着做：越过边界的事不做/)
+  assert.match(child.duty!, /怎么做、用什么工具由你决定/)
+  const lead = teamPrompt({ id: 'scripts', name: '脚本', description: '' }, { id: 'main', name: '助手', description: '' }, [])
+  assert.match(lead, /目标.*边界.*完成标准.*带回/)
+  assert.match(lead, /不写一步步怎么做/)
+  assert.match(lead, /核对它带回的证据.*不要自己重做一遍/)
+  assert.match(lead, /收不回的事.*先让它查清楚交回，你决定以后再让它做/)
+  assert.match(lead, /一次调用就做完、在别处运行的小事也自己做.*script_run、script_stop/, 'and small things it does itself')
+})
+
+test('a lead keeps the one-call actions; installing and settings stay with its sub-agents', () => {
+  const app = new Set([...LIGHT, 'script_install', 'script_config_set', 'pack_propose', 'screen_tap'])
+  const lead = { tools: [...app] }
+  const hidden = hiddenTools(lead, app, [...app], true)
+  for (const tool of LIGHT) assert.ok(!hidden.includes(tool), `${tool} is one call that runs elsewhere`)
+  assert.deepEqual(hidden.toSorted(), ['pack_propose', 'screen_tap', 'script_config_set', 'script_install'])
+})
+
+test('the agents know each other by what to hand each; the UI keeps the short description', () => {
+  const roles = new SessionRoles(undefined)
+  roles.register({ ...GAMES, handles: '游戏本身的事交给它：查活动、写日报。不运行脚本。' })
+  roles.register(INTERVENE)
+  assert.deepEqual(roles.members(), [
+    { id: 'intervene', name: '干预', description: '脚本出错、卡住时处理' },
+    { id: 'games', name: '游戏', description: '游戏本身的事交给它：查活动、写日报。不运行脚本。' },
+  ])
+  assert.equal(roles.list()[1]!.description, '读游戏活动和资讯')
+  const prompt = teamPrompt({ id: 'scripts', name: '脚本', description: '' }, { id: 'main', name: '助手', description: '' }, roles.members())
+  assert.match(prompt, /- 「游戏」（games）：游戏本身的事交给它：查活动、写日报。不运行脚本。/)
 })
 
 test('an agent is told who it is, who else there is, and how to tell who is talking', () => {
@@ -181,4 +230,16 @@ test('the built-in browser is named to sub-agents that have it, and to agents wh
   assert.match(teamPrompt(games, main, [games], { browser: true }), /开子 agent 用内置浏览器去读/)
   assert.doesNotMatch(teamPrompt(games, main, [games]), /内置浏览器/, 'no browser in this app (dsh\'s own): not mentioned')
   assert.doesNotMatch(teamPrompt(intervene, main, [intervene], { browser: true }), /内置浏览器/)
+})
+
+test('every lead decides its sub-agents\' lasting changes; a sub-agent only leaves them', () => {
+  const app = new Set(['pending_changes', 'script_list'])
+  const lead = { id: 'games', name: '游戏', description: '', order: 20, tools: ['game_*'] }
+  assert.ok(!hiddenTools(lead, app, [...app], true).includes('pending_changes'), 'whatever its tools say')
+  const child = subAgentSpec(lead)
+  assert.ok(hiddenTools(child, app, [...app]).includes('pending_changes'))
+  assert.match(child.duty!, /由「游戏」决定：任务里「允许直接做的改动」没写到的那类（用户在软件里点的事不算，都可以直接做），你调用时软件只记成待定改动、不执行/)
+  const team = teamPrompt(lead, { id: 'main', name: '助手', description: '' }, [])
+  assert.match(team, /先记成待定改动交回给你，你用 pending_changes 决定：用户已经明确要这样改的直接 apply/)
+  assert.match(team, /加一行「允许直接做的改动：…」/)
 })

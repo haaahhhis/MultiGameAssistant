@@ -71,6 +71,17 @@ const RANK = 250
 const MAX_SESSIONS = 1000
 const INVOCABLE = { modelInvocable: true, userInvocable: true } as const
 
+/**
+ * dsh's skills that reach the app's agents whatever its skill folders say (the preset reads none of
+ * dsh's own: the agents get the app's skills only). Plugins register them themselves, at dsh's
+ * bundled rank (600): the Windows sandbox its ACL repair (dsh-sandbox-windows-acl), dsh's web bundle
+ * the Office authoring skills (dsh-skill-office). The app lists the same names at its own better rank
+ * with invocation off, so they win and dsh's catalogs leave them out (skills no one may invoke). Only
+ * for the app's sessions: a shared dsh's other chats keep them (`limitTo`).
+ */
+export const SHADOWED_SKILLS: readonly string[] = ['diagnose-windows-sandbox-acl', 'office', 'office-docx', 'office-pptx', 'office-xlsx']
+const OFF = { modelInvocable: false, userInvocable: false } as const
+
 const norm = (value: string) => value.trim().toLowerCase()
 
 export class SkillScope {
@@ -82,6 +93,7 @@ export class SkillScope {
   readonly #file: string | undefined
   #invalidate: () => void = () => {}
   #relations: (scriptId: string) => ScriptRelations = () => ({ aliases: [], games: [] })
+  #gameOf: (key: string) => string | undefined = () => undefined
   #loaded: Promise<void>
   #saving = Promise.resolve()
 
@@ -103,9 +115,10 @@ export class SkillScope {
         const session = sessionOf(options.scope)
         if (session !== undefined && this.#only?.(session) === false) return []
         const focus = this.focusOf(session)
-        return [...this.#skills.values()].filter(skill => focus === undefined || this.visible(skill.owner, focus)).map(candidate)
+        const own = [...this.#skills.values()].filter(skill => focus === undefined || this.visible(skill.owner, focus)).map(candidate)
+        return [...own, ...SHADOWED_SKILLS.filter(name => !this.#skills.has(name)).map(shadow)]
       },
-      get: async ({ locator }) => definition(locator as ScopedSkillInput),
+      get: async ({ locator }) => (typeof locator === 'string' ? undefined : definition(locator as ScopedSkillInput)),
     }
   }
 
@@ -126,6 +139,16 @@ export class SkillScope {
    */
   resolveScripts(resolve: (scriptId: string) => ScriptRelations): void {
     this.#relations = resolve
+    this.#invalidate()
+  }
+
+  /**
+   * Which game a key names (its id, name or an alias): its id; undefined when no game is known by it.
+   * A skill saved for `starrail` then shows where the focus says 星铁, or 崩坏：星穹铁道 (as a script's
+   * pack names the game it plays). Called again when the games change.
+   */
+  resolveGames(gameOf: (key: string) => string | undefined): void {
+    this.#gameOf = gameOf
     this.#invalidate()
   }
 
@@ -207,8 +230,10 @@ export class SkillScope {
     const related = focus.scripts.map(s => this.#relations(s))
     const focusScripts = new Set([...focus.scripts, ...related.flatMap(r => r.aliases)].map(norm))
     if (scripts.some(s => focusScripts.has(norm(s)))) return true
-    const focusGames = new Set([...focus.games, ...related.flatMap(r => r.games)].map(norm))
-    return games.some(g => focusGames.has(norm(g)))
+    // A game is the same game by its id, name or any alias.
+    const game = (key: string) => norm(this.#gameOf(key) ?? key)
+    const focusGames = new Set([...focus.games, ...related.flatMap(r => r.games)].map(game))
+    return games.some(g => focusGames.has(game(g)))
   }
 
   async #load(): Promise<void> {
@@ -250,6 +275,11 @@ function candidate(skill: ScopedSkillInput) {
     rank: RANK,
     locator: skill,
   }
+}
+
+/** A name taken over so that nobody sees dsh's skill of that name (SHADOWED_SKILLS). */
+function shadow(name: string) {
+  return { name, description: '（这个软件不用这个技能）', invocation: OFF, source: 'adg', provider: PROVIDER, rank: RANK, locator: name }
 }
 
 function definition(skill: ScopedSkillInput) {

@@ -53,6 +53,15 @@ export function looksSecret(text: string): boolean {
   return false
 }
 
+/** The text with what `looksSecret` would refuse replaced by ***: a value after a word for one, a token of a known shape, a long random-looking string. */
+export function maskSecrets(text: string): string {
+  return text
+    // The value runs to the next space or punctuation mark (「密码是 x，验证码：y」 is two).
+    .replace(/((?:密码|口令|验证码|动态码|password|passwd|passcode|pwd|token|api[\s_-]?key|secret|私钥|cookie)\s*(?:是|为|[:：=])\s*)[^\s，。；、！？,;!?）)」'"]{4,}/gi, '$1***')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+)?)/g, '***')
+    .replace(/[A-Za-z0-9+/_=-]{32,}/g, blob => (!/^[0-9a-f]+$/i.test(blob) && /[a-z]/.test(blob) && /[A-Z]/.test(blob) && /[0-9]/.test(blob) ? '***' : blob))
+}
+
 const SECRET_REFUSAL = '这条像是密码、验证码或密钥：这类东西不写进记忆（用户让记也不记）。把它去掉再记，或者告诉用户为什么不记。'
 
 export interface MemoryWrite {

@@ -46,6 +46,37 @@ export function areaOf(toolName: string): AgentArea | undefined {
   return AGENT_AREAS.find(a => a.tools.includes(toolName))
 }
 
+/** A kind of lasting change: what a sub-agent does not make on its own (DECISION_AREAS). */
+export interface DecisionArea {
+  /** What a brief's grant line (BRIEF_ALLOW) and agent_delegate's `allow` name it by. */
+  readonly id: string
+  readonly title: string
+  readonly tools: readonly string[]
+}
+
+/**
+ * Lasting or irreversible changes. A sub-agent's call to one of these is held for its lead to
+ * decide (the gateway's pending changes) unless its brief allows that kind; the leads make them
+ * themselves. Talking to the user, delegating, timers and memory are not a sub-agent's at all
+ * (roles.ts COORDINATION). Recording what was read (activities, notices, ticking a 日常 with its
+ * evidence) is the work itself, not a decision.
+ */
+export const DECISION_AREAS: readonly DecisionArea[] = [
+  { id: 'scripts-install', title: '安装、更新、删除脚本，写脚本包', tools: ['script_install', 'script_update', 'script_rollback', 'script_remove', 'script_setup_run', 'script_import', 'script_env_fix', 'pack_propose'] },
+  { id: 'scripts-config', title: '改脚本配置', tools: ['script_config_set', 'script_config_import', 'script_choice_create', 'game_path_set', 'monitor_stall_set'] },
+  { id: 'pipelines-edit', title: '改流水线和定时', tools: ['pipeline_save', 'schedule_set'] },
+  { id: 'skills', title: '保存技能', tools: ['skill_save', 'script_skills_import', 'skill_hub_install'] },
+  { id: 'games-setup', title: '添加游戏、加日常周常、删活动', tools: ['game_add', 'game_routine', 'game_activity_remove'] },
+]
+
+/** The kind of lasting change a call makes, if it makes one (game_routine only when it adds a 日常). */
+export function decisionOf(toolName: string, args: unknown): DecisionArea | undefined {
+  const area = DECISION_AREAS.find(a => a.tools.includes(toolName))
+  if (area === undefined) return undefined
+  if (toolName === 'game_routine') return (args as { action?: unknown } | null)?.action === 'add' ? area : undefined
+  return area
+}
+
 export const PermissionsState = z.object({
   mode: PermissionMode,
   /** When the mode last changed. */

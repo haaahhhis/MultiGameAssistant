@@ -309,14 +309,7 @@ export class Runner {
    */
   async readLog(runId: string, query: LogQuery = {}): Promise<{ file: string; total: number; matched: number; lines: (RunLogLine & { n: number })[] }> {
     const dir = join(this.#options.dataDir, 'runs', runId)
-    let all = await readRunLog(dir)
-    if (all === undefined) {
-      // Nothing saved yet (a run just starting), or from before logs were saved as JSON lines.
-      const memory = this.#runs.get(runId)
-      if (memory !== undefined && (memory.archived !== true || memory.lines.length > 0)) all = memory.lines
-      else if (await stat(join(dir, 'run.json')).then(() => true, () => false)) throw new Error(`${runId} 的日志已按保留规则清理（每个脚本只留最近约 ${SCRIPT_LOG_BUDGET / 1024 / 1024} MiB 的运行日志）`)
-      else throw new Error(`没有运行记录 ${runId}`)
-    }
+    const all = await this.allLines(runId)
     const file = await runLogFile(dir)
     const pattern = query.search === undefined || query.search === '' ? undefined : toPattern(query.search)
     const numbered = all.map((line, i) => ({ ...line, n: i + 1 }))
@@ -324,6 +317,18 @@ export class Runner {
     const limit = Math.max(1, Math.min(query.limit ?? 200, 2000))
     const lines = query.fromLine === undefined ? numbered.slice(-limit) : numbered.filter(l => l.n >= query.fromLine!).slice(0, limit)
     return { file, total: all.length, matched: numbered.length, lines }
+  }
+
+  /** Every line of a run's log: the saved one, or what is in memory for a run not saved yet. */
+  async allLines(runId: string): Promise<readonly RunLogLine[]> {
+    const dir = join(this.#options.dataDir, 'runs', runId)
+    const saved = await readRunLog(dir)
+    if (saved !== undefined) return saved
+    // Nothing saved yet (a run just starting), or from before logs were saved as JSON lines.
+    const memory = this.#runs.get(runId)
+    if (memory !== undefined && (memory.archived !== true || memory.lines.length > 0)) return memory.lines
+    if (await stat(join(dir, 'run.json')).then(() => true, () => false)) throw new Error(`${runId} 的日志已按保留规则清理（每个脚本只留最近约 ${SCRIPT_LOG_BUDGET / 1024 / 1024} MiB 的运行日志）`)
+    throw new Error(`没有运行记录 ${runId}`)
   }
 
   /**

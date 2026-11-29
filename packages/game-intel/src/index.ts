@@ -71,6 +71,7 @@ export const GAME_ROLE: RoleSpec = {
   id: 'games',
   name: '游戏',
   description: '读游戏活动和资讯、写日报、添加游戏',
+  handles: '游戏本身的事交给它：查游戏的活动、资讯、卡池和进度（官网、公告，必要时进游戏看画面）并记进日历，写日报，添加游戏、找游戏的安装路径。不运行、不安装脚本。',
   order: 20,
   titles: ['游戏信息', '游戏资讯', '添加游戏', '日报'],
   // Games and their screens, and what scripts ran (for the daily report); no installing, runs or pipelines.
@@ -171,6 +172,14 @@ export class AdgGameIntel extends Service {
       daily.start()
     })()
     ctx.effect(() => () => this.daily.stop(), 'adg-game-intel daily report')
+
+    // Skill isolation knows a game by any of its names (a skill saved for `starrail` shows where 星铁 is worked on).
+    ctx.inject(['adgGateway'], scoped => {
+      scoped.effect(() => {
+        scoped.adgGateway.skillScope.resolveGames(this.gameIdOf)
+        return () => scoped.adgGateway.skillScope.resolveGames(() => undefined)
+      }, 'adg-game-intel game names for skills')
+    })
 
     // ── skills: the general guide, reading the web, and each game's GAME.md ──
     // The guides for every session; a game's GAME.md only for the sessions working on that game (the gateway's skill scope).
@@ -527,6 +536,16 @@ export class AdgGameIntel extends Service {
       const links = this.calendar.links(g.manifest.id)
       return links.length === 0 ? g : { ...g, manifest: { ...g.manifest, sources: [...g.manifest.sources, ...links.map(l => ({ id: l.id, name: l.name, homepage: l.url }))] } }
     })
+    // A game added, renamed or given aliases: the agents' skill lists match games anew.
+    this.ctx.get('adgGateway')?.skillScope.resolveGames(this.gameIdOf)
+  }
+
+  /** The game a key names, by its id, name or an alias (any case); undefined when no game is known by it. */
+  private readonly gameIdOf = (key: string): string | undefined => {
+    const k = key.trim().toLowerCase()
+    if (k === '') return undefined
+    const named = (g: LoadedGame) => [g.manifest.id, g.manifest.name, ...g.manifest.aliases].some(n => n.toLowerCase() === k)
+    return (this.games.find(named) ?? this.allGames.find(named))?.manifest.id
   }
 
   /** Keep a page about a game as a source and have the agent read it now. @returns its id and the reading session. */

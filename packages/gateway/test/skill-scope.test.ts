@@ -7,8 +7,22 @@ import { invokedSkills, SkillScope } from '../src/skill-scope.ts'
 
 const quiet = { warn() {} }
 const agentOf = (sessionId: string) => ({ session: { id: sessionId } })
+type Listed = { name: string; rank: number; invocation: { modelInvocable: boolean } }
+/** What an agent's catalog shows of the provider's list: the skills a model may invoke (dsh-tool-skill). */
 const names = async (scope: SkillScope, invalidate: () => void, scopeKey?: unknown) =>
-  ((await scope.provider(invalidate).list(scopeKey === undefined ? {} : { scope: scopeKey })) as { name: string }[]).map(s => s.name).sort()
+  ((await scope.provider(invalidate).list(scopeKey === undefined ? {} : { scope: scopeKey })) as Listed[]).filter(s => s.invocation.modelInvocable).map(s => s.name).sort()
+
+test("dsh's own skills that bypass the skill folders are taken over, so no agent of the app sees them", async () => {
+  const scope = new SkillScope(undefined, quiet)
+  const provider = scope.provider(() => {})
+  const listed = await provider.list({ scope: agentOf('s1') }) as Listed[]
+  const acl = listed.find(s => s.name === 'diagnose-windows-sandbox-acl')
+  assert.ok(acl !== undefined && acl.rank < 600, 'listed at a better rank than dsh\'s bundled one (600), so it wins')
+  assert.deepEqual(acl.invocation, { modelInvocable: false, userInvocable: false }, 'and nobody may invoke it: the catalogs leave it out')
+  assert.equal(await provider.get({ locator: acl.name } as never), undefined)
+  scope.limitTo(session => session !== 'other-chat')
+  assert.deepEqual(await provider.list({ scope: agentOf('other-chat') }), [], 'a shared dsh\'s other chats keep dsh\'s skills')
+})
 
 function skills(scope: SkillScope) {
   scope.register({ name: 'general-tips', description: 'd', content: 'c', source: 'custom' })
@@ -69,4 +83,24 @@ test('a sub-agent works on what its parent is working on, until it says otherwis
 test('skills a user invokes by name are read like dsh reads them', () => {
   const user = (text: string) => ({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
   assert.deepEqual(invokedSkills([user('/maa-daily 跑一下'), user('再用 /game-arknights'), { source: { kind: 'assistant' }, content: [{ type: 'text', text: '/m7-daily' }] }, user('a/b not-a-skill')]), ['maa-daily', 'game-arknights'])
+})
+
+test('a game is the same game by its id, name or alias: a skill saved for the id shows for the script that names the game', async () => {
+  const scope = new SkillScope(undefined, quiet)
+  const invalidate = () => {}
+  scope.provider(invalidate)
+  scope.register({ name: 'starrail-reading', description: 'd', content: 'c', source: 'custom', owner: { games: ['starrail'] } })
+  scope.register({ name: 'zzz-tips', description: 'd', content: 'c', source: 'custom', owner: { games: ['绝区零'] } })
+  // 三月七's pack names the game it plays by its name.
+  scope.resolveScripts(id => (id === 'march7th' ? { aliases: ['march7th'], games: ['崩坏：星穹铁道'] } : { aliases: [], games: [] }))
+  await scope.setFocus('s1', { scripts: ['march7th'] })
+  assert.deepEqual(await names(scope, invalidate, agentOf('s1')), [], 'without the games known, the id and the name do not meet')
+
+  const games: Record<string, string> = { starrail: 'starrail', '崩坏：星穹铁道': 'starrail', 星铁: 'starrail' }
+  scope.resolveGames(key => games[key.trim().toLowerCase()])
+  assert.deepEqual(await names(scope, invalidate, agentOf('s1')), ['starrail-reading'], 'the script’s game, named by name, is the skill’s, saved by id')
+  await scope.setFocus('s2', { games: ['星铁'] })
+  assert.deepEqual(await names(scope, invalidate, agentOf('s2')), ['starrail-reading'], 'an alias in the focus')
+  await scope.setFocus('s3', { games: ['绝区零'] })
+  assert.deepEqual(await names(scope, invalidate, agentOf('s3')), ['zzz-tips'], 'a game no pack knows still matches by its words')
 })

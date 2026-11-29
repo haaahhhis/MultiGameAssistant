@@ -80,6 +80,7 @@ export const INTERVENE_ROLE: RoleSpec = {
   id: 'intervene',
   name: '干预',
   description: '脚本出错、卡住时处理',
+  handles: '脚本运行中出错、卡住、超时时接手（通常是监控自动交给它）：看日志和画面，重跑、改配置、结束卡住的进程，只处理这一次事故。平时运行脚本、装脚本找「脚本」。',
   order: 10,
   titles: ['干预'],
   handedImages: true,

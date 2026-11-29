@@ -107,10 +107,10 @@ const llm = await startFakeLlm({
       }
       if (last?.role === 'tool' && lastTool(body) === 'ask_user_question') {
         seen.askRefused = textOf(last.content)
-        return call('agent_delegate', { agent: '助手', task: '你替我决定 E2E-BACK' })
+        return call('agent_delegate', { agent: '助手', task: '你替我决定 E2E-BACK', done_when: '给出决定' })
       }
       if (last?.role === 'tool' && lastTool(body) === 'agent_delegate' && all.includes('E2E-BACK') && !all.includes('E2E-PEER')) {
-        return { toolCalls: [{ name: 'agent_delegate', arguments: { agent: '游戏', task: 'E2E-PEER 用户玩哪个服？', expecting: '服' } }] }
+        return { toolCalls: [{ name: 'agent_delegate', arguments: { agent: '游戏', task: 'E2E-PEER 用户玩哪个服？', done_when: '说出是哪个服', expecting: '服' } }] }
       }
       if (last?.role === 'tool' && lastTool(body) === 'agent_delegate') return { text: '问了游戏，等它回来。' }
       if (said.includes('用户玩国服')) return call('agent_message', { thread: threadId, kind: 'question', text: 'E2E-QUESTION 现在装还是今晚装？' })
@@ -128,7 +128,7 @@ const llm = await startFakeLlm({
     }
     // 助手.
     seen.main.push(body)
-    if (said.includes('E2E-TALK ')) return call('agent_delegate', { agent: '脚本', task: 'E2E-TALK-TASK 边做边说，到点再补一句' })
+    if (said.includes('E2E-TALK ')) return call('agent_delegate', { agent: '脚本', task: 'E2E-TALK-TASK 边做边说，到点再补一句', done_when: '说完' })
     if (said.includes('里告诉你')) {
       seen.heard.push(said)
       return { text: '（不用告诉用户）' }
@@ -147,8 +147,8 @@ const llm = await startFakeLlm({
       seen.cutIn = since.some(m => m.role === 'tool' && textOf(m.content).includes('E2E-SLOW'))
     }
     if (last?.role === 'tool' && lastTool(body) === 'agent_delegate') return { text: '已经交给「脚本」了。' }
-    if (said.includes('E2E-DELEGATE')) return call('agent_delegate', { agent: '脚本', task: 'E2E-LEAD 看看 MAA 为什么报错', expecting: '报错原因' })
-    if (said.includes('E2E-THREAD ')) return call('agent_delegate', { agent: '脚本', task: 'E2E-THREAD-TASK 装 MAA' })
+    if (said.includes('E2E-DELEGATE')) return call('agent_delegate', { agent: '脚本', task: 'E2E-LEAD 看看 MAA 为什么报错', done_when: '找到报错原因', expecting: '报错原因' })
+    if (said.includes('E2E-THREAD ')) return call('agent_delegate', { agent: '脚本', task: 'E2E-THREAD-TASK 装 MAA', done_when: 'MAA 装好' })
     if (said.includes('E2E-QUESTION')) {
       const id = /在线索 (\S+) 里问你/.exec(said)?.[1]
       return call('agent_message', { thread: id, kind: 'answer', text: '今晚装' })

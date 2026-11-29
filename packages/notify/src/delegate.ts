@@ -21,7 +21,7 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import type { HandOff } from '@adg/protocol'
+import { briefText, DECISION_AREAS, type HandOff } from '@adg/protocol'
 import { z } from 'zod'
 import { type HandOffDesk } from './handoff.ts'
 import type { Conversations } from './notify.ts'
@@ -42,6 +42,9 @@ export const HANDED = (agent: string) => `已交给「${agent}」。它在自己
 const Args = z.object({
   agent: z.string().trim().min(1).max(40),
   task: z.string().trim().min(1).max(8000),
+  limits: z.string().trim().max(2000).nullish(),
+  allow: z.array(z.string().trim()).max(DECISION_AREAS.length).nullish(),
+  done_when: z.string().trim().min(1).max(2000),
   expecting: z.string().trim().max(2000).nullish(),
 })
 
@@ -73,17 +76,23 @@ export function delegateTool(deps: DelegateDeps): ToolDefinition {
     description: [
       '把一件事交给另一个 agent 去做。可以交给谁、各自做什么，见系统提示里的「团队」。',
       '交出去就返回，不等它做完：它在自己的对话里做，做的过程中说的话和最后的结论都会作为新消息发到这个对话里。',
-      'task 要写完整：对方看不到你的对话，只看到 task（要做什么、在哪个游戏或脚本、做到哪一步为止）。expecting 写你要它交回什么（可选）。',
+      '对方看不到你的对话，只看到你写的这几项，所以要写完整；只写要什么、到哪为止，不写一步步怎么做——用什么工具、怎么做由对方决定，它比你清楚自己的工具。',
+      'task 写目标：要做成什么样，加上你已经知道的情况（哪个游戏或脚本、运行 id、用户的原话）。limits 写边界：哪些不能动、做到哪一步为止（可选）。done_when 写完成标准：怎样算做完。expecting 写要它带回的证据：运行 id、日志原文、改了哪些设置或文件、结果状态（可选）。',
+      '情况不明、或者要做收不回的事（删、装、改设置）时，先让它查清楚交回，由你决定以后再交它去做。',
+      `会留下来的改动（${DECISION_AREAS.map(a => `${a.id}：${a.title}`).join('；')}）默认不直接做：做这类改动时软件先记成待定改动，由接手的 agent 决定，它拿不准时会回头问你。用户已经明确要做的那类，写进 allow，就直接做。`,
       `几件互不相关的事可以同时交出去，一个对话同时最多 ${MAX_OUT} 件。它要用户审批或回答问题时会停下等用户。`,
     ].join(''),
     parameters: {
       type: 'object',
       properties: {
         agent: { type: 'string', description: 'agent 的名字或 id，例如「游戏」「脚本」。' },
-        task: { type: 'string', description: '要它做的事，写完整。' },
-        expecting: { type: 'string', description: '要它交回什么，例如「哪些活动今天结束，没有就说没有」（可选）。' },
+        task: { type: 'string', description: '目标：要做成什么样，加上已经知道的情况。不写步骤。' },
+        limits: { type: 'string', description: '边界：哪些不能动、做到哪一步为止，例如「只查不改」「不要重跑」（可选）。' },
+        allow: { type: 'array', items: { type: 'string', enum: DECISION_AREAS.map(a => a.id) }, description: '用户已经明确要做、可以让对方直接做的改动类别（可选；不写就都交回给你决定）。' },
+        done_when: { type: 'string', description: '完成标准：怎样算做完，例如「列出今天结束的活动，没有就说没有」。' },
+        expecting: { type: 'string', description: '要它带回的证据：运行 id、日志原文、改了什么、结果状态（可选）。' },
       },
-      required: ['agent', 'task'],
+      required: ['agent', 'task', 'done_when'],
       additionalProperties: false,
     },
     output: { schema: {}, render: (_args, value): ContentBlock[] => [{ type: 'text', text: HANDED((value as { agent: string }).agent) }] },
@@ -91,7 +100,10 @@ export function delegateTool(deps: DelegateDeps): ToolDefinition {
     execute: async (args, exec) => {
       const parsed = Args.safeParse(args ?? {})
       if (!parsed.success) throw new Error(`参数无效：${parsed.error.issues.map(i => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`)
-      const { agent: wanted, task, expecting } = parsed.data
+      const { agent: wanted, task: goal, limits, allow, done_when: doneWhen, expecting } = parsed.data
+      const unknownKinds = (allow ?? []).filter(kind => !DECISION_AREAS.some(a => a.id === kind))
+      if (unknownKinds.length > 0) throw new Error(`allow 里没有这些类别：${unknownKinds.join('、')}。可以写：${DECISION_AREAS.map(a => a.id).join('、')}`)
+      const task = briefText(goal, { limits: limits ?? undefined, doneWhen, allow: allow ?? undefined })
       const parent = exec.agent?.session.id
       if (parent === undefined) throw new Error('只能在会话里交出去')
       const caller = deps.agentOf?.(parent)

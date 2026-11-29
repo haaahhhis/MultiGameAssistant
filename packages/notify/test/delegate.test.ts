@@ -25,13 +25,13 @@ test("work handed on goes to the agent as 助手's, returns at once, and tells �
   const fake = fakeConversations()
   const relayed = (_reply: Reply) => {}
   const tool = delegateTool({ agents: () => AGENTS, conversations: () => fake.conversations, relayed: sessionId => (sessionId === 'main-1' ? relayed : undefined) })
-  const value = await tool.execute({ agent: '游戏', task: '读明日方舟今天的活动\n只看国服', expecting: '今天结束的活动' }, exec('main-1', 'call-7'))
+  const value = await tool.execute({ agent: '游戏', task: '读明日方舟今天的活动\n只看国服', limits: '只读不记', done_when: '列出今天结束的活动，没有就说没有', expecting: '今天结束的活动' }, exec('main-1', 'call-7'))
   assert.deepEqual(value, { agent: '游戏', id: 'call-7' }, 'before the work is done')
   const handed = fake.handed[0]!
   assert.deepEqual(handed.to, { id: 'games', name: '游戏' })
   assert.equal(handed.by, '助手')
   assert.equal(handed.title, '读明日方舟今天的活动')
-  assert.equal(handed.task, '读明日方舟今天的活动\n只看国服')
+  assert.equal(handed.task, '读明日方舟今天的活动\n只看国服\n\n边界：只读不记\n完成标准：列出今天结束的活动，没有就说没有', 'the goal first, then its limits and when it is done')
   assert.equal(handed.expecting, '今天结束的活动')
   assert.deepEqual(handed.from, { sessionId: 'main-1', callId: 'call-7', asker: '助手' })
   assert.equal(handed.relay, true, 'its reply comes back as a message')
@@ -41,20 +41,41 @@ test("work handed on goes to the agent as 助手's, returns at once, and tells �
   fake.release()
 })
 
+test('a hand-off says when it is done; steps are the doer\'s', async () => {
+  const fake = fakeConversations()
+  const tool = delegateTool({ agents: () => AGENTS, conversations: () => fake.conversations })
+  await assert.rejects(tool.execute({ agent: '游戏', task: '读活动' }, exec('m', 'c')), /参数无效：done_when/)
+  assert.match(tool.description, /不写一步步怎么做/)
+  assert.deepEqual((tool.parameters as { required: string[] }).required, ['agent', 'task', 'done_when'])
+  await tool.execute({ agent: '游戏', task: '读活动', done_when: '列出来' }, exec('m', 'c2'))
+  assert.equal(fake.handed[0]!.task, '读活动\n\n完成标准：列出来', 'no limits line when there are none')
+  fake.release()
+})
+
 test('an agent that does not exist is refused, naming the ones that do', async () => {
   const fake = fakeConversations()
   const tool = delegateTool({ agents: () => AGENTS, conversations: () => fake.conversations })
-  await assert.rejects(tool.execute({ agent: '编排', task: 'x' }, exec('m', 'c')), /没有叫「编排」的 agent。可以交给：游戏、脚本/)
+  await assert.rejects(tool.execute({ agent: '编排', task: 'x', done_when: 'y' }, exec('m', 'c')), /没有叫「编排」的 agent。可以交给：游戏、脚本/)
   assert.equal(fake.handed.length, 0)
 })
 
 test(`one conversation has at most ${MAX_OUT} pieces of work out at once, counted until each comes back`, async () => {
   const fake = fakeConversations()
   const tool = delegateTool({ agents: () => AGENTS, conversations: () => fake.conversations })
-  for (let i = 0; i < MAX_OUT; i++) await tool.execute({ agent: '游戏', task: `第 ${i} 件` }, exec('m', `c${i}`))
-  await assert.rejects(tool.execute({ agent: '游戏', task: '再一件' }, exec('m', 'cx')), new RegExp(`已经有 ${MAX_OUT} 件事`))
-  await tool.execute({ agent: '游戏', task: '别的对话' }, exec('other', 'c'))
+  for (let i = 0; i < MAX_OUT; i++) await tool.execute({ agent: '游戏', task: `第 ${i} 件`, done_when: '做完' }, exec('m', `c${i}`))
+  await assert.rejects(tool.execute({ agent: '游戏', task: '再一件', done_when: '做完' }, exec('m', 'cx')), new RegExp(`已经有 ${MAX_OUT} 件事`))
+  await tool.execute({ agent: '游戏', task: '别的对话', done_when: '做完' }, exec('other', 'c'))
   fake.release()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(await tool.execute({ agent: '游戏', task: '回来以后' }, exec('m', 'cy')), { agent: '游戏', id: 'cy' })
+  assert.deepEqual(await tool.execute({ agent: '游戏', task: '回来以后', done_when: '做完' }, exec('m', 'cy')), { agent: '游戏', id: 'cy' })
+})
+
+test('the asker can let the doer make some lasting changes itself; other kinds wait for a decision', async () => {
+  const fake = fakeConversations()
+  const tool = delegateTool({ agents: () => AGENTS, conversations: () => fake.conversations })
+  await tool.execute({ agent: '脚本', task: '装 MAA', allow: ['scripts-install'], done_when: 'MAA 装好能跑' }, exec('m', 'c1'))
+  assert.equal(fake.handed[0]!.task, '装 MAA\n\n允许直接做的改动：安装、更新、删除脚本，写脚本包（scripts-install）\n完成标准：MAA 装好能跑')
+  await assert.rejects(tool.execute({ agent: '脚本', task: 'x', allow: ['everything'], done_when: 'y' }, exec('m', 'c2')), /allow 里没有这些类别：everything/)
+  assert.match(tool.description, /由接手的 agent 决定/)
+  fake.release()
 })

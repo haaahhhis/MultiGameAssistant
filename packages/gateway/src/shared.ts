@@ -71,6 +71,7 @@ export class AgentParts {
   /** Tools the parts registered: the app's own, as opposed to dsh's (role agents are narrowed among these). */
   readonly tools = new Set<string>()
   readonly #parts = new Map<number, { readonly label: string; readonly part: AgentPart }>()
+  readonly #definitions = new Map<string, ToolDefinitionLike>()
   readonly #scopes = new Map<Context, Map<number, () => void>>()
   #next = 0
   readonly #log: { warn(message: string): void }
@@ -105,15 +106,40 @@ export class AgentParts {
     }
   }
 
+  /** An app tool as a part registered it, to run a call held for a lead (changes.ts). */
+  definition(name: string): ToolDefinitionLike | undefined {
+    return this.#definitions.get(name)
+  }
+
   #apply(scope: Context, held: Map<number, () => void>, id: number, label: string, part: AgentPart): void {
     try {
       const before = toolNames(scope)
       held.set(id, part(scope))
       for (const name of toolNames(scope)) if (!before.has(name)) this.tools.add(name)
+      for (const definition of toolDefinitions(scope)) if (!before.has(definition.name)) this.#definitions.set(definition.name, definition)
     } catch (error) {
       this.#log.warn(`${label} not registered for the app's agents: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+}
+
+/** The slice of a dsh tool definition a held call is run with. */
+export interface ToolDefinitionLike {
+  readonly name: string
+  execute(args: unknown, exec: never): Promise<unknown>
+}
+
+/** The tool definitions a scope sees, the same views as toolNames. */
+function toolDefinitions(scope: Context): ToolDefinitionLike[] {
+  const found: ToolDefinitionLike[] = []
+  for (const key of [undefined, scope]) {
+    try {
+      found.push(...(scope.tools.definitions(key) as unknown as ToolDefinitionLike[]))
+    } catch {
+      // as toolNames
+    }
+  }
+  return found
 }
 
 /** The tools a scope sees: the global view and, where the registry knows the scope, its own. */

@@ -63,7 +63,8 @@ test("a shared dsh's other chats see none of the app's skills", async () => {
   const provider = scope.provider(() => {})
   scope.register({ name: 'script-analysis', description: 'd', content: 'c', source: 'bundled' })
   scope.limitTo(sessionId => sessionId === 'app-chat')
-  const names = async (sessionId?: string) => (await provider.list(sessionId === undefined ? {} : { scope: { session: { id: sessionId } } })).map(s => (s as { name: string }).name)
+  // What a catalog shows: the skills a model may invoke (the names taken over from dsh's own are not).
+  const names = async (sessionId?: string) => (await provider.list(sessionId === undefined ? {} : { scope: { session: { id: sessionId } } }) as { name: string; invocation: { modelInvocable: boolean } }[]).filter(s => s.invocation.modelInvocable).map(s => s.name)
   assert.deepEqual(await names('app-chat'), ['script-analysis'])
   assert.deepEqual(await names('coding-chat'), [], 'another chat in the same dsh')
   assert.deepEqual(await names(), ['script-analysis'], 'lists without a session (the 技能 page) still show it')

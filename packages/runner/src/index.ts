@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { Runner, type EmulatorBridge, type LibraryView } from './runs.ts'
 import { configStatus, importConfig, readConfig } from './config.ts'
 import { runnerTools } from './tools.ts'
+import { runLogsPart } from './export.ts'
 
 export { Runner, killTree, parseDuration, type EmulatorBridge, type LibraryView, type RunListener, type RunnerOptions } from './runs.ts'
 export { applyPatches, editText, setIn } from './patch.ts'
@@ -90,6 +91,11 @@ export class AdgRunner extends Service {
       }
       return () => { for (const dispose of registered) dispose() }
     }))
+
+    // history_export: the runs of the stretch the user asks for, every line (export.ts).
+    ctx.inject(['adgGateway'], scoped => {
+      scoped.effect(() => scoped.adgGateway.exportPart(runLogsPart(runner)), 'adg-runner run logs export')
+    })
 
     ctx.inject(['adgGateway'], scoped => {
       scoped.adgGateway.register({

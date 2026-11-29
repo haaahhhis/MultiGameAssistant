@@ -98,3 +98,10 @@ test('the app\'s folder is found wherever it runs from', () => {
   // This very checkout.
   assert.equal(appRoot(join(import.meta.dirname, '..', 'src')), join(import.meta.dirname, '..', '..', '..'))
 })
+
+test('history_export writes where the user says, never into the app or a script', () => {
+  assert.equal(judge('history_export', { path: 'V:\\MultiGameAssistant-logs\\2026-11-29\\15点后', since: '15:00' }), undefined, 'the user’s own folder')
+  assert.equal(judge('history_export', { path: `${DATA}\\export`, since: '15:00' }), APP_DATA, 'not the app’s data, under full access too')
+  assert.equal(judge('history_export', { path: `${REPO}\\logs`, since: '15:00' }), APP_FILES)
+  assert.equal(judge('history_export', { path: `${SCRIPT}\\logs`, since: '15:00' }, undefined, false), 'm7a', 'nor a script’s folder without full access')
+})

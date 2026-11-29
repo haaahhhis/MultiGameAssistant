@@ -36,7 +36,7 @@ import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
-import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
+import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
 import { ApprovalBroker, type ApprovalAnswerer } from './approvals.ts'
 import { importedSkills, importSkill, importUnchanged, removeSkill, saveSkill, skillSaveTool, userSkills, type ImportedSkill, type SkillImport, type SkillSaveDeps } from './skill-save.ts'
 import { invokedSkills, SkillScope, type ScopedSkillInput, type SkillOwner } from './skill-scope.ts'
@@ -49,6 +49,9 @@ import { MemoryStore, memoryTools } from './memory.ts'
 import { MemoryViews, type ViewAgent, type ViewSession } from './memory-view.ts'
 import { AutoMemory } from './memory-auto.ts'
 import { historyTools } from './history.ts'
+import { historyExportTool, type ExportPart } from './history-export.ts'
+import { HeldChanges, heldNote, pendingChangesTool } from './changes.ts'
+import { eventText } from './low-context.ts'
 import { RecallLog, recallFor, recallMessage, recallText, saidByUser } from './recall.ts'
 import { SUMMARIES_FILE, summariesReader } from './low-context.ts'
 import { convertRecords } from './convert.ts'
@@ -78,6 +81,7 @@ export { convertRecord, convertRecords } from './convert.ts'
 export { Permissions, PRESET } from './permissions.ts'
 export { convertEvent, convertLiveFrame, streamFacts } from './convert.ts'
 export { SkillScope, type Focus, type ScopedSkillInput, type ScriptRelations, type SkillOwner } from './skill-scope.ts'
+export type { ExportPart } from './history-export.ts'
 export { importedSkills, importSkill, importUnchanged, userSkills, type ImportedSkill, type SkillImport, type SkillSaveDeps } from './skill-save.ts'
 export { AGENT_PRESET, type AgentPart } from './shared.ts'
 export { pluginVersion } from './about.ts'
@@ -240,7 +244,7 @@ interface SubagentService {
 
 /** Said to every role agent: its last words close the turn, and go back to whoever handed it the work. */
 const ROLE_CLOSING = [
-  '软件派发的任务由你的原生子 agent 执行。只收到派发通知时可以结束本轮，收到子任务的交付通知后直接处理结果并汇报。自行安排本角色工作时用 subagent；agent_delegate 用于不同角色之间的协作。',
+  '软件派发的任务由你的原生子 agent 执行。只收到派发通知时可以结束本轮，收到子任务的交付通知后，按任务里的完成标准核对它带回的证据，再处理结果并汇报。自行安排本角色工作时用 subagent；agent_delegate 用于不同角色之间的协作。',
   '这是你唯一的对话：用户直接找你说的话、别的 agent 和软件交给你的事（消息开头写着「（…交给你的事：…）」）都在这里，一件接一件。',
   '能用工具、命令行、读文件（配置、日志、版本号）或脚本自己的命令和设置做到、确认到的，就这样做；截图、看画面、点屏幕是最后的办法——只有画面上才看得到、别的办法都确认不了时才用，用之前先说为什么。',
   '你每一轮最后一段回复就是这件事的结论：写清楚结果，以及需要用户做的事（没有就不写）。别人交给你的事，这段回复会作为结论交回给它；在那之前、在那之后要让它知道的，用 agent_message 发到那条线索。',
@@ -251,7 +255,7 @@ const ROLE_CLOSING = [
  * person and hands the work to the role agents (agent_delegate), so of the
  * app's tools it keeps what it needs to know where things stand and to plan;
  * doing — screens, emulators, running and installing scripts, games — is the
- * role agents'. dsh's own tools stay, as with every agent.
+ * role agents'. dsh's own tools stay, as with every agent (but roles.ts NOBODY).
  */
 const MAIN_AGENT: RoleSpec = {
   id: 'main',
@@ -262,12 +266,18 @@ const MAIN_AGENT: RoleSpec = {
     'agent_delegate', 'notice_act', 'system_info', 'skill_focus', 'skill_save', 'skill_hub_list',
     'script_list', 'script_runs', 'script_run_log', 'script_help', 'script_search', 'script_tasks', 'script_mcp_list',
     'game_list', 'game_activities', 'game_report',
-    'pipeline_*', 'schedule_*', 'monitor_incidents', 'monitor_stall_check', 'emulator_status', 'window_list',
+    // Where pipelines stand, and starting one; making and timing them is 编排's (no draft tool here either).
+    'pipeline_list', 'pipeline_get', 'pipeline_status', 'pipeline_run',
+    // A task the user named, started or stopped in one call (roles.ts LIGHT); choosing, settings and failures are 脚本's.
+    'script_run', 'script_stop',
+    // Timed tasks: at a time, an agent does one thing. dsh's reminders (schedule_create…) stay besides.
+    'schedule_task_*',
+    'monitor_incidents', 'monitor_stall_check', 'emulator_status', 'window_list',
+    // The user's chat and the runs' logs to a folder, in one call (history-export.ts).
+    'history_export',
     // The built-in browser, for its sub-agents (its own conversation hands it out: roles.ts HANDS_ON).
     'browser_*',
   ],
-  // Saving a pipeline outright is 编排's: 助手 drafts one for the user, or hands the change to 编排.
-  hide: ['pipeline_save'],
 }
 
 /** Whose memory an agent reads: its own, or for a sub-agent (`<lead>:sub`, roles.ts subAgentSpec) its lead's. */
@@ -287,13 +297,15 @@ const MAIN_AGENT_MEMBER = { id: MAIN_AGENT.id, name: MAIN_AGENT.name, descriptio
 function mainDuty(roles: readonly { readonly name: string; readonly description: string }[]): string {
   return [
     '# 你的角色：助手',
-    '你是用户的助手：和用户对话，弄清要做什么，安排谁来做。截图点击、运行和安装脚本、分析脚本和写脚本包、读游戏这些具体的事交给对应的 agent（agent_delegate），你自己不做。分析脚本、写或改脚本包交给「脚本」：保存脚本包的 pack_propose 只有它有，你的子 agent 没有。',
-    '用户要在游戏里做一件事时，交出去之前先用 script_list、script_tasks 看这个游戏下的脚本有没有这个功能：有，就交给「脚本」agent，写明用哪个脚本的哪个任务去做；脚本自带 MCP 服务时（script_mcp_list），「脚本」agent 还能直接调用它的工具，做到整个任务之外的细粒度操作（查状态、只跑某一项、改设置），也交给它；确认脚本都做不了，才交给能截图点击的 agent 自己动手，并在任务里写上脚本为什么做不了。',
-    roles.length === 0 ? '现在没有可以交给的 agent，能做的你自己做。' : `可以交给的 agent：\n${roles.map(r => `- ${r.name}：${r.description}`).join('\n')}`,
-    '运行命令、改文件这些工具不在你的对话里：用户要的这类事（整理文件、导出记录、查系统），还有查资料、读日志、比较几个方案，都开自己的子 agent（subagent）去做，它把结果交回来，你告诉用户。截图点击、运行和安装脚本、分析脚本和写脚本包这些交给对应的主 agent。',
-    '交出去的事在那个 agent 自己的对话里做，它看不到你和用户的对话，所以任务要写完整。交出去以后用一句话告诉用户交给了谁、做什么，然后结束这一轮：不要等它，也不要替它回答。',
+    '你是用户的助手：和用户对话，弄清要做什么，安排谁来做。截图点击、安装脚本、改脚本设置、分析脚本和写脚本包、读游戏、排流水线这些具体的事交给对应的 agent（agent_delegate），你自己不做。分析脚本、写或改脚本包交给「脚本」：保存脚本包的 pack_propose 只有它有，你的子 agent 没有。新建、修改流水线和它们的定时交给「编排」：保存流水线只有它能做。',
+    '用户要在游戏里做一件事时，交出去之前先用 script_list、script_tasks 看这个游戏下的脚本有没有这个功能：有，而且就是用户说的那个任务、不用改设置，你自己用 script_run 启动它（要等结果，用 script_runs 带上 run_id 和 wait_seconds），要停用 script_stop；要在几个脚本里挑、要改设置、跑失败了要处理，交给「脚本」agent，写明用哪个脚本的哪个任务；脚本自带 MCP 服务时（script_mcp_list），「脚本」agent 还能直接调用它的工具，做到整个任务之外的细粒度操作（查状态、只跑某一项、改设置），也交给它；确认脚本都做不了，才交给能截图点击的 agent 自己动手，并在任务里写上脚本为什么做不了。',
+    // Who they are and what each takes is the team section's list (teamPrompt): not twice in the prompt.
+    roles.length === 0 ? '现在没有可以交给的 agent，能做的你自己做。' : '可以交给谁、各自做什么，见「团队」里的主 agent 列表：按那里写的交，交错了，对方没有做这件事的工具。',
+    '这些你自己做，不交出去，也不开子 agent：导出聊天记录和脚本运行日志用 history_export，一次调用就把整个文件夹写好，不要去翻软件的数据目录或源码；提醒（schedule_create）和到点让某个 agent 做一件事的定时任务（schedule_task_save）你自己设；查脚本、运行记录和日志、游戏活动、流水线状态这些看一眼的事，用你自己的工具。',
+    '运行命令、改文件这些工具不在你的对话里：用户要的这类事（整理文件、查系统），还有查资料、比较几个方案，开自己的子 agent（subagent）去做，它把结果交回来，你告诉用户。',
+    '交出去的事在那个 agent 自己的对话里做，它看不到你和用户的对话。agent_delegate 的 task 写目标和你已经知道的情况，limits 写边界，done_when 写完成标准，expecting 写要它带回的证据；用户已经明确要做的改动（装、删、改设置、存技能），那一类写进 allow，它就直接做，不然它会先交回去决定。不写一步步怎么做，用什么工具由它决定。交出去以后用一句话告诉用户交给了谁、做什么，然后结束这一轮：不要等它，也不要替它回答。',
     '它做的过程中可能回头问你（消息开头是「（「某 agent」在线索 … 里问你：…）」），这种消息会插进你正在做的事：它在等，先回答它。能答就用 agent_message 回答；要用户决定的，先用 kind: update 说一声、去问用户，有了结果再回答。它也可能只是告诉你一件事（「… 里告诉你：…」），不用回它。你要补充或改主意，同样用 agent_message 发到那条线索，马上送到它那里。',
-    '它做完后，回复会作为一条新消息发到这里，开头是「（「某 agent」交回了…）」或「（「某 agent」没有做完…）」。收到后用一两句话把要点告诉用户：结论、要用户做的事。没做成就直说：没做成、当时请它做什么、你接下来能做什么。',
+    '它做完后，回复会作为一条新消息发到这里，开头是「（「某 agent」交回了…）」或「（「某 agent」没有做完…）」。收到后先看它带回的证据对不对得上完成标准（看得到的用你的工具看一眼，不要重做），对不上就用 agent_message 让它补，或者照实告诉用户没做成；对得上就用一两句话把要点告诉用户：结论、要用户做的事。没做成就直说：没做成、当时请它做什么、你接下来能做什么。',
     '软件自己也会把事交给 agent（比如监控发现脚本出了问题，交给干预处理），结果同样发到这里，你照样把要点告诉用户。主 agent 之间可以直接交流，不会叫醒你；要知道它们说了什么，用 agent_threads 看。用户也可以直接去某个 agent 的对话里找它，那些你看不到。',
   ].join('\n\n')
 }
@@ -312,6 +324,8 @@ export class AdgGateway extends Service {
   private readonly registry = new CapabilityRegistry()
   private readonly workspace: string | undefined
   private archived = new Set<string>()
+  /** What other parts of the app add to history_export (the runner's run logs). */
+  private readonly exportParts = new Set<ExportPart>()
   /** The latest context projections per session (a control frame carries only the keys its event changed). */
   private readonly contexts = new Map<string, { pressure?: unknown; breakdown?: unknown }>()
   /** The latest non-empty inbox projection per session, so the queue can be sent again when only the taken messages change. */
@@ -365,6 +379,10 @@ export class AdgGateway extends Service {
   private readonly agents = new Map<string, LiveAgent>()
   private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly dispose: () => void }>()
   private readonly appChildren = new Set<string>()
+  /** Lasting changes sub-agents asked for, held for their leads (changes.ts). */
+  private readonly held: HeldChanges
+  /** What each sub-agent's brief lets it change itself (grantsIn), read once. */
+  private readonly grants = new Map<string, Set<string>>()
   private readonly assignedSpecs = new WeakMap<RoleSpec, RoleSpec>()
   private readonly subAgentSpecs = new WeakMap<RoleSpec, RoleSpec>()
   private persona: PersonaStore | undefined
@@ -391,6 +409,7 @@ export class AdgGateway extends Service {
     this.newInput = new NewInput(ctx)
     this.agentModels = new AgentModels(config.dataDir === undefined ? undefined : join(config.dataDir, 'agent-models.json'), config.dataDir === undefined ? undefined : join(config.dataDir, 'role-model.json'))
     this.roles = new SessionRoles(config.dataDir === undefined ? undefined : join(config.dataDir, 'session-roles.json'), () => this.broadcast('roles/changed', { items: this.roles.list() }))
+    this.held = new HeldChanges(config.dataDir === undefined ? undefined : join(config.dataDir, 'held-changes.json'))
     this.homes = new AgentHomes(config.dataDir === undefined ? undefined : join(config.dataDir, 'agent-homes.json'))
     this.handOffs = new HandOffs(config.dataDir === undefined ? undefined : join(config.dataDir, 'handoffs.json'), item => this.broadcast('handoffs/changed', { item }), log)
     // A dsh of its own: every agent gets the app's parts (agentPart), registered from here.
@@ -577,6 +596,9 @@ export class AdgGateway extends Service {
         const noted = desk?.reminderNote?.(exec.agent.session.id, exec.arguments.prompt)
         if (noted !== undefined) exec.arguments = { ...exec.arguments, prompt: noted }
       }
+      // A sub-agent's lasting change waits for its lead, unless its brief allows that kind (changes.ts).
+      const held = this.holdForLead(exec)
+      if (held !== undefined) return held
       return next()
     }) as never)
     // An agent set a timed task or a reminder with its own tool: the UI tells the person, and takes them to 定时.
@@ -870,7 +892,8 @@ export class AdgGateway extends Service {
         id: SKILLS_CAPABILITY,
         version: 1,
         methods: {
-          'skills/list': async (_params, call) => ({ skills: (await scoped.skills.list(options(call.signal))).map(info) }),
+          // Not the names taken over so nobody sees dsh's skill of that name (skill-scope.ts SHADOWED_SKILLS).
+          'skills/list': async (_params, call) => ({ skills: (await scoped.skills.list(options(call.signal))).filter(s => s.invocation?.modelInvocable !== false || s.invocation?.userInvocable !== false).map(info) }),
           'skills/get': async (params, call) => {
             const { name } = params as RequestParams<'skills/get'>
             const skill = await scoped.skills.get(name, options(call.signal))
@@ -1099,6 +1122,27 @@ export class AdgGateway extends Service {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       })
       for (const tool of history) this.agentPart(`adg-gateway ${tool.name}`, agent => agent.tools.register(tool))
+      // A stretch of a conversation and the app's records of it, to a folder the user names (history-export.ts).
+      const exporter = historyExportTool({
+        agentOf: sessionId => this.memoryOwner(sessionId),
+        nameOf: agent => (agent === MAIN_AGENT.id ? MAIN_AGENT.name : this.roles.spec(agent)?.name ?? agent),
+        sessions: (agent, signal) => this.sessionsOf(agent, signal),
+        read: (sessionId, maxMessages, signal) => this.sessionEvents(sessionId, maxMessages, signal),
+        parts: () => [...this.exportParts],
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+      this.agentPart(`adg-gateway ${exporter.name}`, agent => agent.tools.register(exporter))
+      // The lasting changes its sub-agents left for it to decide (changes.ts): made as the lead's own calls.
+      const pending = pendingChangesTool({
+        store: this.held,
+        run: async (tool, args, exec) => {
+          const definition = this.parts.definition(tool)
+          if (definition === undefined) throw new Error(`${tool} 现在不可用（提供它的插件没有加载）`)
+          return definition.execute(args, { ...(exec as object), name: tool, arguments: args } as never)
+        },
+        sameAgent: (a, b) => a === b || (this.memoryOwner(a) !== undefined && this.memoryOwner(a) === this.memoryOwner(b)),
+      })
+      this.agentPart(`adg-gateway ${pending.name}`, agent => agent.tools.register(pending))
 
       // What the user just said may touch kept entries the prompt has no room for (recall.ts): they come along, once.
       // Appended after the step's messages, so the prompt cache keeps working; prepended, so it sees the step's own messages.
@@ -1372,7 +1416,7 @@ Content-Length: 0
     try {
       // Every agent, sub-agents too: the app's own program, data and settings are not theirs (the guard refuses those writes).
       const duty = [spec.duty, APP_FILES_RULE, spec.subAgentOf === undefined ? ROLE_CLOSING : undefined].filter(text => text !== undefined && text !== '').join('\n\n')
-      const text = spec === MAIN_AGENT ? () => `${mainDuty(this.roles.list())}\n\n${APP_FILES_RULE}` : () => duty
+      const text = spec === MAIN_AGENT ? () => `${mainDuty(this.roles.members())}\n\n${APP_FILES_RULE}` : () => duty
       // After the app's identity, before the reply style.
       disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:role', order: 10_095, interpolate: false, text }))
       // What it remembers of the user (memory.ts): a sub-agent reads its lead's, and leaves the writing to it.
@@ -1386,7 +1430,7 @@ Content-Length: 0
       if (spec.subAgentOf === undefined) {
         const persona = this.persona
         const known = (member: { readonly id: string; readonly name: string; readonly description: string }) => ({ ...member, alias: persona?.of(member.id).name })
-        disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:team', order: 10_096, interpolate: false, text: () => teamPrompt(spec, known(MAIN_AGENT_MEMBER), this.roles.list().map(known), { browser: this.parts.tools.has('browser_navigate') }) }))
+        disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:team', order: 10_096, interpolate: false, text: () => teamPrompt(spec, known(MAIN_AGENT_MEMBER), this.roles.members().map(known), { browser: this.parts.tools.has('browser_navigate') }) }))
         if (persona !== undefined) disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:persona', order: 10_100, interpolate: false, text: () => personaPrompt(persona.of(spec.id)) }))
       }
     } catch (error) {
@@ -1517,6 +1561,47 @@ Content-Length: 0
    * sessions, and for a sub-agent, its parent's made into a sub-agent's.
    * A shared dsh's other chats, and their sub-agents, are nothing of ours.
    */
+  /**
+   * A sub-agent's call that makes a lasting change (DECISION_AREAS) its brief does not allow: held
+   * for its lead instead of made, and the sub-agent told so in place of the result (changes.ts).
+   * @returns the result to give, or undefined to make the call.
+   */
+  private holdForLead(exec: { name: string; agent?: { session: { id: string } }; arguments: Record<string, unknown> }): unknown {
+    const sessionId = exec.agent?.session.id
+    if (sessionId === undefined) return undefined
+    const area = decisionOf(exec.name, exec.arguments)
+    if (area === undefined || this.specOf(sessionId)?.subAgentOf === undefined) return undefined
+    if (this.grantsOf(sessionId).has(area.id)) return undefined
+    const lead = this.parentSession(sessionId)
+    if (lead === undefined) return undefined
+    const change = this.held.hold({ tool: exec.name, args: exec.arguments, area, from: sessionId, lead })
+    this.log.info(`held ${change.id} for ${lead}: ${exec.name} from ${sessionId}`)
+    const text = heldNote(change)
+    return { isError: false, value: { held: change.id, kind: area.title, summary: change.summary, note: text }, content: [{ type: 'text', text }] }
+  }
+
+  /**
+   * What a sub-agent's brief lets it change itself: its first message from its parent (source
+   * `user`), not dsh's notes before it (the working directory it starts in, the runtime context…).
+   */
+  private grantsOf(sessionId: string): Set<string> {
+    const known = this.grants.get(sessionId)
+    if (known !== undefined) return known
+    const session = this.agents.get(sessionId)?.session as { seq?: number; eventAt?(seq: number): TimedEvent | undefined } | undefined
+    let granted = new Set<string>()
+    for (let seq = 0; session?.eventAt !== undefined && seq <= (session.seq ?? 0) && seq <= 200; seq++) {
+      const event = session.eventAt(seq)
+      if (event?.type !== 'user/message') continue
+      const kind = (event.data as { source?: { kind?: unknown } } | undefined)?.source?.kind
+      if (kind !== undefined && kind !== 'user') continue
+      granted = grantsIn(eventText(event))
+      break
+    }
+    this.grants.set(sessionId, granted)
+    while (this.grants.size > 500) this.grants.delete(this.grants.keys().next().value!)
+    return granted
+  }
+
   private specOf(sessionId: string): RoleSpec | undefined {
     const header = this.agents.get(sessionId)?.session.header
     if (header?.origin === 'subagent' && header.parentSession !== undefined) {
@@ -1601,7 +1686,7 @@ Content-Length: 0
         // Leave that turn for the native settlement, which carries the child's result.
         await parent.send({
           id: randomUUID(), role: 'user',
-          content: [{ type: 'text', text: `（你负责的子任务：${title}）\n已将下列指令派给你的子 agent「${activation.name}」。它会直接向你交付结果。结论会自动送达，收到后向用户汇报。等待期间可以处理其他消息，无需轮询或重复派发。\n\n${instruction}` }],
+          content: [{ type: 'text', text: `（你负责的子任务：${title}）\n已将下列指令派给你的子 agent「${activation.name}」。它会直接向你交付结果。结论会自动送达：收到后按下面的完成标准核对它带回的证据，再汇报。等待期间可以处理其他消息，无需轮询或重复派发。\n\n${instruction}` }],
           source: { kind: 'adg-task-dispatched', form: 'notice', summary: title, childId },
         } as never, 'next-step', false)
         const result = await activation.result
@@ -1869,6 +1954,12 @@ Content-Length: 0
    */
   agentPart(label: string, part: AgentPart): void {
     this.ctx.effect(() => this.parts.add(label, part), label)
+  }
+
+  /** Add what a part of the app holds for a stretch of time to history_export (the runner's run logs). @returns the disposer. */
+  exportPart(part: ExportPart): () => void {
+    this.exportParts.add(part)
+    return () => { this.exportParts.delete(part) }
   }
 
   /**

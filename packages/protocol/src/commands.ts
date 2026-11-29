@@ -81,7 +81,7 @@ export const COMMANDS: readonly SlashCommand[] = [
     expand: arg => [
       `帮我把脚本编排成流水线：${arg === '' ? '把我装好的各个脚本的日常任务排成每天能自动跑的流程' : arg}。按技能 pipeline-planning：`,
       '1. 先 system_info 看电脑配置（能不能同时跑几个游戏），pipeline_list 看已有的流水线，script_tasks 看各脚本有哪些任务；',
-      '2. 排好后保存：你是「编排」就用 pipeline_save 直接保存；不是就用 pipeline_draft 起草（草稿，我在「编排」页保存后才会按定时运行），或者交给「编排」。模拟器和前台脚本能并行的并行，失败不要挡住别的；',
+      '2. 排好后保存：你是「编排」就用 pipeline_save 直接保存；不是就整件事交给「编排」（agent_delegate）去排和保存，只有没有「编排」时才用 pipeline_draft 起草（草稿，我在「编排」页保存后才会按定时运行）。模拟器和前台脚本能并行的并行，失败不要挡住别的；',
       '3. 说清楚为什么这样排、哪些步骤并行、估计多久、建议定在几点跑。',
     ].join('\n'),
   },

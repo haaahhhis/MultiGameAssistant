@@ -96,13 +96,14 @@ export function presetOverride(upstream, id) {
 
   // The app's agents read their own skills only (its core ones, the 技能库's, the ones saved here), not the
   // folders other agents on the machine share: ~/.agents/skills, ~/.dsh/skills, a working folder's
-  // .agents/skills or .dsh/skills. dsh's bundled skills stay.
+  // .agents/skills or .dsh/skills; nor dsh's own, which are not about games or scripts: the dsh-doc its preset
+  // adds as a custom folder (removed below), and the office and sandbox skills dsh's plugins register
+  // themselves (taken over in the gateway: skill-scope.ts SHADOWED_SKILLS).
   const skills = rowOf(row, '@deepseek-ai/dsh-skill-filesystem', id)
   const own = [
-    `${skills.indent}  # The app's agents read their own skills only, not the folders other agents on the machine share`,
-    `${skills.indent}  # (~/.agents/skills, ~/.dsh/skills, a working folder's .agents/skills or .dsh/skills); dsh's bundled ones stay.`,
+    `${skills.indent}  # The app's agents read the app's own skills only: not the folders other agents on the machine share`,
+    `${skills.indent}  # (~/.agents/skills, ~/.dsh/skills, a working folder's .agents/skills or .dsh/skills), nor dsh's own.`,
     `${skills.indent}  includeDefaultRoots: false`,
-    `${skills.indent}  bundledSkillDir: !!js "process.env.DSH_BUNDLED_SKILL_DIR || undefined"`,
   ]
   if (row[skills.at + 1] === `${skills.indent}config:`) {
     const end = row.findIndex((l, i) => i > skills.at + 1 && !l.startsWith(`${skills.indent}  `))
@@ -125,6 +126,15 @@ export function presetOverride(upstream, id) {
 
   const body = [...row]
   for (const { after, lines: added } of inserts.sort((a, b) => b.after - a.after)) body.splice(after + 1, 0, ...added)
+  // dsh's preset adds its own skills folder (dsh-agent-preset/skills: dsh-doc) as a custom one: not here.
+  const fsRow = body.findIndex(l => l.trim() === "name: '@deepseek-ai/dsh-skill-filesystem'")
+  const nextRow = body.findIndex((l, i) => i > fsRow && l.startsWith(`${skills.indent.slice(2)}- `))
+  const custom = body.findIndex((l, i) => i > fsRow && (nextRow === -1 || i < nextRow) && l === `${skills.indent}  customSkillDirs:`)
+  if (custom !== -1) {
+    let to = custom + 1
+    while (to < body.length && body[to].startsWith(`${skills.indent}    `)) to++
+    body.splice(custom, to - custom)
+  }
   const what = id === 'standard'
     ? ["# dsh's standard agent preset, whole (a preset is overridden whole), with automatic compaction", '# following 设置 → 对话压缩, and sub-agents under the ptc preset.']
     : ["# dsh's ptc agent preset, whole: what sub-agents run (tools called from run_code programs), with", '# automatic compaction following 设置 → 对话压缩.']

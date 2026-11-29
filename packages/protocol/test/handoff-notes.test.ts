@@ -74,3 +74,22 @@ test('a task can carry what the two said before, and still reads back as the tas
   assert.equal(note?.returns, true)
   assert.doesNotMatch(taskMessage('助手', 'x', 'y', true, 't1', { who: '「助手」', lines: [] }), /之前的来往/)
 })
+
+test('a brief: the goal first, then its limits, the lasting changes it may make, and when it is done', async () => {
+  const { briefText, grantsIn, decisionOf, DECISION_AREAS } = await import('../src/index.ts')
+  const brief = briefText('查三月七为什么没勾日常', { limits: '只查不改', allow: ['scripts-config', 'nope'], doneWhen: '找到原因' })
+  assert.equal(brief, '查三月七为什么没勾日常\n\n边界：只查不改\n允许直接做的改动：改脚本配置（scripts-config）\n完成标准：找到原因')
+  assert.deepEqual([...grantsIn(brief)], ['scripts-config'], 'read back from its own line')
+  assert.deepEqual([...grantsIn('做这件事\n允许直接做的改动：保存技能、改流水线和定时')].sort(), ['pipelines-edit', 'skills'], 'titles a lead wrote by hand')
+  assert.equal(grantsIn('允许直接做的改动：全部').size, DECISION_AREAS.length)
+  assert.equal(grantsIn(taskMessage(BY_YOU, '优化脚本', '…')).size, DECISION_AREAS.length, 'what the user clicked is the user asking')
+  assert.equal(grantsIn(taskMessage('监控', '出错', '修一下')).size, 0, 'the app handing work on is not')
+  assert.equal(grantsIn('改脚本配置也行').size, 0, 'only the label counts')
+  // As a lead wrote it on the live host, 2026-11-30: inside one paragraph.
+  assert.deepEqual([...grantsIn('目标：用 skill_save 保存技能 held-check-granted。允许直接做的改动：保存技能。完成标准：保存成功，改脚本配置不算。')], ['skills'], 'to the end of its sentence only')
+  assert.deepEqual([...grantsIn('目标：查日志 允许直接做的改动：改脚本配置 完成标准：保存技能以后')], ['scripts-config'], 'or to the next label')
+  assert.equal(decisionOf('pack_propose', {})?.id, 'scripts-install')
+  assert.equal(decisionOf('game_routine', { action: 'add' })?.id, 'games-setup')
+  assert.equal(decisionOf('game_routine', { action: 'set' }), undefined, 'ticking a 日常 with its evidence is the work, not a decision')
+  assert.equal(decisionOf('script_run', {}), undefined)
+})

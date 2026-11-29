@@ -6,6 +6,7 @@ export const SCRIPT_ROLE: RoleSpec = {
   id: 'scripts',
   name: '脚本',
   description: '安装和介绍脚本、检查脚本包、合并技能',
+  handles: '脚本的事都交给它：安装、更新、介绍脚本；游戏里要做的事有脚本能做时，用那个脚本的任务去做（运行、停止、看运行结果）；改脚本设置、修运行环境；分析脚本、写和改脚本包；安装、合并技能；按脚本添加日常周常。不读游戏活动、不改流水线。',
   order: 30,
   titles: ['安装脚本', '脚本介绍', '检查脚本包', '合并技能'],
   // Scripts, their packs and environment, skills; the screen for setup programs. No game reading or pipelines.

@@ -43,7 +43,7 @@ const llm = await startFakeLlm({
     // 助手, the reply back: the gist.
     if (/^（「[^」]+」交回了/.test(said)) return { text: `（模拟模型）游戏读完了：${said.split('\n\n')[1] ?? ''}` }
     if (/交给/.test(said) && body.tools.some(t => (t.function?.name ?? t.name) === 'agent_delegate')) {
-      return { toolCalls: [{ name: 'agent_delegate', arguments: { agent: '游戏', task: '读一下明日方舟国服今天的活动，哪些今天结束。', expecting: '今天结束的活动，没有就说没有' } }] }
+      return { toolCalls: [{ name: 'agent_delegate', arguments: { agent: '游戏', task: '读一下明日方舟国服今天的活动，哪些今天结束。', done_when: '列出今天结束的活动', expecting: '今天结束的活动，没有就说没有' } }] }
     }
     // Any of this turn's messages (earlier ones may still be waiting for an answer).
     const turn = messages.slice(lastAssistant + 1).filter(m => m.role === 'user').map(m => textOf(m.content))

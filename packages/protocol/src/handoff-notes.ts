@@ -8,6 +8,7 @@
  * ONE DECLARATION, READ FROM BOTH SIDES: a rewording here changes the server
  * and the UI together.
  */
+import { DECISION_AREAS } from './permissions.ts'
 
 /** Who stands for the person when they clicked something in the app (读取游戏, 安装脚本). */
 export const BY_YOU = '你'
@@ -36,6 +37,47 @@ const THREAD_LINE = /^（这件事的线索是 (\S+)：做的过程中要问清�
 const PAST_HEAD = (who: string) => `（你和${who}之前的来往，从旧到新。可能已经过时；要看完整的，用 agent_threads 带 id：`
 const PAST_LINE = /^（你和.{1,20}之前的来往，/
 const PAST_END = '）'
+
+/** The labelled lines of a brief (agent_delegate), after its goal. */
+export const BRIEF_LIMITS = '边界'
+export const BRIEF_DONE_WHEN = '完成标准'
+/** The kinds of lasting change the doer may make itself (DECISION_AREAS); any other it hands back undone, held. */
+export const BRIEF_ALLOW = '允许直接做的改动'
+
+/**
+ * A brief as the agent doing the work reads it: the goal and what is already known first, then
+ * one labelled line each for its limits (what not to touch, how far to go), the lasting changes it
+ * may make itself, and when it is done. Steps are the doer's: the asker says what and how far, not
+ * which tools. What evidence comes back (`expecting`) the hand-off adds as 「要交回的」.
+ * @param parts.allow - DECISION_AREAS ids; unknown ones are left out.
+ */
+export function briefText(task: string, parts: { readonly limits?: string | undefined; readonly doneWhen?: string | undefined; readonly allow?: readonly string[] | undefined }): string {
+  const allowed = DECISION_AREAS.filter(area => parts.allow?.includes(area.id) === true)
+  const lines = [
+    ...(parts.limits?.trim() ? [`${BRIEF_LIMITS}：${parts.limits.trim()}`] : []),
+    ...(allowed.length > 0 ? [`${BRIEF_ALLOW}：${allowed.map(area => `${area.title}（${area.id}）`).join('、')}`] : []),
+    ...(parts.doneWhen?.trim() ? [`${BRIEF_DONE_WHEN}：${parts.doneWhen.trim()}`] : []),
+  ]
+  return lines.length === 0 ? task.trim() : `${task.trim()}\n\n${lines.join('\n')}`
+}
+
+/**
+ * The lasting changes a brief lets its doer make itself: its 「允许直接做的改动」 line, naming kinds
+ * by id or title, or 全部. A task the user clicked in the app (`（你在软件里点的：…）`) is the
+ * user's own request: every kind. Nothing named: none (each such call is held for the lead).
+ * @returns DECISION_AREAS ids.
+ */
+export function grantsIn(brief: string): Set<string> {
+  if (brief.trimStart().startsWith(`（你在软件里点的：`)) return new Set(DECISION_AREAS.map(area => area.id))
+  // A lead may write it inside a paragraph: what follows the label, to the end of its sentence or the next label.
+  const at = brief.search(new RegExp(`${BRIEF_ALLOW}[：:]`))
+  if (at === -1) return new Set()
+  const rest = brief.slice(at + BRIEF_ALLOW.length + 1).split('\n')[0]!
+  const stop = rest.search(new RegExp(`[。；;]|(${BRIEF_LIMITS}|${BRIEF_DONE_WHEN}|带回|要交回的|目标)[：:]`))
+  const named = stop === -1 ? rest : rest.slice(0, stop)
+  if (/全部|所有/.test(named)) return new Set(DECISION_AREAS.map(area => area.id))
+  return new Set(DECISION_AREAS.filter(area => named.includes(area.id) || named.includes(area.title)).map(area => area.id))
+}
 
 /**
  * What an agent is handed: its note, then the work. `returns`: its reply goes
