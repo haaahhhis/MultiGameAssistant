@@ -50,6 +50,8 @@ export type ChatItem =
     readonly interrupted: boolean
     readonly model?: string
     readonly time: number
+    /** The agent turn it belongs to (dsh's turn number); a sub-task settling or a hand-off coming back starts one without a person's message. */
+    readonly turn?: number
   }
   | {
     readonly kind: 'tool'
@@ -188,7 +190,7 @@ export function buildChat(
         if (text.trim() !== '' || reasoning.trim() !== '') {
           items.push({
             kind: 'assistant', id: `a:${event.seq}`, text, reasoning, live: false,
-            interrupted: event.interrupted === true, time: event.time,
+            interrupted: event.interrupted === true, time: event.time, turn: event.turn,
             ...(event.model === undefined ? {} : { model: event.model }),
           })
         }
@@ -271,7 +273,7 @@ export function buildChat(
       else if (delta.kind === 'reasoning') reasoning += delta.text
     }
     items.push({
-      kind: 'assistant', id: `live:${live.attemptId}`, text, reasoning, live: true, interrupted: false,
+      kind: 'assistant', id: `live:${live.attemptId}`, text, reasoning, live: true, interrupted: false, turn: live.turn,
       time: live.deltas[0]?.time ?? Date.now(),
     })
   }

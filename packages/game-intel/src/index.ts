@@ -24,12 +24,12 @@ import { Calendar, type OwnPatch, type ReadEvent, type ReadNotice } from './cale
 import { readNoticeArticle } from './read-notice.ts'
 import { ExeIcons } from '@adg/protocol/node'
 import { DailyReport, localDay, realClock, type Clock } from './daily.ts'
-import { buildReport, recentDigest } from './report.ts'
+import { buildReport, recentDigest, type ReportGame } from './report.ts'
 import { wallClock } from './time.ts'
 import { readHoyo, readPools, readSmw, readSra, readSteam, steamNewsSource, type Fetch, type SiteEvent, type SitePool, type SiteVersion } from './sources.ts'
 import { matchScripts } from './script-match.ts'
 import { followedId, followedManifest, givesPools, poolSources, SRA_GAMES } from './sra-games.ts'
-import { gameRoutines, periodKey, resetsOf, RoutineBook, routineEvents, type RoutineDef, type RoutineDone, type RoutineLink } from './routines.ts'
+import { gameRoutines, periodKey, resetsOf, RoutineBook, routineEvents, withOfficialRoutines, type RoutineDef, type RoutineDone, type RoutineLink } from './routines.ts'
 import { ReadingTasks } from './reading-tasks.ts'
 import { readPublisher } from './publisher-news.ts'
 import { ReportedArticles } from './web-delivery.ts'
@@ -154,6 +154,8 @@ export class AdgGameIntel extends Service {
       lastDay: () => calendar.report.lastDay,
       send: async day => {
         await this.refresh().catch(() => [])
+        // 日常 / 周常 as the period's runs show them, before they go in the report.
+        await this.backfill(true)
         await this.sendReport(day)
       },
       log: { warn: m => log.warn(m) },
@@ -202,6 +204,8 @@ export class AdgGameIntel extends Service {
         activities: game => calendar.list(game),
         notices: game => calendar.notices(game),
         recordNotices: async (game, notices) => { await this.ready; return this.recordNotices(game, notices) },
+        routines: game => this.routineStatus(game),
+        setRoutine: async (game, routine, done, evidence) => { await this.ready; return this.setRoutine(game, routine, done, 'agent', evidence) },
         recordPools: async (game, pools) => {
           await this.ready
           this.game(game)
@@ -246,6 +250,15 @@ export class AdgGameIntel extends Service {
         line: (run, line) => this.routineLine(run, line),
         state: run => this.routineRun(run),
       }), 'adg-game-intel routines')
+      // What ran before this start (or before a routine existed) counts too.
+      void this.ready.then(() => this.backfill(true))
+    })
+    // A pack saved again (an agent's pack_propose, the 技能库's update) may bring routines or log patterns: read the period's runs for them.
+    ctx.inject(['adgScripts'], scoped => {
+      scoped.effect(() => scoped.adgScripts.library.onPacksChanged(() => {
+        this.runHits.clear()
+        void this.ready.then(() => this.backfill(true))
+      }), 'adg-game-intel routines on pack changes')
     })
 
     // ── capability ──
@@ -258,6 +271,7 @@ export class AdgGameIntel extends Service {
           'games/list': async () => {
             await this.ready
             await this.loadGames(log)
+            void this.backfill()
             // The events of the games on the page only (one taken off or deleted shows none).
             const shown = new Set(this.games.map(g => g.manifest.id))
             return { games: this.infos(), activities: calendar.list().filter(a => shown.has(a.game)), notices: calendar.notices().filter(n => shown.has(n.game)), settings: calendar.settings, report: { ...calendar.report, ...(this.daily.next() === undefined ? {} : { next: this.daily.next() }) } }
@@ -373,8 +387,7 @@ export class AdgGameIntel extends Service {
           'games/routine/set': async params => {
             await this.ready
             const p = params as RequestParams<'games/routine/set'>
-            await this.setRoutine(p.game, p.routine, p.done)
-            changed(p.game)
+            await this.setRoutine(p.game, p.routine, p.done, 'user')
             return {}
           },
           'games/routine/add': async params => {
@@ -774,18 +787,21 @@ export class AdgGameIntel extends Service {
 
   // ── 日常 / 周常 ──
 
-  /** The packs of the scripts that play a game (pack ids or library script ids), once each, with their names. */
-  private scriptPacks(ids: readonly string[]): Array<{ id: string; name: string; manifest: ScriptManifest | undefined }> {
+  /**
+   * The packs of the scripts that play a game (pack ids or library script ids), once each, with their names.
+   * A user pack keeps the routines of the official one it replaced (withOfficialRoutines).
+   */
+  private scriptPacks(ids: readonly string[]): Array<{ id: string; name: string; manifest: Pick<ScriptManifest, 'routines' | 'tasks'> | undefined }> {
     const library = this.ctx.get('adgScripts')?.library
     if (library === undefined) return []
     const names = new Map(library.list().scripts.map(s => [s.id, s.name]))
-    const out = new Map<string, { id: string; name: string; manifest: ScriptManifest | undefined }>()
+    const out = new Map<string, { id: string; name: string; manifest: Pick<ScriptManifest, 'routines' | 'tasks'> | undefined }>()
     for (const id of ids) {
-      let manifest: ScriptManifest | undefined
-      try { manifest = library.packOf(id)?.manifest } catch { manifest = undefined }
-      manifest ??= library.pack(id)?.manifest
-      if (manifest === undefined || out.has(manifest.id)) continue
-      out.set(manifest.id, { id: manifest.id, name: names.get(id) ?? manifest.name, manifest })
+      let pack
+      try { pack = library.packOf(id) } catch { pack = undefined }
+      pack ??= library.pack(id)
+      if (pack === undefined || out.has(pack.manifest.id)) continue
+      out.set(pack.manifest.id, { id: pack.manifest.id, name: names.get(id) ?? pack.manifest.name, manifest: withOfficialRoutines(pack.manifest, pack.over?.manifest) })
     }
     return [...out.values()]
   }
@@ -821,29 +837,54 @@ export class AdgGameIntel extends Service {
     return { routines, resets: { daily: resets.daily.end, weekly: resets.weekly.end }, ...(hidden === 0 ? {} : { hiddenRoutines: hidden }) }
   }
 
-  /** The user ticks a routine off for the current period, or takes it back. */
-  private async setRoutine(gameId: string, routineId: string, done: boolean): Promise<void> {
+  /** A game's routines as the agent reads them (game_routine), after looking through the period's runs. */
+  async routineStatus(gameId: string): Promise<{ game: string; routines: NonNullable<GameInfo['routines']>; resets: NonNullable<GameInfo['resets']> }> {
+    await this.ready
     const { manifest } = this.game(gameId)
-    const def = this.routineDefs(manifest, this.scriptsOf(gameId)).find(r => r.id === routineId)
-    if (def === undefined) throw new Error(`没有日常「${routineId}」`)
+    await this.backfill(true)
+    const info = this.routineInfo(manifest, this.scriptsOf(gameId))
+    return { game: gameId, routines: info.routines ?? [], resets: info.resets! }
+  }
+
+  /**
+   * Tick a routine off for the current period, or take it back: the person on
+   * the game page (`user`), or an agent that saw it done (`agent`, with what it
+   * saw). Found by id or by name.
+   */
+  async setRoutine(gameId: string, routine: string, done: boolean, by: 'user' | 'agent' = 'user', detail?: string): Promise<GameRoutine> {
+    const { manifest } = this.game(gameId)
+    const defs = this.routineDefs(manifest, this.scriptsOf(gameId))
+    const def = defs.find(r => r.id === routine) ?? defs.find(r => r.name === routine.trim())
+    if (def === undefined) throw new Error(`没有日常「${routine}」；有：${defs.map(r => `${r.name}（${r.id}）`).join('、') || '没有'}`)
     const now = this.clock.now()
     const events = routineEvents(def, this.calendar.list(gameId), now)
     const period = periodKey(def, resetsOf(manifest, now), events, now)
     if (period === undefined) throw new Error(`「${def.name}」现在没有正在进行的一期`)
-    if (done) await this.routines.mark(gameId, def.id, { key: period.key, at: now, by: 'user' })
-    else await this.routines.unmark(gameId, def.id)
+    if (done) {
+      await this.routines.unmark(gameId, def.id)
+      await this.routines.mark(gameId, def.id, { key: period.key, at: now, by, ...(detail === undefined || detail.trim() === '' ? {} : { detail: detail.trim().slice(0, 200) }) })
+    } else await this.routines.unmark(gameId, def.id)
     const running = events.find(a => (a.startsAt ?? 0) <= now)
     if (def.period === 'event' && running !== undefined) await this.calendar.progress(running.id, { finished: done }, now)
+    this.changed(gameId)
+    return this.routineInfo(manifest, this.scriptsOf(gameId)).routines!.find(r => r.id === def.id)!
   }
 
   /** The routines a run can tick off, worked out once per run: of the games its script plays, its pack's links and the games' own. */
   private readonly runHits = new Map<string, Array<{ game: string; def: RoutineDef; link: RoutineLink }>>()
   private readonly runsDone = new Set<string>()
-  private ticking: Promise<void> = Promise.resolve()
+  private ticking: Promise<unknown> = Promise.resolve()
 
   private routineHits(run: RunInfo): Array<{ game: string; def: RoutineDef; link: RoutineLink }> {
     const known = this.runHits.get(run.id)
     if (known !== undefined) return known
+    const hits = this.findHits(run)
+    // Before the games are loaded nothing is known yet: ask again on the next line.
+    if (this.games.length > 0) this.runHits.set(run.id, hits)
+    return hits
+  }
+
+  private findHits(run: Pick<RunInfo, 'scriptId'>): Array<{ game: string; def: RoutineDef; link: RoutineLink }> {
     const hits: Array<{ game: string; def: RoutineDef; link: RoutineLink }> = []
     let packId: string | undefined
     try { packId = this.ctx.get('adgScripts')?.library.packOf(run.scriptId)?.manifest.id } catch { packId = undefined }
@@ -855,15 +896,13 @@ export class AdgGameIntel extends Service {
         for (const link of def.links) if (link.script === undefined || link.script === packId) hits.push({ game: manifest.id, def, link })
       }
     }
-    // Before the games are loaded nothing is known yet: ask again on the next line.
-    if (this.games.length > 0) this.runHits.set(run.id, hits)
     return hits
   }
 
   private routineLine(run: RunInfo, line: RunLogLine): void {
     if (run.kind !== 'task' || line.source === 'adg') return
     for (const hit of this.routineHits(run)) {
-      if (hit.link.logs.some(re => re.test(line.text))) this.tick(hit.game, hit.def, { at: line.at, by: 'log', detail: line.text.trim().slice(0, 200), script: run.scriptName, runId: run.id })
+      if (hit.link.logs.some(re => re.test(line.text))) void this.tick(hit.game, hit.def, { at: line.at, by: 'log', detail: line.text.trim().slice(0, 200), script: run.scriptName, runId: run.id })
     }
   }
 
@@ -872,26 +911,88 @@ export class AdgGameIntel extends Service {
     this.runsDone.add(run.id)
     if (run.kind === 'task' && run.state === 'succeeded') {
       for (const hit of this.routineHits(run)) {
-        if (hit.link.tasks.includes(run.taskId)) this.tick(hit.game, hit.def, { at: run.endedAt, by: 'task', detail: run.taskTitle, script: run.scriptName, runId: run.id })
+        if (hit.link.tasks.includes(run.taskId)) void this.tick(hit.game, hit.def, { at: run.endedAt, by: 'task', detail: run.taskTitle, script: run.scriptName, runId: run.id })
       }
     }
     // Lines can still arrive while its pipes drain.
     setTimeout(() => { this.runHits.delete(run.id); this.runsDone.delete(run.id) }, 60_000).unref?.()
   }
 
-  /** Tick a routine off for its current period (one at a time: the book is one file). */
-  private tick(gameId: string, def: RoutineDef, done: Omit<RoutineDone, 'key'>): void {
-    this.ticking = this.ticking.then(async () => {
+  /**
+   * Tick a routine off for its current period (one at a time: the book is one
+   * file). What happened before the period began (yesterday's log line, last
+   * week's run) does not count. @returns whether it was ticked off now.
+   */
+  private tick(gameId: string, def: RoutineDef, done: Omit<RoutineDone, 'key'>): Promise<boolean> {
+    const result = this.ticking.then(async () => {
       await this.ready
       const { manifest } = this.game(gameId)
       const now = this.clock.now()
       const events = routineEvents(def, this.calendar.list(gameId), now)
       const period = periodKey(def, resetsOf(manifest, now), events, now)
-      if (period === undefined || !(await this.routines.mark(gameId, def.id, { key: period.key, ...done }))) return
+      if (period === undefined || done.at < period.start || !(await this.routines.mark(gameId, def.id, { key: period.key, ...done }))) return false
       const running = events.find(a => (a.startsAt ?? 0) <= now)
       if (def.period === 'event' && running !== undefined && running.finished === undefined) await this.calendar.progress(running.id, { finished: true }, now)
       this.changed(gameId)
-    }).catch(error => this.log.warn(`routine ${def.id} of ${gameId} not ticked off: ${error instanceof Error ? error.message : String(error)}`))
+      return true
+    }).catch(error => {
+      this.log.warn(`routine ${def.id} of ${gameId} not ticked off: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    })
+    this.ticking = result
+    return result
+  }
+
+  /** Runs already looked through, with the links they were read for (read again when those change). */
+  private readonly scanned = new Map<string, string>()
+  private backfilling: Promise<number> | undefined
+  private backfilledAt = 0
+
+  /**
+   * Tick off what the period's saved runs show: runs that ended before a
+   * routine or its log pattern existed (an agent rewrote the pack), or before
+   * this version. Each run is read once per set of links; `force` skips the
+   * once-a-minute limit. @returns how many were ticked off.
+   */
+  backfill(force = false): Promise<number> {
+    if (this.backfilling !== undefined) return this.backfilling
+    if (!force && this.clock.now() - this.backfilledAt < 60_000) return Promise.resolve(0)
+    this.backfilling = (async () => {
+      await this.ready
+      const runner = this.ctx.get('adgRunner')?.runner
+      if (runner === undefined || this.games.length === 0) return 0
+      // The longest period that counts: a week, or one run of a recurring event (six weeks at most).
+      const since = this.clock.now() - 42 * 24 * 3_600_000
+      let ticked = 0
+      for (const run of runner.list().filter(r => r.kind === 'task' && r.endedAt !== undefined && r.startedAt >= since).reverse()) {
+        const hits = this.findHits(run)
+        if (hits.length === 0) continue
+        const signature = hits.map(h => `${h.game}/${h.def.id}:${h.link.logs.map(r => r.source).join('|')}:${h.link.tasks.join(',')}`).join(';')
+        if (this.scanned.get(run.id) === signature) continue
+        if (run.state === 'succeeded') {
+          for (const h of hits) if (h.link.tasks.includes(run.taskId)) ticked += Number(await this.tick(h.game, h.def, { at: run.endedAt!, by: 'task', detail: run.taskTitle, script: run.scriptName, runId: run.id }))
+        }
+        const patterns = [...new Set(hits.flatMap(h => h.link.logs.map(re => re.source)))]
+        if (patterns.length > 0) {
+          const read = await runner.readLog(run.id, { search: `/${patterns.join('|')}/`, limit: 2000 }).catch(() => undefined)
+          for (const line of read?.lines ?? []) {
+            if (line.source === 'adg') continue
+            for (const h of hits) {
+              if (h.link.logs.some(re => re.test(line.text))) ticked += Number(await this.tick(h.game, h.def, { at: line.at, by: 'log', detail: line.text.trim().slice(0, 200), script: run.scriptName, runId: run.id }))
+            }
+          }
+        }
+        this.scanned.set(run.id, signature)
+      }
+      return ticked
+    })().catch(error => {
+      this.log.warn(`routines not filled in from past runs: ${error instanceof Error ? error.message : String(error)}`)
+      return 0
+    }).finally(() => {
+      this.backfilling = undefined
+      this.backfilledAt = this.clock.now()
+    })
+    return this.backfilling
   }
 
   infos(): GameInfo[] {
@@ -1391,8 +1492,12 @@ export class AdgGameIntel extends Service {
     return { title, text }
   }
 
-  private reportGames(): { id: string; name: string; timezone: string }[] {
-    return this.games.map(g => ({ id: g.manifest.id, name: g.manifest.name, timezone: g.manifest.timezone }))
+  private reportGames(): ReportGame[] {
+    const scripts = this.scriptsByGame()
+    return this.games.map(g => ({
+      id: g.manifest.id, name: g.manifest.name, timezone: g.manifest.timezone,
+      ...(g.manifest.single === true ? {} : { routines: this.routineInfo(g.manifest, scripts.get(g.manifest.id) ?? g.manifest.scripts).routines }),
+    }))
   }
 
   /**
@@ -1413,7 +1518,7 @@ export class AdgGameIntel extends Service {
       const work = await conversations.prepareTask(GAME_ROLE.id, `日报：${local.month}月${local.day}日`)
       const prompt = [
         '把下面这些近期的游戏活动写成今天发到飞书的日报正文。只根据给出的内容写，不调用工具，不提问。',
-        '要求：中文，按游戏分段（段首用【游戏名】），每个游戏一两句；先说快结束且没做完的（写清剩几天、还差什么），再说刚开始和即将开始的；用户已做完的不用提醒；不用 Markdown 标题、加粗或表格；整篇不超过 12 行。语气、称呼和自称按你的「回复风格」来（没有设定就平实地写）：可以用一句符合风格的话开头，内容照上面的要求，不要客套的结束语。',
+        '要求：中文，按游戏分段（段首用【游戏名】），每个游戏一两句；先说日常、周常还差哪几项、什么时候重置（都做完了一句带过；周常快重置还没做完要提醒），再说快结束且没做完的活动（写清剩几天、还差什么），最后说刚开始和即将开始的；用户已做完的不用提醒；不用 Markdown 标题、加粗或表格；整篇不超过 12 行。语气、称呼和自称按你的「回复风格」来（没有设定就平实地写）：可以用一句符合风格的话开头，内容照上面的要求，不要客套的结束语。',
         '',
         digest,
       ].join('\n')

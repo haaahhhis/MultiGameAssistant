@@ -60,7 +60,7 @@ test('a recurring event is done once per run: its period is the running run, non
   const events = routineEvents(def!, activities, now)
   assert.deepEqual(events.map(a => a.id), ['混沌回忆•物竞天择', '混沌回忆•漆黑残响'], 'the running one first')
   const resets = resetsOf(game, now)
-  assert.deepEqual(periodKey(def!, resets, events, now), { key: 'e:混沌回忆•物竞天择', end: at(2026, 12, 14, 4) })
+  assert.deepEqual(periodKey(def!, resets, events, now), { key: 'e:混沌回忆•物竞天择', start: at(2026, 11, 2, 4), end: at(2026, 12, 14, 4) })
   assert.equal(periodKey(def!, resets, events.slice(1), now), undefined, 'between runs there is nothing to do')
   assert.throws(() => GameRoutine.parse({ id: 'x', name: 'x', period: 'event' }), /events/)
 })
@@ -152,4 +152,59 @@ test('a game reads its banners from the wiki for its SRA game, unless its pack n
   assert.deepEqual(poolSources(own).map(s => s.id), ['mine'])
   assert.deepEqual(poolSources(GameManifest.parse({ id: 'end', name: '终末地', sources: [{ id: 'sra', name: 'SRA', sra: { game: 'end' } }] })), [], '终末地: the SRA lists its banners')
   assert.throws(() => GameManifest.parse({ id: 'x', name: 'x', sources: [{ id: 's', name: 's', sra: { game: 'ak' }, pools: own.sources[1]!.pools }] }), /只能写一个/)
+})
+
+test('a pack an agent rewrote without routines keeps the official ones; its own win and gain the official patterns', async () => {
+  const { withOfficialRoutines } = await import('../src/routines.ts')
+  const official = parseManifest(readFileSync(join(PACKS_DIR, 'maa', 'adg.script.yaml'), 'utf8'))
+  // The 脚本 agent's MAA pack of 2026-11-29 15:31: no routines; 15:54: its own 剿灭 without a log.
+  const without = { tasks: official.tasks, routines: [] }
+  assert.deepEqual(withOfficialRoutines(without, official).routines.map(r => r.id), official.routines.map(r => r.id))
+  const theirs = { tasks: official.tasks, routines: [{ id: 'annihilation', name: '剿灭作战', period: 'weekly' as const, description: '本周剿灭的合成玉打满 1800' }] }
+  const merged = withOfficialRoutines(theirs, official).routines
+  const annihilation = merged.find(r => r.id === 'annihilation')!
+  assert.equal(annihilation.description, '本周剿灭的合成玉打满 1800', 'the agent\'s words stay')
+  assert.deepEqual(annihilation.log, ['本周剿灭已完成'], 'the official log pattern comes along')
+  assert.ok(merged.some(r => r.id === 'base'))
+  assert.equal(withOfficialRoutines(without, undefined), without, 'no official pack: as it is')
+})
+
+test('the real MAA and 三月七 lines of 2026-11-29 tick the right routines, a skip line ticks 剿灭', () => {
+  const maa = parseManifest(readFileSync(join(PACKS_DIR, 'maa', 'adg.script.yaml'), 'utf8'))
+  const ak = parseGameManifest(readFileSync(join(GAMES_DIR, 'arknights', 'game.yaml'), 'utf8'))
+  const defs = gameRoutines(ak, [{ id: 'maa', name: 'MAA', manifest: maa }], [], [])
+  const ticked = (line: string) => defs.filter(d => d.links.some(l => l.logs.some(re => re.test(line)))).map(d => d.id)
+  assert.deepEqual(ticked('[2026-11-29 09:41:02.511][INF][TaskQueueViewModel] 完成任务: 基建换班'), ['base'])
+  assert.deepEqual(ticked('[2026-11-29 09:33:20.104][INF][TaskQueueViewModel] 未在终端待办中找到剿灭入口，可能本周剿灭已完成，跳过剿灭'), ['annihilation'])
+  assert.deepEqual(ticked('[2026-11-29 09:33:00.000][INF][TaskQueueViewModel] 开始任务: 理智作战'), [])
+  const m7 = parseManifest(readFileSync(join(PACKS_DIR, 'march7th', 'adg.script.yaml'), 'utf8'))
+  const sr = parseGameManifest(readFileSync(join(GAMES_DIR, 'starrail', 'game.yaml'), 'utf8'))
+  const srDefs = gameRoutines(sr, [{ id: 'march7th', name: '三月七', manifest: m7 }], [], [])
+  const training = srDefs.find(d => d.id === 'daily-training')!
+  assert.ok(training.links[0]!.logs.some(re => re.test('10:08:41 | INFO | 每日实训已完成')))
+  assert.ok(!training.links[0]!.logs.some(re => re.test('09:58:02 | ERROR | 每日实训未完成')))
+})
+
+test('a period starts at its reset: what ran before it does not count for it', () => {
+  const game = GameManifest.parse({ id: 'ak', name: '明日方舟', routines: [{ id: 'base', name: '基建', period: 'daily' }, { id: 'ann', name: '剿灭', period: 'weekly' }] })
+  const [daily, weekly] = gameRoutines(game, [], [], [])
+  const now = at(2026, 11, 29, 16)
+  const resets = resetsOf(game, now)
+  assert.equal(periodKey(daily!, resets, [], now)!.start, at(2026, 11, 29, 4))
+  assert.equal(periodKey(weekly!, resets, [], now)!.start, at(2026, 11, 23, 4))
+})
+
+test('the daily report says per game what 日常 and 周常 are still missing and when they reset', async () => {
+  const { buildReport, routineLines } = await import('../src/report.ts')
+  const now = at(2026, 11, 29, 9)
+  const r = (id: string, period: 'daily' | 'weekly', done: boolean, resetsAt: number) => ({ id, name: id, period, from: 'game', links: [], resetsAt, ...(done ? { done: { at: now, by: 'log' as const } } : {}) })
+  const game = { id: 'arknights', name: '明日方舟', timezone: TZ, routines: [r('基建换班', 'daily', true, at(2026, 11, 30, 4)), r('理智作战', 'daily', false, at(2026, 11, 30, 4)), r('剿灭作战', 'weekly', false, at(2026, 11, 30, 4))] }
+  assert.deepEqual(routineLines(game, now), [
+    '· 日常 1/2，还差：理智作战（11/30 04:00 重置）',
+    '· ⚠ 周常 0/1，还差：剿灭作战（11/30 04:00 重置，还剩 19 小时）',
+  ])
+  const done = { ...game, routines: game.routines.map(x => ({ ...x, done: { at: now, by: 'log' as const } })) }
+  assert.deepEqual(routineLines(done, now), ['· 日常 2/2 都做完了', '· 周常 1/1 都做完了'])
+  const report = buildReport([game], [], { enabled: true, at: '09:00', games: [], soonDays: 3, ai: false }, now)
+  assert.match(report.text, /【明日方舟】\n· 日常 1\/2，还差：理智作战/, 'a game with no events still gets its routines')
 })

@@ -147,11 +147,37 @@ export function routineEvents(def: RoutineDef, activities: readonly Activity[], 
 }
 
 /** The current period's key: the last reset, or the running event's id (none running: no period). */
-export function periodKey(def: RoutineDef, resets: ReturnType<typeof resetsOf>, events: readonly Activity[], now: number): { key: string; end?: number } | undefined {
-  if (def.period === 'daily') return { key: `d:${resets.daily.start}`, end: resets.daily.end }
-  if (def.period === 'weekly') return { key: `w:${resets.weekly.start}`, end: resets.weekly.end }
+export function periodKey(def: RoutineDef, resets: ReturnType<typeof resetsOf>, events: readonly Activity[], now: number): { key: string; start: number; end?: number } | undefined {
+  if (def.period === 'daily') return { key: `d:${resets.daily.start}`, start: resets.daily.start, end: resets.daily.end }
+  if (def.period === 'weekly') return { key: `w:${resets.weekly.start}`, start: resets.weekly.start, end: resets.weekly.end }
   const running = events.find(a => (a.startsAt ?? 0) <= now)
-  return running === undefined ? undefined : { key: `e:${running.id}`, ...(running.endsAt === undefined ? {} : { end: running.endsAt }) }
+  return running === undefined ? undefined : { key: `e:${running.id}`, start: running.startsAt ?? 0, ...(running.endsAt === undefined ? {} : { end: running.endsAt }) }
+}
+
+/**
+ * A script pack's routines, with those of the official pack it is used
+ * instead of (`over`): an agent that rewrote the pack (pack_propose) and left
+ * them out, or wrote an older copy, does not take them away. Its own win,
+ * gaining the official one's log patterns and tasks that it still has.
+ */
+export function withOfficialRoutines(mine: Pick<ScriptManifest, 'routines' | 'tasks'>, official: Pick<ScriptManifest, 'routines'> | undefined): Pick<ScriptManifest, 'routines' | 'tasks'> {
+  if (official === undefined || official.routines.length === 0) return mine
+  const taskIds = new Set(mine.tasks.map(t => t.id))
+  const own = new Map(mine.routines.map(r => [r.id, r]))
+  const routines = [...mine.routines.map(r => {
+    const theirs = official.routines.find(o => o.id === r.id)
+    if (theirs === undefined) return r
+    const logs = [...new Set([...routineLogs(r), ...routineLogs(theirs)])]
+    const tasks = [...new Set([...(r.tasks ?? []), ...(theirs.tasks ?? []).filter(t => taskIds.has(t))])]
+    return { ...r, ...(logs.length === 0 ? {} : { log: logs }), ...(tasks.length === 0 ? {} : { tasks }), ...(r.events === undefined && theirs.events !== undefined ? { events: theirs.events } : {}) }
+  })]
+  for (const r of official.routines) {
+    if (own.has(r.id)) continue
+    const tasks = (r.tasks ?? []).filter(t => taskIds.has(t))
+    const { tasks: _dropped, ...rest } = r
+    routines.push(tasks.length === 0 ? rest : { ...rest, tasks })
+  }
+  return { tasks: mine.tasks, routines }
 }
 
 // ── what is done ──
@@ -159,7 +185,7 @@ export function periodKey(def: RoutineDef, resets: ReturnType<typeof resetsOf>, 
 const Done = z.object({
   key: z.string(),
   at: z.number(),
-  by: z.enum(['log', 'task', 'user']),
+  by: z.enum(['log', 'task', 'agent', 'user']),
   detail: z.string().optional(),
   script: z.string().optional(),
   runId: z.string().optional(),

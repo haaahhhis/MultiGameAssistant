@@ -115,7 +115,8 @@ logs:
 # (tasks/power/power.py, tasks/daily/daily.py). The endgame modes are the
 # game pack's 周期玩法 (same ids), ticked off once per run of each.
 routines:
-  - { id: daily-training, name: 每日实训, period: daily, tasks: [main, routine, daily] }
+  # "每日实训已完成" is what its log says once the 500 活跃度 are in (real runs, 2026-11).
+  - { id: daily-training, name: 每日实训, period: daily, log: '每日实训已完成', tasks: [main, routine, daily] }
   - { id: power, name: 清体力, period: daily, description: 用掉开拓力, tasks: [main, routine, power] }
   - { id: echo-of-war, name: 历战余响, period: weekly, description: 每周 3 次奖励, log: '历战余响本周奖励次数已用完' }
   - { id: divergent, name: 差分宇宙, period: weekly, description: 每周的固定次数, log: '差分宇宙固定次数.*已(全部)?完成' }

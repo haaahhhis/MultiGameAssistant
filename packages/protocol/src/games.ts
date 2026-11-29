@@ -176,8 +176,13 @@ export const GameRoutine = z.object({
   /** Done in the current period: when, and what showed it. */
   done: z.object({
     at: z.number(),
-    by: z.enum(['log', 'task', 'user']),
-    /** The log line, or the task's title. */
+    /**
+     * `log` a script's log line, `task` a task that succeeded (both also found
+     * afterwards in the period's saved runs), `agent` an agent with what it saw
+     * (game_routine), `user` the person on the game page.
+     */
+    by: z.enum(['log', 'task', 'agent', 'user']),
+    /** The log line, the task's title, or what the agent saw. */
     detail: z.string().optional(),
     script: z.string().optional(),
     runId: z.string().optional(),

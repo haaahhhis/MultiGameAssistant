@@ -144,3 +144,14 @@ test('a run writes one log file; past the live limit it starts over and keeps th
   assert.ok((await again.readLog(second.id)).total > 0, 'the newest run keeps its log')
   await again.dispose()
 })
+
+test('a packed log cut off part way still gives the lines before the cut, not "unexpected end of file"', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adg-cut-log-'))
+  const lines = Array.from({ length: 3000 }, (_, i) => JSON.stringify({ at: i, source: 'stdout', text: `[INF] 任务完成: 第 ${i} 项` }))
+  const whole = gzipSync(`${lines.join('\n')}\n`)
+  writeFileSync(join(dir, 'log.jsonl.gz'), whole.subarray(0, Math.floor(whole.length * 0.6)))
+  const read = await readRunLog(dir)
+  assert.ok(read !== undefined && read.length > 1000 && read.length < 3000, `read ${read?.length} lines`)
+  assert.deepEqual(read[0], { at: 0, source: 'stdout', text: '[INF] 任务完成: 第 0 项' })
+  assert.ok(read.every((line, i) => line.at === i), 'in order, no half line at the cut')
+})

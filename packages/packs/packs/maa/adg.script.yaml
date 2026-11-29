@@ -116,6 +116,9 @@ routines:
   - { id: recruit, name: 自动公招, period: daily, log: '完成任务: ?(自动公招|公开招募)' }
   - { id: credit, name: 信用收支, period: daily, description: 访问好友拿信用点、在信用交易所购物, log: '完成任务: ?(信用收支|获取信用及购物)' }
   - { id: award, name: 领取奖励, period: daily, description: 每日、每周任务的奖励, log: '完成任务: ?领取奖励' }
+  # The game pack's weekly 剿灭. MAA skips it once the week's 合成玉 cap is reached:
+  # "未在终端待办中找到剿灭入口，可能本周剿灭已完成，跳过剿灭" (real runs, 2026-11).
+  - { id: annihilation, name: 剿灭作战, period: weekly, log: '本周剿灭已完成' }
 # The user guide (the 脚本 page): from MAA's own docs (docs/zh-cn/manual), its
 # MaaWpfGui settings classes and zh-cn strings, and the log lines above.
 guide:

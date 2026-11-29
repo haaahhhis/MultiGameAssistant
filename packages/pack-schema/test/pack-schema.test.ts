@@ -167,3 +167,17 @@ test('equally good files that are different builds are offered, not guessed', ()
   assert.equal(formats.alternatives, undefined)
   assert.equal(chooseAsset([asset('Tool-v2-win-x64.zip')]).alternatives, undefined)
 })
+
+test('keys the schema does not know are named, so a pack does not lose them without a word', async () => {
+  const { strayKeys } = await import('../src/parse.ts')
+  const text = [
+    'id: maaend', 'name: MaaEnd', 'troubleshooting:', '  - { problem: x, fix: y }',
+    'guide:', '  overview: 说明', '  faq: []',
+    'tasks:', '  - { id: run, title: 运行, timeout: 3 }',
+    'routines:', '  - { id: base, name: 基建, period: daily, logs: x }',
+    'logs:', '  rules:', '    - { match: a, level: info, note: b }',
+  ].join('\n')
+  assert.deepEqual(strayKeys(text), ['troubleshooting', 'guide.faq', 'logs.rules[0].note', 'tasks[0].timeout', 'routines[0].logs'])
+  assert.deepEqual(strayKeys('id: x\nname: x\nguide:\n  troubleshooting: []\n'), [])
+  assert.deepEqual(strayKeys('{ not yaml'), [], 'unreadable: parseManifest says why')
+})

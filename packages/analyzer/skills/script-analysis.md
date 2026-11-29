@@ -128,6 +128,24 @@ game:                           # 脚本玩的游戏：脚本自己不启动游�
 
 日志规则只写在源码、文档或真实日志里确实出现过的原文；拿不准的错误先写成 `warning`。`recovery` 只给确定安全的情况写（重启任务会从头再跑一遍）。
 
+### 日常周常（routines）
+
+游戏页的「日常 · 周常」清单按脚本包的 `routines` 自动勾选：脚本日志里出现某一项真正做完的那一行，或某个任务运行成功，就勾上这一期（每日 / 每周重置后清空）。
+
+```yaml
+routines:
+  - { id: base, name: 基建换班, period: daily, log: '完成任务: ?基建换班' }
+  - { id: annihilation, name: 剿灭作战, period: weekly, log: '本周剿灭已完成' }
+  - { id: daily-training, name: 每日实训, period: daily, log: '每日实训已完成', tasks: [daily] }
+  - { id: memory-of-chaos, name: 混沌回忆, period: event, events: ['^混沌回忆'], tasks: [forgottenhall] }
+```
+
+- `log` 写运行日志里那一项**做完**时的原文（可以是正则，写成数组表示几种写法都算）；开始、跳过不了、失败的行不要写。脚本把好几项放在一个任务里、日志看不出单项时，用 `tasks`（这些任务运行成功就算）。
+- `period`：daily 每天重置，weekly 每周重置，event 是数据站列出的周期活动（`events` 写活动名的正则），每一期做一次。
+- id 用游戏包里已有的（`game_routine` list 能看到），同一项就不会出现两次。
+- 改已有的脚本包时原来的 routines 要保留：`pack_propose` 发现少了会拒绝。脚本包里不认识的字段（例如顶层的 `troubleshooting`）也会被拒绝，常见问题写在 `guide.troubleshooting` 下。
+- 保存后不用重跑脚本：插件会回头读这一期的运行记录补勾。
+
 ## MCP（脚本自带 MCP 服务时）
 
 有的脚本自带 MCP（Model Context Protocol）服务：agent 能直接调用它的工具（查状态、开始或停止某项任务、改设置），比只能用 `script_run` 跑整个任务更细。软件会自动读脚本目录里的 MCP 配置（`.mcp.json`、`mcp.json`、`.vscode/mcp.json`、`.cursor/mcp.json` 等），`script_analyze` 的 `mcp` 列出读到的服务。

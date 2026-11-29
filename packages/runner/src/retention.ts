@@ -19,7 +19,7 @@ import { copyFile, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
-import { createGzip, gunzip } from 'node:zlib'
+import { constants as zlib, createGzip, gunzip } from 'node:zlib'
 import type { RunInfo, RunLogLine } from '@adg/protocol'
 
 /** The log a run appends to. */
@@ -131,7 +131,9 @@ export async function packLog(dir: string): Promise<boolean> {
 
 /** Every saved line of a run, oldest first. @returns undefined when it has no saved log. */
 export async function readRunLog(dir: string): Promise<RunLogLine[] | undefined> {
-  const packed = await readFile(join(dir, PACKED_LOG_FILE)).then(bytes => gunzipAsync(bytes), () => undefined)
+  // A cut-off file (a copy taken mid-write, a disk that filled up) still gives what it holds: gunzip would
+  // reject it whole with 'unexpected end of file'; a sync flush returns the lines before the cut.
+  const packed = await readFile(join(dir, PACKED_LOG_FILE)).then(bytes => gunzipAsync(bytes, { finishFlush: zlib.Z_SYNC_FLUSH }), () => undefined)
   const prev = await readFile(join(dir, PREV_LOG_FILE), 'utf8').catch(() => undefined)
   const current = await readFile(join(dir, LOG_FILE), 'utf8').catch(() => undefined)
   if (packed === undefined && prev === undefined && current === undefined) return undefined

@@ -5,7 +5,7 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { OWN_SOURCE, SCREEN_SOURCE, type Activity, type GameInfo, type GameNotice } from '@adg/protocol'
+import { OWN_SOURCE, SCREEN_SOURCE, type Activity, type GameInfo, type GameNotice, type GameRoutine } from '@adg/protocol'
 import { z } from 'zod'
 import { NoticeArticle } from '@adg/protocol'
 import type { OwnPatch, ReadEvent, ReadNotice } from './calendar.ts'
@@ -22,6 +22,10 @@ export interface GameToolDeps {
   readonly recordNotices: (game: string, notices: readonly ReadNotice[]) => Promise<GameNotice[]>
   /** Banners the agent read on the web (kept apart from the data sites'). @returns how many are open now. */
   readonly recordPools: (game: string, pools: readonly SitePool[]) => Promise<number>
+  /** A game's 日常 / 周常 this period, after reading the period's runs for them. */
+  readonly routines: (game: string) => Promise<{ routines: GameRoutine[] }>
+  /** Tick one off (with what the agent saw) or take it back; by id or name. */
+  readonly setRoutine: (game: string, routine: string, done: boolean, evidence: string | undefined) => Promise<GameRoutine>
   readonly refresh: (game?: string) => Promise<Array<{ game: string; ok: boolean; count: number; notices?: number | undefined; detail?: string | undefined }>>
   readonly record: (game: string, from: 'screen' | 'site', events: readonly ReadEvent[], sessionId: string | undefined, keepScreenshot: boolean) => Promise<Array<{ activity: Activity; matched: boolean }>>
   readonly launch: (game: string, signal: AbortSignal) => Promise<{ script: string; lines: string[] }>
@@ -397,6 +401,56 @@ export function gameTools(deps: GameToolDeps): ToolDefinition[] {
           recorded: kept.map(n => ({ id: n.id, title: n.title, ...(n.cover ? { cover: n.cover } : {}), kind: NOTICE_KIND[n.kind], ...(n.publishedAt === undefined ? {} : { date: shortDate(n.publishedAt, game.timezone) }), ...(n.lasting === true ? { lasting: true } : {}) })),
           next: '记下了，游戏页的「公告」里能看到。',
         }
+      },
+    }),
+    tool({
+      name: 'game_routine',
+      description: [
+        '游戏页「日常 · 周常」的清单：action=list 看每一项这一期（今天、这周、这一期周期玩法）做没做完、谁勾的、靠什么自动勾、什么时候重置；action=set 勾上或取消一项。',
+        '脚本日志或任务成功能证明的项目插件会自己勾，也会回头读这一期早些时候的运行记录补上（list 之前已经读过一遍）——所以先 list，没勾上的再查原因：脚本包没写 routines、log 写的不是日志里真实的原文、或者确实没做。',
+        'set 只在你亲眼看到完成证据时用（运行日志里的原文、游戏画面上的完成文字），evidence 写原文和出处；页面上会显示成「agent 记的」，和用户自己勾的分开。不要用浏览器点游戏页、或调用接口去勾，那样会被当成用户勾的。',
+      ].join(''),
+      properties: {
+        game: GAME,
+        action: { type: 'string', enum: ['list', 'set'], description: 'list：看清单；set：勾上或取消一项。' },
+        routine: { type: 'string', description: 'action=set：日常的 id 或名称（照 list 里的写）。' },
+        done: { type: 'boolean', description: 'action=set：true 勾上（默认），false 取消。' },
+        evidence: { type: 'string', description: 'action=set 且 done=true：看到的完成证据原文和出处，例如「MAA 运行 run-… 日志：完成任务: 基建换班」或「游戏画面：每日实训 500/500」。' },
+      },
+      required: ['game', 'action'],
+      kind: 'other',
+      title: a => `${a['action'] === 'set' ? '勾选日常' : '日常清单'}：${String(a['game'] ?? '')}`,
+      execute: async args => {
+        const a = parse(z.object({
+          game: z.string(),
+          action: z.enum(['list', 'set']),
+          routine: z.string().trim().min(1).max(80).nullish(),
+          done: z.boolean().nullish(),
+          evidence: z.string().trim().max(300).nullish(),
+        }), args)
+        const game = known(a.game)
+        const PERIOD = { daily: '日常', weekly: '周常', event: '周期玩法' } as const
+        const BY = { log: '脚本日志', task: '脚本任务成功', agent: 'agent 记的', user: '用户自己勾的' } as const
+        const view = (r: GameRoutine) => ({
+          id: r.id, name: r.name, kind: PERIOD[r.period],
+          done: r.done === undefined ? false : { at: new Date(r.done.at).toLocaleString('zh-CN', { timeZone: game.timezone, hour12: false }), by: BY[r.done.by], ...(r.done.detail === undefined ? {} : { detail: r.done.detail }), ...(r.done.script === undefined ? {} : { script: r.done.script }) },
+          auto: r.links.length > 0 ? r.links : '没有：只能手动勾（脚本包里加 routines 的 log 或 tasks 才会自动勾）',
+          ...(r.resetsAt === undefined ? {} : { resets: shortDate(r.resetsAt, game.timezone) }),
+        })
+        if (a.action === 'list') {
+          const status = await deps.routines(game.id)
+          return {
+            routines: status.routines.map(view),
+            next: status.routines.length === 0
+              ? '这个游戏还没有日常周常：游戏包或玩它的脚本包里写 routines 才会列出来。'
+              : '没勾上的项目：先看 auto 里的日志原文在这一期的运行日志里有没有（script_run_log 搜索），有就是插件没读到，告诉用户；没有就是还没做或脚本包的 log 写得不对。',
+          }
+        }
+        if (a.routine == null) throw new Error('action=set 要写 routine（照 list 里的 id 或名称）')
+        const done = a.done ?? true
+        if (done && (a.evidence == null || a.evidence.length < 4)) throw new Error('勾上要写 evidence：你看到的完成证据原文和出处（日志行、游戏画面上的文字）。没有证据就不要勾。')
+        const routine = await deps.setRoutine(game.id, a.routine, done, a.evidence ?? undefined)
+        return { routine: view(routine), next: done ? '勾上了，游戏页显示为「agent 记的」。' : '取消了。' }
       },
     }),
     tool({

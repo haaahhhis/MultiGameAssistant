@@ -312,9 +312,18 @@ function turnRows(turn: readonly ChatItem[], rows: Row[]): void {
     const item = turn[i]!
     if (item.kind === 'assistant' && item.text.trim() !== '') { reply = i; break }
   }
+  // Earlier replies too: each agent turn's last words. A sub-task settling (or work handed back) starts an
+  // agent turn with no message of the person's, and what the agent then tells them is a reply, not a step.
+  const replies = new Set<number>()
+  const lastOfTurn = new Map<number, number>()
+  turn.forEach((item, i) => { if (item.kind === 'assistant' && item.turn !== undefined && item.text.trim() !== '') lastOfTurn.set(item.turn, i) })
+  for (const i of lastOfTurn.values()) if (i < reply) replies.add(i)
   for (let i = 0; i < reply; i++) {
     const item = turn[i]!
-    if (item.kind === 'notice' || item.kind === 'context' || item.kind === 'fallback' || (item.kind === 'tool' && (item.approval === 'asked' || item.name === DELEGATE_TOOL || item.name === SUBAGENT_TOOL))) {
+    if (replies.has(i)) {
+      fold()
+      plain(item)
+    } else if (item.kind === 'notice' || item.kind === 'context' || item.kind === 'fallback' || (item.kind === 'tool' && (item.approval === 'asked' || item.name === DELEGATE_TOOL || item.name === SUBAGENT_TOOL))) {
       fold()
       plain(item)
     } else steps.push(item)

@@ -20,7 +20,7 @@ import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-a
 import type {} from '@deepseek-ai/dsh-user-approval/types'
 import type {} from '@adg/gateway'
 import { discoverMcp, discoverSkills, mcpEndpoints } from '@adg/script-registry'
-import { guideIssues, MANIFEST_FILE, parseManifest, SKILL_FILE } from '@adg/pack-schema'
+import { guideIssues, MANIFEST_FILE, parseManifest, SKILL_FILE, strayKeys } from '@adg/pack-schema'
 import { BUILTIN_PACK_VERSION, PACKS_CAPABILITY, ScriptId, type PackDraft, type PackVersion, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
 import { analyzeDir } from './analyze.ts'
@@ -345,6 +345,14 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         // The guide is for the user (the 脚本 page shows it); the agent's own notes go in SKILL.md.
         const manifest = parseManifest(a.manifest, `${a.pack_id}/${MANIFEST_FILE}`)
         const issues = guideIssues(manifest)
+        // Keys the schema does not know are dropped without a word: say where they are.
+        const strays = strayKeys(a.manifest)
+        if (strays.length > 0) issues.push(`这些不是脚本包的字段，保存时会被丢掉：${strays.join('、')}（常见问题写在 guide.troubleshooting 下；日常周常的日志写 routines[].log）`)
+        // The game page's 日常 / 周常 are ticked off by the pack's routines: a rewrite keeps them.
+        let previous
+        try { previous = deps.library.pack(a.pack_id)?.manifest } catch { previous = undefined }
+        const lost = (previous?.routines ?? []).filter(r => !manifest.routines.some(n => n.id === r.id))
+        if (lost.length > 0) issues.push(`原来的脚本包有日常周常（routines）：${lost.map(r => `${r.name}（${r.id}）`).join('、')}，新的里没有。游戏页靠它们自动勾选，照原样保留（log 换成运行日志里真实的原文更好）`)
         // A script with MCP servers gets a pack that says how to use them (or why not).
         const dir = deps.library.get(a.script_id).dir
         if (manifest.mcp === undefined && dir !== undefined && (await discoverMcp(dir)).some(e => e.disabled !== true)) {

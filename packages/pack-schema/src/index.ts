@@ -12,7 +12,7 @@ export {
 } from './manifest.ts'
 export { guideIssues, guideView, keyText, valueText } from './guide.ts'
 export { renderTask, TaskInputError, type RenderedTask } from './render.ts'
-export { PackError, parseManifest } from './parse.ts'
+export { PackError, parseManifest, strayKeys } from './parse.ts'
 export { GAME_GUIDE_FILE, GAME_MANIFEST_FILE, GameManifest, GameSource, HoyoSource, parseGameManifest, PoolSource, SmwSource, SraSource, SteamSource, type GameManifestInput } from './game.ts'
 export { GameRoutine, RoutinePeriod, routineLogs, ScriptRoutine, WeeklyReset } from './routine.ts'
 export { parseJsonc, stripJsonc } from './jsonc.ts'

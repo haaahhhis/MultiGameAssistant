@@ -16,6 +16,7 @@ function when(at: number, now: number): string {
 function doneText(done: NonNullable<GameRoutine['done']>, now: number): string {
   const at = when(done.at, now)
   if (done.by === 'user') return `${at} 我勾的`
+  if (done.by === 'agent') return `${at} agent 记的${done.detail === undefined ? '' : `：${done.detail}`}`
   if (done.by === 'task') return `${at} ${done.script ?? '脚本'}「${done.detail ?? '任务'}」运行成功`
   return `${at} ${done.script ?? '脚本'} 日志：${done.detail ?? ''}`
 }
