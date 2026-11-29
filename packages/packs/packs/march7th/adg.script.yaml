@@ -111,6 +111,17 @@ logs:
   # often retried inside the task, so they are warnings; the exit code decides.
   rules:
     - { match: '\| (ERROR|CRITICAL) \|', level: warning, tag: script-error }
+# 日常 / 周常 the game page ticks off: by a task that succeeded, or by its log
+# (tasks/power/power.py, tasks/daily/daily.py). The endgame modes are the
+# game pack's 周期玩法 (same ids), ticked off once per run of each.
+routines:
+  - { id: daily-training, name: 每日实训, period: daily, tasks: [main, routine, daily] }
+  - { id: power, name: 清体力, period: daily, description: 用掉开拓力, tasks: [main, routine, power] }
+  - { id: echo-of-war, name: 历战余响, period: weekly, description: 每周 3 次奖励, log: '历战余响本周奖励次数已用完' }
+  - { id: divergent, name: 差分宇宙, period: weekly, description: 每周的固定次数, log: '差分宇宙固定次数.*已(全部)?完成' }
+  - { id: memory-of-chaos, name: 混沌回忆, period: event, events: ['^混沌回忆'], tasks: [forgottenhall] }
+  - { id: pure-fiction, name: 虚构叙事, period: event, events: ['^虚构叙事'], tasks: [purefiction] }
+  - { id: apocalyptic-shadow, name: 末日幻影, period: event, events: ['^末日幻影'], tasks: [apocalyptic] }
 # The user guide (the 脚本 page): from its README, main.py's tasks and the
 # comments in assets/config/config.example.yaml.
 guide:

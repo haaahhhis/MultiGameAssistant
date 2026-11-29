@@ -5,10 +5,10 @@
  * whose end is still ahead counts; permanent ones (ending 9999/01/01, 长期)
  * are left out.
  */
-import type { GameManifest, SmwSource, SraSource, SteamSource } from '@adg/pack-schema'
+import type { GameManifest, HoyoSource, PoolSource, SmwSource, SraSource, SteamSource } from '@adg/pack-schema'
 import type { ReadNotice } from './calendar.ts'
 import { steamArticle } from './notice-article.ts'
-import { MS, parseDateText, wallClock } from './time.ts'
+import { MS, parseDateText, wallClock, zoneOffset } from './time.ts'
 
 export interface SiteEvent {
   readonly name: string
@@ -216,8 +216,14 @@ export async function readSmw(smw: SmwSource, game: GameManifest, now: number, f
  */
 async function withCovers(api: string, pattern: string, events: readonly SiteEvent[], fetchImpl: Fetch, signal?: AbortSignal): Promise<SiteEvent[]> {
   const fileOf = (e: SiteEvent) => `File:${pattern.replace('{page}', e.aliases[0] ?? e.name)}`
+  const urls = await fileUrls(api, events.map(fileOf), fetchImpl, signal)
+  return events.map(e => { const cover = urls.get(fileOf(e)); return cover === undefined ? e : { ...e, cover } })
+}
+
+/** Wiki files' addresses (https only), by the title asked, in one request per 40; one that fails or is missing is left out. */
+async function fileUrls(api: string, files: readonly string[], fetchImpl: Fetch, signal?: AbortSignal): Promise<Map<string, string>> {
   const urls = new Map<string, string>()
-  const titles = [...new Set(events.map(fileOf))]
+  const titles = [...new Set(files)]
   for (let i = 0; i < titles.length; i += 40) {
     const chunk = titles.slice(i, i + 40)
     try {
@@ -233,7 +239,117 @@ async function withCovers(api: string, pattern: string, events: readonly SiteEve
       }
     } catch { /* no pictures this time */ }
   }
-  return events.map(e => { const cover = urls.get(fileOf(e)); return cover === undefined ? e : { ...e, cover } })
+  return urls
+}
+
+/** "Still ahead" for a pool source's end property. */
+function poolSince(src: PoolSource, now: number, timeZone: string): string {
+  return sinceText({ dates: src.dates === 'text' ? 'text' : 'date' } as SmwSource, now, timeZone)
+}
+
+/** One value as a pool source stores it: `local` dates are the game's wall clock written as if UTC. */
+function poolValue(src: PoolSource, value: unknown, timeZone: string, now: number): number | null | undefined {
+  const at = readValue(value, timeZone, now)
+  if (src.dates !== 'local' || typeof at !== 'number' || typeof value !== 'object') return at
+  return at - zoneOffset(at, timeZone)
+}
+
+/** A file page ("文件:卫戍寻访01.JPG"): the banner's own picture (PRTS). */
+const FILE_PAGE = /^(?:文件|File|Image|图像):/i
+
+/** Turn an `ask` result into the banners still open (or coming). */
+export function parsePools(results: unknown, src: PoolSource, timeZone: string, now: number): Array<SitePool & { page: string }> {
+  if (typeof results !== 'object' || results === null || Array.isArray(results)) return []
+  const pools: Array<SitePool & { page: string }> = []
+  // Template placeholders a wiki leaves when a field is empty ("{{{寻访分类cn}}}").
+  const clean = (t: string | undefined) => (t === undefined || t.includes('{{{') ? undefined : t)
+  for (const [page, raw] of Object.entries(results as Record<string, unknown>)) {
+    const out = (raw as { printouts?: Record<string, unknown[]> }).printouts ?? {}
+    const first = (prop: string | undefined) => (prop === undefined ? undefined : out[prop]?.[0])
+    const endsAt = poolValue(src, first(src.end), timeZone, now)
+    if (typeof endsAt !== 'number' || endsAt < now) continue
+    const startsAt = poolValue(src, first(src.start), timeZone, now)
+    const pageName = page.split('#').at(-1)!.replace(FILE_PAGE, '').replace(/.(?:png|jpe?g|gif|webp)$/i, '').trim()
+    const name = clean(textValue(first(src.title))) ?? pageName
+    const type = clean(textValue(first(src.type)))
+    const up = [...new Set(src.up.flatMap(prop => (out[prop] ?? []).map(textValue)).map(clean).filter((t): t is string => t !== undefined))]
+    pools.push({ page: page.split('#')[0]!, name, endsAt, up, ...(typeof startsAt === 'number' ? { startsAt } : {}), ...(type === undefined ? {} : { type }) })
+  }
+  return pools.sort((a, b) => a.endsAt - b.endsAt)
+}
+
+/**
+ * Read the banners a wiki lists (a `pools` source).
+ * @throws with a message for the user when the site cannot be read.
+ */
+export async function readPools(src: PoolSource, game: GameManifest, now: number, fetchImpl: Fetch, signal?: AbortSignal): Promise<SitePool[]> {
+  const show = [src.title, src.type, src.start, src.end, ...src.up].filter((p): p is string => p !== undefined).map(p => `|?${p}`).join('')
+  const query = `${src.conditions}[[${src.end}::>${poolSince(src, now, game.timezone)}]]${show}|limit=${src.limit}`
+  const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  let body: { query?: { results?: unknown }; error?: { info?: string } }
+  try {
+    const response = await fetchImpl(`${src.api}?action=ask&format=json&query=${encodeURIComponent(query)}`, { signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]), headers: { 'user-agent': USER_AGENT, accept: 'application/json' } })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    body = await response.json() as typeof body
+  } catch (error) {
+    const why = error instanceof Error ? (error.name === 'TimeoutError' ? `${TIMEOUT_MS / 1000} 秒没有响应` : error.name === 'SyntaxError' ? '返回的不是 JSON（可能被站点的防护拦下了）' : error.message) : String(error)
+    throw new Error(`${new URL(src.api).host} 的卡池读不到：${why}`)
+  }
+  if (body.error !== undefined) throw new Error(`${new URL(src.api).host} 不接受卡池查询：${body.error.info ?? '未知错误'}`)
+  const pools = parsePools(body.query?.results, src, game.timezone, now)
+  const fileOf = (p: { page: string; name: string }) => (FILE_PAGE.test(p.page) ? p.page : src.image === undefined ? undefined : `File:${src.image.replace('{page}', p.page)}`)
+  const files = pools.map(fileOf).filter((f): f is string => f !== undefined)
+  const urls = files.length === 0 ? new Map<string, string>() : await fileUrls(src.api, files, fetchImpl, signal)
+  return pools.map(({ page, ...p }) => { const f = fileOf({ page, name: p.name }); const cover = f === undefined ? undefined : urls.get(f); return cover === undefined ? p : { ...p, cover } })
+}
+
+/** Turn ennead's calendar (`banners`) into the banners still open: the 5★ first among who is on rate-up, the first 5★'s icon as the picture. */
+export function parseHoyo(body: unknown, now: number): SitePool[] {
+  const banners = (body as { banners?: unknown } | undefined)?.banners
+  if (!Array.isArray(banners)) throw new Error('格式不对（没有 banners）')
+  const pools: SitePool[] = []
+  for (const raw of banners) {
+    const b = (raw ?? {}) as Record<string, unknown>
+    const seconds = (v: unknown) => (typeof v === 'number' && v > 0 ? v * 1000 : undefined)
+    const endsAt = seconds(b['end_time'])
+    if (endsAt === undefined || endsAt < now) continue
+    const startsAt = seconds(b['start_time'])
+    const items = ['characters', 'weapons', 'light_cones', 'w_engines', 'bangboos']
+      .flatMap(k => (Array.isArray(b[k]) ? b[k] as Record<string, unknown>[] : []))
+      .filter(i => typeof i['name'] === 'string' && i['name'].trim() !== '')
+      .sort((x, y) => Number(y['rarity'] ?? 0) - Number(x['rarity'] ?? 0))
+    if (items.length === 0) continue
+    const top = items[0]!
+    const icon = typeof top['icon'] === 'string' && /^https:\/\/\S+$/.test(top['icon']) ? top['icon'] : undefined
+    const weapon = !Array.isArray(b['characters']) || (b['characters'] as unknown[]).length === 0
+    const named = typeof b['name'] === 'string' && b['name'].trim() !== '' ? b['name'].trim() : undefined
+    pools.push({
+      name: named ?? `${String(top['name']).trim()}${weapon ? ' 武器' : ''}`,
+      endsAt,
+      up: [...new Set(items.map(i => String(i['name']).trim()))],
+      ...(startsAt === undefined ? {} : { startsAt }),
+      ...(named === undefined ? { type: weapon ? '武器 / 光锥' : '角色' } : {}),
+      ...(icon === undefined ? {} : { cover: icon }),
+    })
+  }
+  return pools.sort((a, b) => a.endsAt - b.endsAt)
+}
+
+/**
+ * Read a miHoYo game's banners from ennead's calendar (a `hoyo` source).
+ * @throws with a message for the user when it cannot be read.
+ */
+export async function readHoyo(src: HoyoSource, now: number, fetchImpl: Fetch, signal?: AbortSignal): Promise<SitePool[]> {
+  const url = `${src.api.replace(/\/$/, '')}/${src.game}/calendar?lang=${src.lang}`
+  const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  try {
+    const response = await fetchImpl(url, { signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]), headers: { 'user-agent': USER_AGENT, accept: 'application/json' } })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return parseHoyo(await response.json(), now)
+  } catch (error) {
+    const why = error instanceof Error ? (error.name === 'TimeoutError' ? `${TIMEOUT_MS / 1000} 秒没有响应` : error.message) : String(error)
+    throw new Error(`${new URL(src.api).host} 的卡池读不到：${why}`)
+  }
 }
 
 /** Turn an SRA activity file into the version (with its cover), the events still ahead, and the banners still open. */

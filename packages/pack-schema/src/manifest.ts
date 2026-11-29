@@ -9,6 +9,7 @@
  */
 import { ScriptFamily, ScriptId } from '@adg/protocol'
 import { z } from 'zod'
+import { ScriptRoutine } from './routine.ts'
 
 /** One runtime requirement, checked by the installer's environment checks. */
 export const Requirement = z.object({
@@ -437,6 +438,8 @@ export const ScriptManifest = z.object({
   tasks: z.array(Task).default([]),
   logs: Logs.default({ sources: [{ stdout: true, encoding: 'auto' }], rules: [] }),
   recovery: z.array(Recovery).default([]),
+  /** The game's 日常 / 周常 this script does, and how a run shows each was done (routine.ts). */
+  routines: z.array(ScriptRoutine).default([]),
   game: Game.optional(),
   /** The user guide shown on the 脚本 page. */
   guide: Guide.optional(),
@@ -450,6 +453,14 @@ export const ScriptManifest = z.object({
     if (ids.has(task.id)) issues.addIssue({ code: 'custom', path: ['tasks', index, 'id'], message: `duplicate task id ${task.id}` })
     ids.add(task.id)
     if (manifest.launch === undefined) issues.addIssue({ code: 'custom', path: ['launch'], message: 'tasks need a launch section' })
+  })
+  const routineIds = new Set<string>()
+  manifest.routines.forEach((routine, index) => {
+    if (routineIds.has(routine.id)) issues.addIssue({ code: 'custom', path: ['routines', index, 'id'], message: `duplicate routine id ${routine.id}` })
+    routineIds.add(routine.id)
+    routine.tasks?.forEach((task, at) => {
+      if (!ids.has(task)) issues.addIssue({ code: 'custom', path: ['routines', index, 'tasks', at], message: `no task ${task}` })
+    })
   })
   const tags = new Set(['stalled', 'failed', ...manifest.logs.rules.map(r => r.tag ?? r.level)])
   manifest.recovery.forEach((entry, index) => {

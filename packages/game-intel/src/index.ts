@@ -17,8 +17,8 @@ import type {} from '@adg/notify'
 import type {} from '@adg/runner'
 import type {} from '@adg/script-registry'
 import { finalText, sessionConversations } from '@adg/notify'
-import { GAME_GUIDE_FILE, GAME_MANIFEST_FILE, GameManifest, parseGameManifest } from '@adg/pack-schema'
-import { GAMES_CAPABILITY, OWN_IMAGE, SHOT_IMAGE, type Activity, type GameInfo, type GameNotice, type RequestParams, taskMessage } from '@adg/protocol'
+import { GAME_GUIDE_FILE, GAME_MANIFEST_FILE, GameManifest, parseGameManifest, type ScriptManifest } from '@adg/pack-schema'
+import { GAMES_CAPABILITY, OWN_IMAGE, SHOT_IMAGE, type Activity, type GameInfo, type GameNotice, type GameRoutine, type RequestParams, type RunInfo, type RunLogLine, taskMessage } from '@adg/protocol'
 import { z } from 'zod'
 import { Calendar, type OwnPatch, type ReadEvent, type ReadNotice } from './calendar.ts'
 import { readNoticeArticle } from './read-notice.ts'
@@ -26,24 +26,27 @@ import { ExeIcons } from '@adg/protocol/node'
 import { DailyReport, localDay, realClock, type Clock } from './daily.ts'
 import { buildReport, recentDigest } from './report.ts'
 import { wallClock } from './time.ts'
-import { readSmw, readSra, readSteam, steamNewsSource, type Fetch, type SiteEvent, type SitePool, type SiteVersion } from './sources.ts'
+import { readHoyo, readPools, readSmw, readSra, readSteam, steamNewsSource, type Fetch, type SiteEvent, type SitePool, type SiteVersion } from './sources.ts'
 import { matchScripts } from './script-match.ts'
-import { followedId, followedManifest, SRA_GAMES } from './sra-games.ts'
+import { followedId, followedManifest, givesPools, poolSources, SRA_GAMES } from './sra-games.ts'
+import { gameRoutines, periodKey, resetsOf, RoutineBook, routineEvents, type RoutineDef, type RoutineDone, type RoutineLink } from './routines.ts'
 import { ReadingTasks } from './reading-tasks.ts'
 import { readPublisher } from './publisher-news.ts'
 import { ReportedArticles } from './web-delivery.ts'
 import { gameTools } from './tools.ts'
 
-/** A source the plugin reads itself (no model): an SMW query, the SRA API, Steam's news. */
-const readsItself = (s: GameManifest['sources'][number]): boolean => s.smw !== undefined || s.sra !== undefined || s.steam !== undefined
+/** A source the plugin reads itself (no model): an SMW query, the SRA API, Steam's news, a wiki's banners. */
+const readsItself = (s: GameManifest['sources'][number]): boolean => s.smw !== undefined || s.sra !== undefined || s.steam !== undefined || givesPools(s)
 
 export { Calendar, DEFAULT_SETTINGS, OWN_FIELDS, type OwnFields, type OwnPatch, type ReadEvent } from './calendar.ts'
 export { DailyReport, localDay, realClock, type Clock, type DailyDeps } from './daily.ts'
 export { buildReport, recentDigest, type ReportGame } from './report.ts'
-export { parseAsk, parseSra, parseSteam, readSmw, readSra, readSteam, readValue, smwQuery, type Fetch, type SiteEvent, type SiteVersion } from './sources.ts'
+export { parseAsk, parseHoyo, parsePools, parseSra, parseSteam, readHoyo, readPools, readSmw, readSra, readSteam, readValue, smwQuery, type Fetch, type SiteEvent, type SiteVersion } from './sources.ts'
 export { gameTools, type GameToolDeps } from './tools.ts'
 export { daysLeft, leftText, parseDateText, parseRemaining, shortDate, wallClock, zonedTime } from './time.ts'
 export { idKey, nameKey, sameEvent } from './names.ts'
+export { dailyPeriod, gameRoutines, patternText, RoutineBook, weeklyPeriod } from './routines.ts'
+export { givesPools, POOL_SOURCES, poolSources } from './sra-games.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -88,7 +91,7 @@ const WEB_SKILL = new URL('../skills/web-reading.md', import.meta.url)
 const IMAGE_TYPES: ReadonlyArray<readonly [string, string]> = [['jpg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp'], ['gif', 'image/gif'], ['avif', 'image/avif']]
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 /** Shared delivery instructions for source discovery and web probes, including retries. */
-const WEB_DELIVERY = '你是此次网页探查的执行者。按来源读取近期列表及后续页，直到日期边界或末页。网页只有少量结果或读不到正文时，核对其他独立的官方来源。将每篇已核实的公告用 game_notice 批量入库，有时间范围的活动用 game_record 入库。图片优先取正文首图、分享图或接口原图；已有条目可以补图。用 game_activities 核对写入结果。最后交回所有候选，表头为「标题 | 日期 | 直链 | 配图」，每行一篇。单列「跳过 完整网址 | 具体理由」。交代实际覆盖的来源、日期边界和读取失败处。'
+const WEB_DELIVERY = '你是此次网页探查的执行者。按来源读取近期列表及后续页，直到日期边界或末页。网页只有少量结果或读不到正文时，核对其他独立的官方来源。将每篇已核实的公告用 game_notice 批量入库，有时间范围的活动用 game_record 入库，卡池（祈愿、跃迁、调频、唤取、寻访）用 game_pool 入库。图片优先取正文首图、分享图或接口原图；已有条目可以补图。用 game_activities 核对写入结果。最后交回所有候选，表头为「标题 | 日期 | 直链 | 配图」，每行一篇。单列「跳过 完整网址 | 具体理由」。交代实际覆盖的来源、日期边界和读取失败处。'
 /** The agent's daily summary: longer than this, the plain list goes out instead. */
 const SUMMARY_TIMEOUT_MS = 3 * 60_000
 
@@ -106,6 +109,8 @@ interface LoadedGame {
 export class AdgGameIntel extends Service {
   static inject = ['adgNotify']
   readonly calendar: Calendar
+  /** What is done of each game's 日常 / 周常 (routines.ts). */
+  readonly routines: RoutineBook
   readonly ready: Promise<void>
   /** Injectable for tests. */
   fetch: Fetch = (url, init) => fetch(url, init)
@@ -131,6 +136,8 @@ export class AdgGameIntel extends Service {
     this.dir = join(spec.dataDir, 'games')
     this.builtinDir = spec.gamesDir ?? join(spec.dataDir, 'skill-hub', 'skills')
     this.calendar = new Calendar(this.dir)
+    const routines = new RoutineBook(this.dir)
+    this.routines = routines
     this.icons = new ExeIcons(join(this.dir, 'icons'))
     const calendar = this.calendar
     const changed = (game?: string) => ctx.get('adgGateway')?.broadcast('games/changed', game === undefined ? {} : { game })
@@ -154,6 +161,7 @@ export class AdgGameIntel extends Service {
     this.daily = daily
     this.ready = (async () => {
       await calendar.load()
+      await routines.load()
       await this.loadGames(log)
       await this.adoptEvidence().catch(error => log.warn(`old screenshots not converted: ${String(error)}`))
       await calendar.rederive(game => this.timezone(game)).catch(error => log.warn(`calendar not worked out again: ${String(error)}`))
@@ -194,6 +202,13 @@ export class AdgGameIntel extends Service {
         activities: game => calendar.list(game),
         notices: game => calendar.notices(game),
         recordNotices: async (game, notices) => { await this.ready; return this.recordNotices(game, notices) },
+        recordPools: async (game, pools) => {
+          await this.ready
+          this.game(game)
+          await calendar.recordPools(game, pools, this.clock.now())
+          this.changed(game)
+          return calendar.pools(game, this.clock.now()).length
+        },
         refresh: async game => { await this.ready; return this.refresh(game) },
         record: async (game, from, events, sessionId, keep) => { await this.ready; return this.record(game, from, events, sessionId, keep) },
         launch: async (game, signal) => { await this.ready; return this.launch(game, signal) },
@@ -224,6 +239,14 @@ export class AdgGameIntel extends Service {
       })) registered.push(agent.tools.register({ ...tool, execute: async (args, exec) => { await ctx.get('adgGateway')?.guardTool(exec); return tool.execute(args, exec) } })) // 设置 → 权限 (guardTool)
       return () => { for (const dispose of registered) dispose() }
     }))
+
+    // ── 日常 / 周常: a script's log line or a task that succeeded ticks one off ──
+    ctx.inject(['adgRunner'], scoped => {
+      scoped.effect(() => scoped.adgRunner.runner.watch({
+        line: (run, line) => this.routineLine(run, line),
+        state: run => this.routineRun(run),
+      }), 'adg-game-intel routines')
+    })
 
     // ── capability ──
     ctx.inject(['adgGateway'], scoped => {
@@ -347,6 +370,30 @@ export class AdgGameIntel extends Service {
             await this.showSra(sra, follow)
             return {}
           },
+          'games/routine/set': async params => {
+            await this.ready
+            const p = params as RequestParams<'games/routine/set'>
+            await this.setRoutine(p.game, p.routine, p.done)
+            changed(p.game)
+            return {}
+          },
+          'games/routine/add': async params => {
+            await this.ready
+            const p = params as RequestParams<'games/routine/add'>
+            const { manifest } = this.game(p.game)
+            const own = await this.routines.addOwn(p.game, p.name, p.period, this.clock.now())
+            changed(p.game)
+            return { routine: this.routineInfo(manifest, this.scriptsOf(p.game)).routines!.find(r => r.id === own.id)! }
+          },
+          'games/routine/remove': async params => {
+            await this.ready
+            const p = params as RequestParams<'games/routine/remove'>
+            this.game(p.game)
+            if (p.restore === true) await this.routines.restore(p.game)
+            else if (p.routine !== undefined) await this.routines.remove(p.game, p.routine)
+            changed(p.game)
+            return {}
+          },
           'games/activity/progress': async params => {
             await this.ready
             const { activityId, ...patch } = params as RequestParams<'games/activity/progress'>
@@ -429,7 +476,7 @@ export class AdgGameIntel extends Service {
         try {
           const manifest = parseGameManifest(text, `${id}/${GAME_MANIFEST_FILE}`)
           for (const source of manifest.sources) {
-            if (!source.steam && !source.sra && !source.smw) source.steam = steamNewsSource(source.homepage)
+            if (!source.steam && !source.sra && !source.smw && !givesPools(source)) source.steam = steamNewsSource(source.homepage)
           }
           const guide = await readFile(join(dir, GAME_GUIDE_FILE), 'utf8').catch(() => undefined)
           // The user's pack replaces an official one of the same id.
@@ -725,6 +772,128 @@ export class AdgGameIntel extends Service {
     return game
   }
 
+  // ── 日常 / 周常 ──
+
+  /** The packs of the scripts that play a game (pack ids or library script ids), once each, with their names. */
+  private scriptPacks(ids: readonly string[]): Array<{ id: string; name: string; manifest: ScriptManifest | undefined }> {
+    const library = this.ctx.get('adgScripts')?.library
+    if (library === undefined) return []
+    const names = new Map(library.list().scripts.map(s => [s.id, s.name]))
+    const out = new Map<string, { id: string; name: string; manifest: ScriptManifest | undefined }>()
+    for (const id of ids) {
+      let manifest: ScriptManifest | undefined
+      try { manifest = library.packOf(id)?.manifest } catch { manifest = undefined }
+      manifest ??= library.pack(id)?.manifest
+      if (manifest === undefined || out.has(manifest.id)) continue
+      out.set(manifest.id, { id: manifest.id, name: names.get(id) ?? manifest.name, manifest })
+    }
+    return [...out.values()]
+  }
+
+  private routineDefs(manifest: GameManifest, scripts: readonly string[]): RoutineDef[] {
+    return gameRoutines(manifest, this.scriptPacks(scripts), this.routines.own(manifest.id), this.routines.hidden(manifest.id))
+  }
+
+  /** A game's routines as the page shows them, with what is done in the current period. */
+  private routineInfo(m: GameManifest, scripts: readonly string[]): Pick<GameInfo, 'routines' | 'resets' | 'hiddenRoutines'> {
+    const now = this.clock.now()
+    const resets = resetsOf(m, now)
+    const activities = this.calendar.list(m.id)
+    const hidden = this.routines.hidden(m.id).length
+    const routines = this.routineDefs(m, scripts).map((def): GameRoutine => {
+      const events = routineEvents(def, activities, now)
+      const period = periodKey(def, resets, events, now)
+      let done: GameRoutine['done'] = period === undefined ? undefined : this.routines.done(m.id, def.id, period.key)
+      // A recurring event: the event's own 已做完 is the word (the user may tick it there too).
+      if (def.period === 'event') {
+        const running = events.find(a => (a.startsAt ?? 0) <= now)
+        done = running?.finished === undefined ? undefined : (done ?? { at: running.finished.at, by: 'user' })
+      }
+      if (done !== undefined) done = { at: done.at, by: done.by, ...(done.detail === undefined ? {} : { detail: done.detail }), ...(done.script === undefined ? {} : { script: done.script }), ...(done.runId === undefined ? {} : { runId: done.runId }) }
+      return {
+        id: def.id, name: def.name, period: def.period, from: def.from, links: def.links.flatMap(l => l.text),
+        ...(def.description === undefined ? {} : { description: def.description }),
+        ...(done === undefined ? {} : { done }),
+        ...(period?.end === undefined ? {} : { resetsAt: period.end }),
+        ...(def.period === 'event' ? { activities: events.map(a => a.id) } : {}),
+      }
+    })
+    return { routines, resets: { daily: resets.daily.end, weekly: resets.weekly.end }, ...(hidden === 0 ? {} : { hiddenRoutines: hidden }) }
+  }
+
+  /** The user ticks a routine off for the current period, or takes it back. */
+  private async setRoutine(gameId: string, routineId: string, done: boolean): Promise<void> {
+    const { manifest } = this.game(gameId)
+    const def = this.routineDefs(manifest, this.scriptsOf(gameId)).find(r => r.id === routineId)
+    if (def === undefined) throw new Error(`没有日常「${routineId}」`)
+    const now = this.clock.now()
+    const events = routineEvents(def, this.calendar.list(gameId), now)
+    const period = periodKey(def, resetsOf(manifest, now), events, now)
+    if (period === undefined) throw new Error(`「${def.name}」现在没有正在进行的一期`)
+    if (done) await this.routines.mark(gameId, def.id, { key: period.key, at: now, by: 'user' })
+    else await this.routines.unmark(gameId, def.id)
+    const running = events.find(a => (a.startsAt ?? 0) <= now)
+    if (def.period === 'event' && running !== undefined) await this.calendar.progress(running.id, { finished: done }, now)
+  }
+
+  /** The routines a run can tick off, worked out once per run: of the games its script plays, its pack's links and the games' own. */
+  private readonly runHits = new Map<string, Array<{ game: string; def: RoutineDef; link: RoutineLink }>>()
+  private readonly runsDone = new Set<string>()
+  private ticking: Promise<void> = Promise.resolve()
+
+  private routineHits(run: RunInfo): Array<{ game: string; def: RoutineDef; link: RoutineLink }> {
+    const known = this.runHits.get(run.id)
+    if (known !== undefined) return known
+    const hits: Array<{ game: string; def: RoutineDef; link: RoutineLink }> = []
+    let packId: string | undefined
+    try { packId = this.ctx.get('adgScripts')?.library.packOf(run.scriptId)?.manifest.id } catch { packId = undefined }
+    const byGame = this.scriptsByGame()
+    for (const { manifest } of this.games) {
+      const scripts = byGame.get(manifest.id) ?? manifest.scripts
+      if (!scripts.includes(run.scriptId) && (packId === undefined || !scripts.includes(packId))) continue
+      for (const def of this.routineDefs(manifest, scripts)) {
+        for (const link of def.links) if (link.script === undefined || link.script === packId) hits.push({ game: manifest.id, def, link })
+      }
+    }
+    // Before the games are loaded nothing is known yet: ask again on the next line.
+    if (this.games.length > 0) this.runHits.set(run.id, hits)
+    return hits
+  }
+
+  private routineLine(run: RunInfo, line: RunLogLine): void {
+    if (run.kind !== 'task' || line.source === 'adg') return
+    for (const hit of this.routineHits(run)) {
+      if (hit.link.logs.some(re => re.test(line.text))) this.tick(hit.game, hit.def, { at: line.at, by: 'log', detail: line.text.trim().slice(0, 200), script: run.scriptName, runId: run.id })
+    }
+  }
+
+  private routineRun(run: RunInfo): void {
+    if (run.endedAt === undefined || this.runsDone.has(run.id)) return
+    this.runsDone.add(run.id)
+    if (run.kind === 'task' && run.state === 'succeeded') {
+      for (const hit of this.routineHits(run)) {
+        if (hit.link.tasks.includes(run.taskId)) this.tick(hit.game, hit.def, { at: run.endedAt, by: 'task', detail: run.taskTitle, script: run.scriptName, runId: run.id })
+      }
+    }
+    // Lines can still arrive while its pipes drain.
+    setTimeout(() => { this.runHits.delete(run.id); this.runsDone.delete(run.id) }, 60_000).unref?.()
+  }
+
+  /** Tick a routine off for its current period (one at a time: the book is one file). */
+  private tick(gameId: string, def: RoutineDef, done: Omit<RoutineDone, 'key'>): void {
+    this.ticking = this.ticking.then(async () => {
+      await this.ready
+      const { manifest } = this.game(gameId)
+      const now = this.clock.now()
+      const events = routineEvents(def, this.calendar.list(gameId), now)
+      const period = periodKey(def, resetsOf(manifest, now), events, now)
+      if (period === undefined || !(await this.routines.mark(gameId, def.id, { key: period.key, ...done }))) return
+      const running = events.find(a => (a.startsAt ?? 0) <= now)
+      if (def.period === 'event' && running !== undefined && running.finished === undefined) await this.calendar.progress(running.id, { finished: true }, now)
+      this.changed(gameId)
+    }).catch(error => this.log.warn(`routine ${def.id} of ${gameId} not ticked off: ${error instanceof Error ? error.message : String(error)}`))
+  }
+
   infos(): GameInfo[] {
     const scripts = this.scriptsByGame()
     return this.games.map(({ manifest: m, builtin, followed, own }) => {
@@ -738,7 +907,7 @@ export class AdgGameIntel extends Service {
       return {
         id: m.id, name: m.name, aliases: m.aliases, scripts: scripts.get(m.id) ?? m.scripts, timezone: m.timezone,
         ...(m.screen === undefined ? {} : { screen: { target: m.screen.target, ...(m.screen.window === undefined ? {} : { window: m.screen.window }) } }),
-        sources: m.sources.map(s => ({ id: s.id, name: s.name, ...(s.homepage === undefined ? {} : { homepage: s.homepage }), auto: readsItself(s), ...(/^link-\d+$/.test(s.id) && this.calendar.links(m.id).some(l => l.id === s.id) ? { added: true } : {}) })),
+        sources: [...m.sources, ...poolSources(m).filter(s => !m.sources.includes(s))].map(s => ({ id: s.id, name: s.name, ...(s.homepage === undefined ? {} : { homepage: s.homepage }), auto: readsItself(s), ...(/^link-\d+$/.test(s.id) && this.calendar.links(m.id).some(l => l.id === s.id) ? { added: true } : {}) })),
         builtin,
         ...(m.art === undefined ? {} : { art: m.art }),
         ...(banner === undefined ? {} : { banner }),
@@ -751,6 +920,7 @@ export class AdgGameIntel extends Service {
         ...(webReading === undefined ? {} : { webReading }),
         ...(version === undefined ? {} : { version }),
         ...(pools.length === 0 ? {} : { pools }),
+        ...(m.single === true ? {} : this.routineInfo(m, scripts.get(m.id) ?? m.scripts)),
       }
     })
   }
@@ -775,6 +945,7 @@ export class AdgGameIntel extends Service {
       let notices = 0
       let version: ({ source: string } & SiteVersion) | undefined
       let pools: SitePool[] | undefined
+      let wikiPools: SitePool[] | undefined
       for (const source of sources) {
         signal?.throwIfAborted()
         const now = this.clock.now()
@@ -782,6 +953,11 @@ export class AdgGameIntel extends Service {
           // Announcements (Steam's news): kept beside the events, no dates to put on the calendar.
           if (source.steam !== undefined) {
             notices += (await this.calendar.applyNotices(manifest.id, { id: source.id, name: source.name }, await readSteam(source.steam, this.fetch, signal), now)).length
+            continue
+          }
+          // Banners on a wiki: beside the SRA's, which win when it has any.
+          if (givesPools(source)) {
+            (wikiPools ??= []).push(...await this.readBanners(source, manifest, now, signal))
             continue
           }
           let events: SiteEvent[]
@@ -799,6 +975,17 @@ export class AdgGameIntel extends Service {
           failures.push(`${source.name}：${error instanceof Error ? error.message : String(error)}`)
         }
       }
+      // The SRA lists banners for few games: the others' come from a wiki (sra-games.ts), unless the pack names its own.
+      if ((pools?.length ?? 0) === 0 && selected === undefined) {
+        for (const source of poolSources(manifest).filter(s => !sources.includes(s))) {
+          try { (wikiPools ??= []).push(...await this.readBanners(source, manifest, this.clock.now(), signal)) } catch (error) {
+            failures.push(`${source.name}：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      // A wiki that could not be read leaves the banners as they were.
+      if ((pools?.length ?? 0) === 0 && wikiPools !== undefined) pools = wikiPools
+      else if ((pools?.length ?? 0) === 0 && poolSources(manifest).length > 0) pools = undefined
       if (failures.length > 0 && count + notices === 0) await this.calendar.refreshFailed(manifest.id, failures.join('；'), this.clock.now())
       else await this.calendar.refreshDone(manifest.id, this.calendar.list(manifest.id).filter(a => a.sources?.some(s => !s.web) === true).length, this.clock.now(), version, pools)
       results.push({ game: manifest.id, ok: failures.length === 0 || count + notices > 0, count, ...(notices === 0 ? {} : { notices }), ...(failures.length === 0 ? {} : { detail: failures.join('；') }) })
@@ -807,6 +994,11 @@ export class AdgGameIntel extends Service {
     // Events that ended went with their screenshots and pictures.
     await this.sweepImages()
     return results
+  }
+
+  /** A banner source (a wiki's SMW data, ennead's miHoYo calendar). */
+  private readBanners(source: GameManifest['sources'][number], manifest: GameManifest, now: number, signal?: AbortSignal): Promise<SitePool[]> {
+    return source.pools !== undefined ? readPools(source.pools, manifest, now, this.fetch, signal) : readHoyo(source.hoyo!, now, this.fetch, signal)
   }
 
   // ── what the agent read ──
@@ -996,6 +1188,7 @@ export class AdgGameIntel extends Service {
     } else if (game.own === true) {
       await rm(game.dir, { recursive: true, force: true })
       await this.calendar.forget(gameId)
+      await this.routines.forget(gameId)
     } else {
       await this.calendar.hide(gameId, true)
     }

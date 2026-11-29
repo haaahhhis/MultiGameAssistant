@@ -8,6 +8,27 @@ aliases: [星穹铁道, 星铁, 崩铁, Star Rail]
 scripts: [march7th]
 timezone: Asia/Shanghai
 dailyReset: '04:00'
+weeklyReset: { day: 1 }
+# 日常 / 周常 (the game page's checklist). The endgame modes come back with
+# each new run the data sites list: shown under 周期玩法, ticked off once per
+# run (by hand, or when 三月七's task for it succeeds).
+routines:
+  - id: memory-of-chaos
+    name: 混沌回忆
+    period: event
+    events: ['^混沌回忆']
+  - id: pure-fiction
+    name: 虚构叙事
+    period: event
+    events: ['^虚构叙事']
+  - id: apocalyptic-shadow
+    name: 末日幻影
+    period: event
+    events: ['^末日幻影']
+  - id: anomaly-arbitration
+    name: 异相仲裁
+    period: event
+    events: ['^异相仲裁']
 screen:
   target: window
   window: 崩坏：星穹铁道

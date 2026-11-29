@@ -4,7 +4,7 @@
  * Pack can still be followed: it becomes a game of its own on the board, read
  * once a day like the others, with no scripts and no screen reading.
  */
-import { GameManifest } from '@adg/pack-schema'
+import { GameManifest, GameSource } from '@adg/pack-schema'
 
 export interface SraGame {
   readonly sra: string
@@ -18,6 +18,7 @@ export interface SraGame {
 export const SRA_GAMES: readonly SraGame[] = [
   { sra: 'sr', name: '崩坏：星穹铁道', timezone: 'Asia/Shanghai', words: ['星穹铁道', '星铁', '崩铁', 'Star Rail', 'StarRail', 'HSR', 'March7th', '三月七'] },
   { sra: 'ys', name: '原神', timezone: 'Asia/Shanghai', words: ['Genshin', 'BetterGI', 'better-genshin'] },
+  { sra: 'bh3', name: '崩坏3', timezone: 'Asia/Shanghai', words: ['崩坏3', '崩坏三', 'Honkai Impact 3', 'HonkaiImpact3rd'] },
   { sra: 'zzz', name: '绝区零', timezone: 'Asia/Shanghai', words: ['Zenless', 'ZZZ', 'OneDragon', '一条龙'] },
   { sra: 'ww', name: '鸣潮', timezone: 'Asia/Shanghai', words: ['Wuthering', 'ok-ww', 'okww', 'WutheringWaves'] },
   { sra: 'nte', name: '异环', timezone: 'Asia/Shanghai', words: ['Neverness'] },
@@ -47,4 +48,35 @@ export function followedManifest(game: SraGame): GameManifest {
     timezone: game.timezone,
     sources: [{ id: 'sra', name: 'SRA 公共 API', homepage: 'https://starrailassistant.top/reference/public-api/', sra: { game: game.sra } }],
   })
+}
+
+/**
+ * Where a game's banners (卡池) are read when its SRA activity file has none
+ * (in 2026-11 only 终末地's lists `pools`). Used for any game that reads that
+ * SRA game and has no banner source of its own, so the packs need no change.
+ * Checked 2026-11-29: PRTS's and ennead's (原神) times are the CN server's.
+ * Not here: the Bilibili wikis (their API answers bots with HTTP 567), and
+ * ennead's 星铁 data (its times mix servers); for those games the agent
+ * records the banners it reads in the official news (game_pool).
+ */
+export const POOL_SOURCES: Readonly<Record<string, GameSource>> = {
+  // PRTS: one file page per banner (its key art), with the CN server's open and close times.
+  ak: GameSource.parse({
+    id: 'prts-pools', name: 'PRTS 寻访', homepage: 'https://prts.wiki/w/卡池一览/限时寻访',
+    pools: { api: 'https://prts.wiki/api.php', conditions: '[[寻访名cn::+]]', title: '寻访名cn', start: '寻访开启时间cn', end: '寻访关闭时间cn', up: ['出率提升干员'] },
+  }),
+  ys: GameSource.parse({
+    id: 'hoyo-pools', name: '祈愿（ennead API）', homepage: 'https://api.ennead.cc/mihoyo/genshin/calendar?lang=zh-cn',
+    hoyo: { game: 'genshin' },
+  }),
+}
+
+/** A source that gives banners (and nothing else). */
+export const givesPools = (s: GameSource): boolean => s.pools !== undefined || s.hoyo !== undefined
+
+/** The banner sources a game reads: its own, else the one for its SRA game. */
+export function poolSources(manifest: GameManifest): GameSource[] {
+  const own = manifest.sources.filter(givesPools)
+  if (own.length > 0) return own
+  return [...new Set(manifest.sources.map(s => s.sra?.game).filter((g): g is string => g !== undefined))].map(g => POOL_SOURCES[g]).filter((s): s is GameSource => s !== undefined)
 }

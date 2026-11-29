@@ -11,6 +11,7 @@ import { NoticeDialog, NoticeLabels } from './NoticeDialog.tsx'
 import { IMAGE_TYPES, readImage } from './ActivityEditor.tsx'
 import { useFirstImage, useRemoteImage } from './images.ts'
 import { ProgressPill, progressOf } from './Overview.tsx'
+import { RoutinesSection } from './Routines.tsx'
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
@@ -88,8 +89,11 @@ export function GameView({ client, game, activities, notices, color, now, soonDa
   const selectedNotice = notices.find(n => n.id === noticeId)
   const live = activities.filter(a => Math.max(a.endsAt ?? Infinity, a.shopEndsAt ?? 0) > now)
   const byEnd = (a: Activity, b: Activity) => (a.endsAt ?? Infinity) - (b.endsAt ?? Infinity)
-  const running = live.filter(a => (a.startsAt ?? 0) <= now).sort(byEnd)
-  const upcoming = live.filter(a => a.startsAt !== undefined && a.startsAt > now).sort((a, b) => a.startsAt! - b.startsAt!)
+  // Recurring events that are a routine (混沌回忆, 卫戍协议…): a group of their own, 周期玩法, not mixed in with the rest.
+  const cyclic = new Set((game.routines ?? []).flatMap(r => r.activities ?? []))
+  const cycles = live.filter(a => cyclic.has(a.id)).sort((a, b) => Number((b.startsAt ?? 0) <= now) - Number((a.startsAt ?? 0) <= now) || byEnd(a, b))
+  const running = live.filter(a => (a.startsAt ?? 0) <= now && !cyclic.has(a.id)).sort(byEnd)
+  const upcoming = live.filter(a => a.startsAt !== undefined && a.startsAt > now && !cyclic.has(a.id)).sort((a, b) => a.startsAt! - b.startsAt!)
   const soon = running.filter(a => progressOf(a).state !== 'finished' && (a.endsAt ?? Infinity) - now < soonDays * DAY)
   const auto = game.sources.some(s => s.auto)
   // Ordered by what needs the user: ending undone first; then what they have started, then the rest; done ones last.
@@ -101,6 +105,7 @@ export function GameView({ client, game, activities, notices, color, now, soonDa
     { key: 'soon', title: '需要关注', hint: `${soonDays} 天内结束，还没做完`, rows: soon, tone: 'warn' },
     { key: 'ongoing', title: '进行中', hint: '做了一部分的在前', rows: ongoing },
     { key: 'upcoming', title: '即将开始', hint: '按开始时间', rows: upcoming },
+    { key: 'cycles', title: '周期玩法', hint: '每期做一次，做完会勾上', rows: cycles, tone: 'cycle' },
   ]
   const card = (a: Activity) => (
     <div key={a.id} className="schedule-item">
@@ -162,6 +167,7 @@ export function GameView({ client, game, activities, notices, color, now, soonDa
               <div className="pool-list">{game.pools!.map(p => <PoolCard key={`${p.name}-${p.endsAt}`} client={client} pool={p} game={game} now={now} />)}</div>
             </section>
           )}
+          {!single && <RoutinesSection client={client} game={game} now={now} onChanged={onChanged} />}
           {/* A single-player game leads with its announcements; others with their events. */}
           {single && noticeSection}
           {(!single || live.length > 0 || finishedOnes.length > 0) ? (

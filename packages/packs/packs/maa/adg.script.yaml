@@ -108,6 +108,14 @@ recovery:
   - { on: adb-disconnected, do: reconnect-adb }
   - { on: adb-disconnected, do: restart }
   - { on: stalled, do: restart }
+# 日常 the game page ticks off when MAA logs the task done ("完成任务: 基建换班",
+# MaaWpfGui's CompleteTask + the task's name in the queue).
+routines:
+  - { id: base, name: 基建换班, period: daily, log: '完成任务: ?基建换班' }
+  - { id: sanity, name: 理智作战, period: daily, description: 用掉当天的理智, log: '完成任务: ?(理智作战|刷理智)' }
+  - { id: recruit, name: 自动公招, period: daily, log: '完成任务: ?(自动公招|公开招募)' }
+  - { id: credit, name: 信用收支, period: daily, description: 访问好友拿信用点、在信用交易所购物, log: '完成任务: ?(信用收支|获取信用及购物)' }
+  - { id: award, name: 领取奖励, period: daily, description: 每日、每周任务的奖励, log: '完成任务: ?领取奖励' }
 # The user guide (the 脚本 page): from MAA's own docs (docs/zh-cn/manual), its
 # MaaWpfGui settings classes and zh-cn strings, and the log lines above.
 guide:

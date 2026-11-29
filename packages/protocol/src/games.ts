@@ -159,6 +159,36 @@ export const GameReading = z.object({
 })
 export type GameReading = z.infer<typeof GameReading>
 
+/**
+ * A 日常 / 周常 (or the recurring event that is one): from the game pack, the
+ * scripts that play the game, or the user. Done for the current day, week or
+ * run of the event when a script's log or task showed it, or the user ticked it.
+ */
+export const GameRoutine = z.object({
+  id: z.string(),
+  name: z.string(),
+  period: z.enum(['daily', 'weekly', 'event']),
+  description: z.string().optional(),
+  /** Where it comes from: `game` the game pack, `script:<id>` a script pack, `own` the user. */
+  from: z.string(),
+  /** How it gets ticked off by itself, for people ("MAA 日志「完成任务: 基建换班」"); none: only by hand. */
+  links: z.array(z.string()),
+  /** Done in the current period: when, and what showed it. */
+  done: z.object({
+    at: z.number(),
+    by: z.enum(['log', 'task', 'user']),
+    /** The log line, or the task's title. */
+    detail: z.string().optional(),
+    script: z.string().optional(),
+    runId: z.string().optional(),
+  }).optional(),
+  /** When the current period ends (the next reset, or the event's end). */
+  resetsAt: z.number().optional(),
+  /** period=event: its events on the calendar now (activity ids), the running one first. */
+  activities: z.array(z.string()).optional(),
+})
+export type GameRoutine = z.infer<typeof GameRoutine>
+
 export const GameInfo = z.object({
   id: z.string(),
   name: z.string(),
@@ -201,6 +231,12 @@ export const GameInfo = z.object({
     cover: z.string().optional(),
     up: z.array(z.string()),
   })).optional(),
+  /** Its 日常 / 周常 and recurring events, with what is done in the current period. */
+  routines: z.array(GameRoutine).optional(),
+  /** Routines from packs the user took off the page. */
+  hiddenRoutines: z.number().optional(),
+  /** When its day and week start over (epoch ms of the next reset). */
+  resets: z.object({ daily: z.number(), weekly: z.number() }).optional(),
   /** The last data-site refresh. */
   refreshed: z.object({ at: z.number(), ok: z.boolean(), count: z.number(), detail: z.string().optional() }).optional(),
   /** The last time the agent read the game screen. */
@@ -379,6 +415,24 @@ export const GamesRequests = {
   'games/follow': {
     capability: GAMES_CAPABILITY,
     params: z.object({ sra: z.string(), follow: z.boolean() }),
+    result: z.object({}),
+  },
+  /** Tick a 日常 / 周常 off for the current period, or take it back. */
+  'games/routine/set': {
+    capability: GAMES_CAPABILITY,
+    params: z.object({ game: z.string(), routine: z.string(), done: z.boolean() }),
+    result: z.object({}),
+  },
+  /** A 日常 / 周常 of the user's own, ticked by hand. */
+  'games/routine/add': {
+    capability: GAMES_CAPABILITY,
+    params: z.object({ game: z.string(), name: z.string().trim().min(1).max(40), period: z.enum(['daily', 'weekly']) }),
+    result: z.object({ routine: GameRoutine }),
+  },
+  /** Delete one of the user's own; one from a pack is hidden from the game page instead (`restore` shows the hidden ones again). */
+  'games/routine/remove': {
+    capability: GAMES_CAPABILITY,
+    params: z.object({ game: z.string(), routine: z.string().optional(), restore: z.boolean().optional() }),
     result: z.object({}),
   },
   /** The user's own progress on an event: its checklist, or done as a whole. */

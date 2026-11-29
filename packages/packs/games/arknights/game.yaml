@@ -8,6 +8,20 @@ aliases: [方舟, Arknights]
 scripts: [maa]
 timezone: Asia/Shanghai
 dailyReset: '04:00'
+weeklyReset: { day: 1 }
+# 日常 / 周常 (the game page's checklist). MAA's pack adds the dailies it does,
+# ticked off by its log; these are the game's own.
+routines:
+  - id: annihilation
+    name: 剿灭作战
+    period: weekly
+    description: 每周打满剿灭作战的合成玉上限
+  # A season the data sites list as an event: shown under 周期玩法, once per season.
+  - id: garrison
+    name: 卫戍协议
+    period: event
+    description: 赛季化的常驻玩法，每个赛季打一遍、换完功勋奖励
+    events: ['卫戍协议']
 screen:
   target: emulator
 sources:

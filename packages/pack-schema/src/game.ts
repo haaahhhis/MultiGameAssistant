@@ -9,6 +9,7 @@
 import { parse as parseYaml, YAMLParseError } from 'yaml'
 import { z } from 'zod'
 import { PackError } from './parse.ts'
+import { GameRoutine, WeeklyReset } from './routine.ts'
 
 const Id = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'lowercase letters, digits and dashes')
 const Url = z.string().url().refine(u => /^https?:\/\//.test(u), 'an http(s) address')
@@ -58,6 +59,48 @@ export const SraSource = z.object({
 export type SraSource = z.infer<typeof SraSource>
 
 /**
+ * Banners (卡池) on a Semantic MediaWiki site, asked through `action=ask`
+ * like `SmwSource`: every page (or subobject) matching `conditions` whose end
+ * is still ahead is a banner. For games whose SRA data has no `pools`.
+ */
+export const PoolSource = z.object({
+  api: Url,
+  /** SMW conditions picking banner pages, e.g. `[[分类:跃迁]]`. */
+  conditions: z.string().min(2),
+  /** Property holding the banner's name; the page name when absent. */
+  title: z.string().min(1).optional(),
+  /** Property holding its kind (角色 / 光锥 / 限定寻访…). */
+  type: z.string().min(1).optional(),
+  start: z.string().min(1),
+  end: z.string().min(1),
+  /**
+   * How the dates are stored: `date` and `text` as in `SmwSource.dates`;
+   * `local`, SMW dates that hold the game's wall clock as if it were UTC
+   * (a wiki that typed server time into a date property).
+   */
+  dates: z.enum(['date', 'text', 'local']).default('date'),
+  /** Properties listing who (or what) is on rate-up, in order. */
+  up: z.array(z.string().min(1)).default([]),
+  /** Pages per query. @default 50 */
+  limit: z.number().int().min(1).max(500).default(50),
+  /** A wiki file named after each banner's page, used as its picture; a page that is itself a file (PRTS) is its own picture. */
+  image: z.string().includes('{page}').optional(),
+})
+export type PoolSource = z.infer<typeof PoolSource>
+
+/**
+ * miHoYo games' banners from ennead's public API (`<api>/<game>/calendar`,
+ * free, no key: HoYoLAB's event calendar as JSON). Its times are one
+ * server's; `genshin` matches the CN server's, others were found not to.
+ */
+export const HoyoSource = z.object({
+  game: z.enum(['genshin', 'starrail', 'zzz']),
+  lang: z.string().regex(/^[a-z]{2}(?:-[a-z]{2})?$/).default('zh-cn'),
+  api: Url.default('https://api.ennead.cc/mihoyo'),
+})
+export type HoyoSource = z.infer<typeof HoyoSource>
+
+/**
  * A game's official announcements on Steam (its news feed, through Steam's
  * public news API: free, no key): version updates, patch notes, long-term
  * notices — what a single-player game has instead of timed events.
@@ -77,7 +120,11 @@ export const GameSource = z.object({
   smw: SmwSource.optional(),
   sra: SraSource.optional(),
   steam: SteamSource.optional(),
-}).refine(s => [s.smw, s.sra, s.steam].filter(x => x !== undefined).length <= 1, 'smw、sra 和 steam 只能写一个')
+  /** Banners on a wiki (a source of its own: a game may read its events from one site and its banners from another). */
+  pools: PoolSource.optional(),
+  /** miHoYo banners from ennead's API (HoyoSource). */
+  hoyo: HoyoSource.optional(),
+}).refine(s => [s.smw, s.sra, s.steam, s.pools, s.hoyo].filter(x => x !== undefined).length <= 1, 'smw、sra、steam、pools 和 hoyo 只能写一个')
 export type GameSource = z.infer<typeof GameSource>
 
 export const GameManifest = z.object({
@@ -91,6 +138,10 @@ export const GameManifest = z.object({
   timezone: z.string().min(1).default('Asia/Shanghai'),
   /** When the game's day rolls over, `HH:mm` server time. */
   dailyReset: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:mm').default('04:00'),
+  /** When its week starts over (周常): Monday at the daily reset unless said. */
+  weeklyReset: WeeklyReset.default({ day: 1 }),
+  /** Its 日常 and 周常, and the recurring events that are one (routine.ts); the scripts that play it add theirs. */
+  routines: z.array(GameRoutine).default([]),
   /** How the agent sees the game: in the emulator, or its PC window. */
   screen: z.object({
     target: z.enum(['emulator', 'window']),

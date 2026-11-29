@@ -9,6 +9,7 @@ import { OWN_SOURCE, SCREEN_SOURCE, type Activity, type GameInfo, type GameNotic
 import { z } from 'zod'
 import { NoticeArticle } from '@adg/protocol'
 import type { OwnPatch, ReadEvent, ReadNotice } from './calendar.ts'
+import type { SitePool } from './sources.ts'
 import { leftText, parseDateText, shortDate } from './time.ts'
 
 import { gameOverview } from './web-delivery.ts'
@@ -19,6 +20,8 @@ export interface GameToolDeps {
   /** Announcements (version updates, long-term notices, news). */
   readonly notices: (game?: string) => GameNotice[]
   readonly recordNotices: (game: string, notices: readonly ReadNotice[]) => Promise<GameNotice[]>
+  /** Banners the agent read on the web (kept apart from the data sites'). @returns how many are open now. */
+  readonly recordPools: (game: string, pools: readonly SitePool[]) => Promise<number>
   readonly refresh: (game?: string) => Promise<Array<{ game: string; ok: boolean; count: number; notices?: number | undefined; detail?: string | undefined }>>
   readonly record: (game: string, from: 'screen' | 'site', events: readonly ReadEvent[], sessionId: string | undefined, keepScreenshot: boolean) => Promise<Array<{ activity: Activity; matched: boolean }>>
   readonly launch: (game: string, signal: AbortSignal) => Promise<{ script: string; lines: string[] }>
@@ -190,6 +193,8 @@ export function gameTools(deps: GameToolDeps): ToolDefinition[] {
           sources: g.sources.map(s => ({ name: s.name, auto: s.auto, ...(s.homepage === undefined ? {} : { homepage: s.homepage }) })),
           ...(g.refreshed === undefined ? {} : { refreshed: { at: new Date(g.refreshed.at).toISOString(), ok: g.refreshed.ok, count: g.refreshed.count, ...(g.refreshed.detail === undefined ? {} : { detail: g.refreshed.detail }) } }),
           ...(g.reading === undefined ? {} : { last_read_in_game: new Date(g.reading.at).toISOString() }),
+          ...(g.pools?.length ? { pools: g.pools.map(p => ({ name: p.name, ends: shortDate(p.endsAt, g.timezone), ...(p.up.length ? { up: p.up.slice(0, 6) } : {}) })) } : {}),
+          ...(g.routines?.length ? { routines: g.routines.map(r => ({ name: r.name, period: r.period === 'daily' ? '日常' : r.period === 'weekly' ? '周常' : '周期玩法', done: r.done !== undefined })) } : {}),
         })),
       }),
     }),
@@ -391,6 +396,72 @@ export function gameTools(deps: GameToolDeps): ToolDefinition[] {
           with_cover: [...unique.values()].filter(n => n.cover).length,
           recorded: kept.map(n => ({ id: n.id, title: n.title, ...(n.cover ? { cover: n.cover } : {}), kind: NOTICE_KIND[n.kind], ...(n.publishedAt === undefined ? {} : { date: shortDate(n.publishedAt, game.timezone) }), ...(n.lasting === true ? { lasting: true } : {}) })),
           next: '记下了，游戏页的「公告」里能看到。',
+        }
+      },
+    }),
+    tool({
+      name: 'game_pool',
+      description: [
+        '把读到的卡池（祈愿、跃迁、调频、唤取、寻访等抽卡池）记到游戏页的「卡池」里：每个卡池写名称、UP 的角色或武器（五星在前）、开始和结束时间（游戏服务器时间）。',
+        '读官方公告、游戏内公告或 Wiki 时看到卡池就记，数据站已经列出的卡池不用再记；同名的再记就是更新原来那条，结束了的会自己清掉。只记有出处、有结束时间的。',
+      ].join(''),
+      properties: {
+        game: GAME,
+        pools: {
+          type: 'array',
+          description: '每个卡池一条。',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '卡池名，例如「蝶立锋锷」或「角色活动跃迁：黄泉」。' },
+              type: { type: 'string', description: '卡池类型，例如 角色活动跃迁、光锥活动跃迁、武器活动祈愿（可选）。' },
+              up: { type: 'array', items: { type: 'string' }, description: '概率 UP 的角色或武器，五星在前。' },
+              starts_at: { type: 'string', description: '开始时间，写成 2026/12/02 12:00（游戏服务器时间）；「版本更新后」这类写版本开始的时间。' },
+              ends_at: { type: 'string', description: '结束时间，写成 2026/12/22 14:59（游戏服务器时间）。' },
+              cover: { type: 'string', description: '卡池或第一个 UP 角色的图片（https，可选）。' },
+            },
+            required: ['name', 'ends_at'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['game', 'pools'],
+      kind: 'other',
+      title: a => `记录卡池：${String(a['game'] ?? '')}`,
+      execute: async args => {
+        const a = parse(z.object({
+          game: z.string(),
+          pools: z.array(z.object({
+            name: z.string().trim().min(1).max(80),
+            type: z.string().trim().max(40).nullish(),
+            up: z.array(z.string().trim().min(1).max(40)).max(20).nullish(),
+            starts_at: z.string().nullish(),
+            ends_at: z.string(),
+            cover: z.string().nullish(),
+          })).min(1).max(20),
+        }), args)
+        const game = known(a.game)
+        const now = deps.now()
+        const skipped: { name: string; reason: string }[] = []
+        const pools: SitePool[] = []
+        for (const p of a.pools) {
+          const endsAt = parseDateText(p.ends_at, game.timezone, now)
+          if (typeof endsAt !== 'number') { skipped.push({ name: p.name, reason: `结束时间「${p.ends_at}」读不懂，写成 2026/12/22 14:59` }); continue }
+          if (endsAt <= now) { skipped.push({ name: p.name, reason: '已经结束了' }); continue }
+          const startsAt = p.starts_at == null ? undefined : parseDateText(p.starts_at, game.timezone, now)
+          pools.push({
+            name: p.name, endsAt, up: p.up ?? [],
+            ...(typeof startsAt === 'number' ? { startsAt } : {}),
+            ...(p.type == null || p.type === '' ? {} : { type: p.type }),
+            ...(p.cover != null && /^https:\/\/\S+$/.test(p.cover) ? { cover: p.cover } : {}),
+          })
+        }
+        const open = pools.length === 0 ? undefined : await deps.recordPools(game.id, pools)
+        return {
+          recorded: pools.map(p => ({ name: p.name, ends: shortDate(p.endsAt, game.timezone), ...(p.up.length ? { up: p.up } : {}) })),
+          ...(skipped.length ? { skipped } : {}),
+          ...(open === undefined ? {} : { open_now: open }),
+          next: pools.length ? '记下了，游戏页的「卡池」里能看到。' : '一个都没记下：看 skipped 里的原因。',
         }
       },
     }),

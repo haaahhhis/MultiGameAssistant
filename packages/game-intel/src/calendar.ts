@@ -238,8 +238,19 @@ export class Calendar {
   }
 
   /** Banners still open. */
+  /** Banners still open: the data sites', then those the agent read on the web that no site lists. */
   pools(game: string, now: number): NonNullable<GameInfo['pools']> {
-    return (this.#saved.pools[game] ?? []).filter(p => p.endsAt > now)
+    const site = (this.#saved.pools[game] ?? []).filter(p => p.endsAt > now)
+    const read = (this.#saved.pools[`${game}#agent`] ?? []).filter(p => p.endsAt > now && !site.some(s => sameEvent([s.name], [p.name])))
+    return [...site, ...read].sort((a, b) => a.endsAt - b.endsAt)
+  }
+
+  /** Banners the agent read on the web (game_pool): one of the same name is replaced; ended ones go. Kept apart from the sites', which a refresh replaces. */
+  async recordPools(game: string, pools: readonly SitePool[], now: number): Promise<void> {
+    const key = `${game}#agent`
+    const kept = (this.#saved.pools[key] ?? []).filter(p => p.endsAt > now && !pools.some(n => sameEvent([n.name], [p.name])))
+    this.#saved.pools[key] = [...kept, ...pools.map(p => ({ ...p, up: [...p.up] }))]
+    await this.save()
   }
 
   /** Every picture address a data site gave: the only ones the host will fetch. */
@@ -326,6 +337,7 @@ export class Calendar {
     delete this.#saved.refreshed[gameId]
     delete this.#saved.versions[gameId]
     delete this.#saved.pools[gameId]
+    delete this.#saved.pools[`${gameId}#agent`]
     delete this.#saved.links[gameId]
     delete this.#saved.notices[gameId]
     this.#saved.settings.hidden = this.#saved.settings.hidden.filter(id => id !== gameId)
