@@ -17,6 +17,8 @@ export { GAME_GUIDE_FILE, GAME_MANIFEST_FILE, GameManifest, GameSource, HoyoSour
 export { GameRoutine, RoutinePeriod, routineLogs, ScriptRoutine, WeeklyReset } from './routine.ts'
 export { parseJsonc, stripJsonc } from './jsonc.ts'
 export { chooseAsset, expand, globToRegExp, versionOfTag, type AssetChoice } from './match.ts'
+export { isScriptLauncher, launchCommand, type LaunchCommand } from './launch.ts'
+export { patternIssues } from './patterns.ts'
 
 /** File names inside a pack directory. */
 export const MANIFEST_FILE = 'adg.script.yaml'

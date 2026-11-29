@@ -9,8 +9,9 @@ export const SCRIPT_ROLE: RoleSpec = {
   order: 30,
   titles: ['安装脚本', '脚本介绍', '检查脚本包', '合并技能'],
   // Scripts, their packs and environment, skills; the screen for setup programs. No game reading or pipelines.
+  // game_routine: a pack's routines tick the game page's 日常 · 周常; it reads them while writing them and checks after.
   tools: [
-    'script_*', 'pack_*', 'skill_hub_*', 'emulator_*', 'game_list', 'game_locate', 'game_path_set',
+    'script_*', 'pack_*', 'skill_hub_*', 'emulator_*', 'game_list', 'game_locate', 'game_path_set', 'game_routine',
     'screen_*', 'window_*', 'monitor_incidents', 'monitor_stall_*', 'system_info', 'skill_focus', 'skill_save',
     // Project sites and wikis that need clicking through (the built-in browser).
     'browser_*',

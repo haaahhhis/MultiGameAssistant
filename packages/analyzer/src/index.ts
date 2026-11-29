@@ -21,7 +21,7 @@ import type {} from '@deepseek-ai/dsh-user-approval/types'
 import type {} from '@adg/gateway'
 import type {} from '@adg/runner'
 import { discoverMcp, discoverSkills, mcpEndpoints } from '@adg/script-registry'
-import { guideIssues, MANIFEST_FILE, parseManifest, SKILL_FILE, strayKeys, type ScriptManifest } from '@adg/pack-schema'
+import { guideIssues, isScriptLauncher, launchCommand, MANIFEST_FILE, parseManifest, patternIssues, SKILL_FILE, strayKeys, type ScriptManifest } from '@adg/pack-schema'
 import { BUILTIN_PACK_VERSION, PACKS_CAPABILITY, ScriptId, type PackDraft, type PackVersion, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
 import { analyzeDir } from './analyze.ts'
@@ -317,11 +317,11 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'script_help',
-      description: '运行脚本程序的帮助参数（默认 --help），拿到它自己说明的命令和任务。最多运行 20 秒后结束。没有官方脚本包（技能库下载的）的脚本会先请用户确认，因为这会启动它的程序。',
+      description: '运行脚本程序的帮助参数（默认 --help），拿到它自己说明的命令和任务。最多运行 20 秒后结束。没有官方脚本包（技能库下载的）的脚本会先请用户确认，因为这会启动它的程序。.bat / .cmd / .ps1 启动器多半不认 --help、会直接开始跑任务：先用读文件工具看它里面调用的真正程序和参数（例如 runtime\\python.exe main.py），再用 exe 和 args 直接问那个程序。',
       properties: {
         id,
-        exe: { type: 'string', description: '要运行的程序（相对脚本目录）；省略时用脚本包的启动程序或找到的第一个可执行文件。' },
-        args: { type: 'array', items: { type: 'string' }, description: '参数，默认 ["--help"]；也可以是 ["-h"]、["-l"]、["--list-workflows"]。' },
+        exe: { type: 'string', description: '要运行的程序（相对脚本目录），例如 runtime\\node.exe 或 python\\python.exe；省略时用脚本包的启动程序，或找到的第一个程序（.exe 优先于 .bat）。' },
+        args: { type: 'array', items: { type: 'string' }, description: '参数，默认 ["--help"]；也可以是 ["-h"]、["-l"]、["--list-workflows"]；exe 是解释器时先写入口文件，例如 ["main.py", "--help"]。' },
       },
       required: ['id'],
       kind: 'execute',
@@ -332,11 +332,14 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         const script = deps.library.get(a.id)
         if (script.dir === undefined) throw new Error(`${script.name} 还没有安装`)
         const pack = deps.library.packOf(a.id)
-        const exe = a.exe ?? pack?.manifest.launch?.exe ?? script.probe?.executables[0]
+        // A program before a .bat / .cmd / .ps1: a launcher seldom knows --help and starts the job instead.
+        const found = script.probe?.executables ?? []
+        const exe = a.exe ?? pack?.manifest.launch?.exe ?? found.find(e => !isScriptLauncher(e)) ?? found[0]
         if (exe === undefined) throw new Error('没有找到可执行文件，请用 exe 参数指定')
         if (exe.split(/[\\/]/).includes('..') || /^([A-Za-z]:|[\\/])/.test(exe)) throw new Error('exe 必须是脚本目录里的相对路径')
         const helpArgs = a.args ?? ['--help']
-        if (pack?.builtin !== true) await deps.approve(exec, `为了分析 ${script.name}，运行 ${exe} ${helpArgs.join(' ')}（最多 20 秒，只看它的帮助输出）`)
+        const launcher = isScriptLauncher(exe) ? `；${exe} 是批处理启动器，它可能不认这些参数、直接开始跑任务` : ''
+        if (pack?.builtin !== true) await deps.approve(exec, `为了分析 ${script.name}，运行 ${exe} ${helpArgs.join(' ')}（最多 20 秒，只看它的帮助输出${launcher}）`)
         return runHelp(join(script.dir, exe), helpArgs, script.dir)
       },
     }),
@@ -409,6 +412,8 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         // Keys the schema does not know are dropped without a word: say where they are.
         const strays = strayKeys(a.manifest)
         if (strays.length > 0) issues.push(`这些不是脚本包的字段，保存时会被丢掉：${strays.join('、')}（常见问题写在 guide.troubleshooting 下；日常周常的日志写 routines[].log）`)
+        // Log patterns that parse but cannot be meant (every line an error, no line a 日常).
+        issues.push(...patternIssues(manifest))
         // The game page's 日常 / 周常 are ticked off by the pack's routines: a rewrite keeps them.
         let previous
         try { previous = deps.library.pack(a.pack_id)?.manifest } catch { previous = undefined }
@@ -419,7 +424,7 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         if (manifest.mcp === undefined && dir !== undefined && (await discoverMcp(dir)).some(e => e.disabled !== true)) {
           issues.push('这个脚本目录里有 MCP 配置：manifest 要写 mcp 一节——servers（用 from 指向脚本的配置文件）、usage（什么时候用 MCP、怎么用）和 tools（主要工具的用途）；确实用不了就写 mcp: { servers: [], note: 为什么 }。SKILL.md 里也写一节「MCP」')
         }
-        if (issues.length > 0) throw new Error(`使用说明还要改（按 script-analysis 技能「使用说明」一节）：\n- ${issues.join('\n- ')}`)
+        if (issues.length > 0) throw new Error(`脚本包还要改（使用说明按 script-analysis 技能「使用说明」一节）：\n- ${issues.join('\n- ')}`)
         const saved = await deps.drafts.save({
           packId: a.pack_id, scriptId: a.script_id, proposedAt: Date.now(), summary: a.summary,
           ...(docs.length === 0 ? {} : { docs }),
@@ -445,7 +450,9 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
 
 function runHelp(file: string, args: readonly string[], cwd: string): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
   return new Promise(resolve => {
-    execFile(file, [...args], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer' }, (error, stdout, stderr) => {
+    // A .bat / .cmd launcher runs through cmd.exe (Node will not spawn one directly).
+    const command = launchCommand(file, args, process.platform, process.env['ComSpec'])
+    execFile(command.file, [...command.args], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer', windowsVerbatimArguments: command.verbatim }, (error, stdout, stderr) => {
       const raw = Buffer.concat([stdout as Buffer, stderr as Buffer])
       let output = new TextDecoder('utf-8').decode(raw)
       // Chinese Windows consoles often print GBK; prefer it when UTF-8 decoding is mostly replacement characters.
