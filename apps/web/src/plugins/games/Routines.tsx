@@ -21,17 +21,27 @@ function doneText(done: NonNullable<GameRoutine['done']>, now: number): string {
   return `${at} ${done.script ?? '脚本'} 日志：${done.detail ?? ''}`
 }
 
+/** What the 脚本 agent is asked when the user wants items added (it has pack_propose and game_routine). */
+function addPrompt(game: GameInfo): string {
+  return [
+    `给「${game.name}」（游戏 id ${game.id}）的游戏页加上日常和周常：`,
+    '1. 先用 game_routine（action=list）看现在列了哪些，已经有的不要重复加；',
+    '2. 看玩这个游戏的脚本（script_list、script_tasks）每天、每周会做哪些事：脚本能做的写进那个脚本的脚本包 routines（用原来的脚本包 id 调用 pack_propose；log 用运行日志里它真正做完时的原文，script_run_log 查；看不出单项、只有任务成功能证明的写 tasks），这样脚本跑完就会自动勾上；',
+    '3. 游戏里每天、每周要做、但没有脚本做的（游戏包、Wiki 里写的，或者我说的），用 game_routine（action=add）加成手动勾选的一项；',
+    '4. 最后告诉我加了哪些、哪些会自动勾、哪些只能手动勾。',
+  ].join('\n')
+}
+
 /**
  * 日常 · 周常: what the game asks for every day and every week, ticked off by
  * the scripts' logs and tasks (the pack says which) or by hand, and back at
  * the game's reset. Recurring events (混沌回忆…) are listed with the events,
- * under 周期玩法.
+ * under 周期玩法. Only an agent adds items (into a script pack, so a run ticks
+ * them, or as a hand-ticked one): 「让 agent 添加」 asks the 脚本 agent.
  */
-export function RoutinesSection({ client, game, now, onChanged }: { client: AdgClient; game: GameInfo; now: number; onChanged: () => void }) {
+export function RoutinesSection({ client, game, now, onChanged, openSession }: { client: AdgClient; game: GameInfo; now: number; onChanged: () => void; openSession: (id: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [adding, setAdding] = useState<'daily' | 'weekly' | null>(null)
-  const [draft, setDraft] = useState('')
   const routines = (game.routines ?? []).filter(r => r.period !== 'event')
   const columns = [
     { period: 'daily' as const, title: '日常', resetsAt: game.resets?.daily, rows: routines.filter(r => r.period === 'daily') },
@@ -46,14 +56,19 @@ export function RoutinesSection({ client, game, now, onChanged }: { client: AdgC
   }
   const tick = (r: GameRoutine) => call(r.id, () => client.connection.call('games/routine/set', { game: game.id, routine: r.id, done: r.done === undefined }))
   const remove = (r: GameRoutine) => call(r.id, () => client.connection.call('games/routine/remove', { game: game.id, routine: r.id }))
-  const add = (period: 'daily' | 'weekly') => {
-    const name = draft.trim()
-    if (name === '') { setAdding(null); return }
-    void call('add', async () => {
-      await client.connection.call('games/routine/add', { game: game.id, name, period })
-      setDraft('')
-      setAdding(null)
-    })
+  const askAgent = async () => {
+    setBusy('agent')
+    setError(null)
+    try {
+      // The 脚本 agent's one conversation: it writes script packs (pack_propose) and has game_routine.
+      const { sessionId } = await client.connection.call('agents/home', { agentId: 'scripts', focus: { games: [game.id] } })
+      await client.connection.call('session/prompt', { sessionId, requestId: `routines-${Date.now()}`, mode: 'queue', text: addPrompt(game) })
+      openSession(sessionId)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(null)
+    }
   }
 
   return (
@@ -67,6 +82,9 @@ export function RoutinesSection({ client, game, now, onChanged }: { client: AdgC
             显示隐藏的 {game.hiddenRoutines} 项
           </button>
         )}
+        <button className="small-button" disabled={busy !== null} title="让「脚本」agent 看玩这个游戏的脚本能做哪些日常周常，写进脚本包（脚本跑完自动勾上）；没有脚本做的加成手动勾选的" onClick={() => void askAgent()}>
+          <Icon name="sparkles" />{busy === 'agent' ? '正在交给 agent…' : '让 agent 添加'}
+        </button>
       </div>
       <div className="routine-columns">
         {columns.map(col => (
@@ -74,13 +92,9 @@ export function RoutinesSection({ client, game, now, onChanged }: { client: AdgC
             <div className="routine-col-head">
               <span className="routine-col-title">{col.title}</span>
               {col.resetsAt !== undefined && <span className="muted small" title={new Date(col.resetsAt).toLocaleString('zh-CN', { hour12: false })}>{countdown(col.resetsAt, now)}后重置</span>}
-              <span className="spacer" />
-              <button className="icon-button" title={`自己加一项${col.title}`} aria-label={`添加${col.title}`} aria-pressed={adding === col.period} onClick={() => { setAdding(a => (a === col.period ? null : col.period)); setDraft('') }}>
-                <Icon name="plus" />
-              </button>
             </div>
-            {col.rows.length === 0 && adding !== col.period && (
-              <p className="muted small routine-empty">{col.period === 'daily' ? '还没有日常。' : '还没有周常。'}玩它的脚本包写了的会自动列出来；也可以点「+」自己加。</p>
+            {col.rows.length === 0 && (
+              <p className="muted small routine-empty">{col.period === 'daily' ? '还没有日常。' : '还没有周常。'}玩它的脚本包写了的会自动列出来；也可以点上面的「让 agent 添加」。</p>
             )}
             <ul className="routine-list">
               {col.rows.map(r => (
@@ -100,13 +114,6 @@ export function RoutinesSection({ client, game, now, onChanged }: { client: AdgC
                 </li>
               ))}
             </ul>
-            {adding === col.period && (
-              <form className="routine-add" onSubmit={e => { e.preventDefault(); add(col.period) }}>
-                <input className="text-input plain" autoFocus maxLength={40} value={draft} placeholder={col.period === 'daily' ? '例如：每日委托' : '例如：周本'} disabled={busy !== null}
-                  onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setAdding(null) }} />
-                <button className="small-button primary" type="submit" disabled={busy !== null || draft.trim() === ''}>添加</button>
-              </form>
-            )}
           </div>
         ))}
       </div>

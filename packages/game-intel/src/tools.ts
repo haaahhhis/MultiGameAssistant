@@ -26,6 +26,8 @@ export interface GameToolDeps {
   readonly routines: (game: string) => Promise<{ routines: GameRoutine[] }>
   /** Tick one off (with what the agent saw) or take it back; by id or name. */
   readonly setRoutine: (game: string, routine: string, done: boolean, evidence: string | undefined) => Promise<GameRoutine>
+  /** Add one only ticked by hand (no script does it): the page has no way for the user to add one. */
+  readonly addRoutine: (game: string, name: string, period: 'daily' | 'weekly') => Promise<GameRoutine>
   readonly refresh: (game?: string) => Promise<Array<{ game: string; ok: boolean; count: number; notices?: number | undefined; detail?: string | undefined }>>
   readonly record: (game: string, from: 'screen' | 'site', events: readonly ReadEvent[], sessionId: string | undefined, keepScreenshot: boolean) => Promise<Array<{ activity: Activity; matched: boolean }>>
   readonly launch: (game: string, signal: AbortSignal) => Promise<{ script: string; lines: string[] }>
@@ -409,24 +411,29 @@ export function gameTools(deps: GameToolDeps): ToolDefinition[] {
         '游戏页「日常 · 周常」的清单：action=list 看每一项这一期（今天、这周、这一期周期玩法）做没做完、谁勾的、靠什么自动勾、什么时候重置；action=set 勾上或取消一项。',
         '脚本日志或任务成功能证明的项目插件会自己勾，也会回头读这一期早些时候的运行记录补上（list 之前已经读过一遍）——所以先 list，没勾上的再查原因：脚本包没写 routines、log 写的不是日志里真实的原文、或者确实没做。',
         'set 只在你亲眼看到完成证据时用（运行日志里的原文、游戏画面上的完成文字），evidence 写原文和出处；页面上会显示成「agent 记的」，和用户自己勾的分开。不要用浏览器点游戏页、或调用接口去勾，那样会被当成用户勾的。',
+        '用户不能在页面上自己加日常周常，要加都由 agent 加：脚本做的写进那个脚本的脚本包 routines（pack_propose，log 写日志里做完时的原文），跑完会自动勾；action=add 只加没有脚本做、只能手动勾的（name、period），同名的不会重复加。',
       ].join(''),
       properties: {
         game: GAME,
-        action: { type: 'string', enum: ['list', 'set'], description: 'list：看清单；set：勾上或取消一项。' },
+        action: { type: 'string', enum: ['list', 'set', 'add'], description: 'list：看清单；set：勾上或取消一项；add：加一项只能手动勾的。' },
         routine: { type: 'string', description: 'action=set：日常的 id 或名称（照 list 里的写）。' },
         done: { type: 'boolean', description: 'action=set：true 勾上（默认），false 取消。' },
         evidence: { type: 'string', description: 'action=set 且 done=true：看到的完成证据原文和出处，例如「MAA 运行 run-… 日志：完成任务: 基建换班」或「游戏画面：每日实训 500/500」。' },
+        name: { type: 'string', description: 'action=add：游戏里的叫法，例如「每日委托」「周本」，40 字以内。' },
+        period: { type: 'string', enum: ['daily', 'weekly'], description: 'action=add：daily 日常（每天重置），weekly 周常（每周重置）。' },
       },
       required: ['game', 'action'],
       kind: 'other',
-      title: a => `${a['action'] === 'set' ? '勾选日常' : '日常清单'}：${String(a['game'] ?? '')}`,
+      title: a => `${a['action'] === 'set' ? '勾选日常' : a['action'] === 'add' ? '添加日常' : '日常清单'}：${String(a['game'] ?? '')}`,
       execute: async args => {
         const a = parse(z.object({
           game: z.string(),
-          action: z.enum(['list', 'set']),
+          action: z.enum(['list', 'set', 'add']),
           routine: z.string().trim().min(1).max(80).nullish(),
           done: z.boolean().nullish(),
           evidence: z.string().trim().max(300).nullish(),
+          name: z.string().trim().min(1).max(40).nullish(),
+          period: z.enum(['daily', 'weekly']).nullish(),
         }), args)
         const game = known(a.game)
         const PERIOD = { daily: '日常', weekly: '周常', event: '周期玩法' } as const
@@ -445,6 +452,11 @@ export function gameTools(deps: GameToolDeps): ToolDefinition[] {
               ? '这个游戏还没有日常周常：游戏包或玩它的脚本包里写 routines 才会列出来。'
               : '没勾上的项目：先看 auto 里的日志原文在这一期的运行日志里有没有（script_run_log 搜索），有就是插件没读到，告诉用户；没有就是还没做或脚本包的 log 写得不对。',
           }
+        }
+        if (a.action === 'add') {
+          if (a.name == null || a.period == null) throw new Error('action=add 要写 name（游戏里的叫法）和 period（daily 或 weekly）')
+          const routine = await deps.addRoutine(game.id, a.name, a.period)
+          return { routine: view(routine), next: `加上了，游戏页的「${PERIOD[a.period]}」里能看到；它只能手动勾（你看到完成证据时用 set 勾）。` }
         }
         if (a.routine == null) throw new Error('action=set 要写 routine（照 list 里的 id 或名称）')
         const done = a.done ?? true

@@ -9,6 +9,7 @@ import { dailyPeriod, gameRoutines, patternText, periodKey, resetsOf, RoutineBoo
 import { parseHoyo, parsePools } from '../src/sources.ts'
 import { poolSources, POOL_SOURCES } from '../src/sra-games.ts'
 import { zonedTime } from '../src/time.ts'
+import { gameTools, type GameToolDeps } from '../src/tools.ts'
 import { fileURLToPath } from 'node:url'
 
 const PACKS_DIR = fileURLToPath(new URL('../../packs/packs/', import.meta.url))
@@ -207,4 +208,19 @@ test('the daily report says per game what 日常 and 周常 are still missing an
   assert.deepEqual(routineLines(done, now), ['· 日常 2/2 都做完了', '· 周常 1/1 都做完了'])
   const report = buildReport([game], [], { enabled: true, at: '09:00', games: [], soonDays: 3, ai: false }, now)
   assert.match(report.text, /【明日方舟】\n· 日常 1\/2，还差：理智作战/, 'a game with no events still gets its routines')
+})
+
+test('game_routine add: only an agent adds one (the page cannot); it needs a name and a period and is ticked by hand', async () => {
+  const added: unknown[] = []
+  const tools = gameTools({
+    games: () => [{ id: 'ak', name: '明日方舟', aliases: [], timezone: TZ }],
+    now: () => 0,
+    addRoutine: async (game: string, name: string, period: 'daily' | 'weekly') => { added.push([game, name, period]); return { id: 'own-1', name, period, links: [], from: 'own' } },
+  } as unknown as GameToolDeps)
+  const routine = tools.find(t => t.name === 'game_routine')!
+  await assert.rejects(routine.execute({ game: '明日方舟', action: 'add', name: '每日委托' }, {} as never), /period/)
+  const out = await routine.execute({ game: '明日方舟', action: 'add', name: ' 每日委托 ', period: 'daily' }, {} as never) as unknown as { routine: { name: string; kind: string; auto: unknown } }
+  assert.deepEqual(added, [['ak', '每日委托', 'daily']])
+  assert.equal(out.routine.kind, '日常')
+  assert.match(String(out.routine.auto), /只能手动勾/)
 })

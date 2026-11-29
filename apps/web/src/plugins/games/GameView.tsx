@@ -167,7 +167,7 @@ export function GameView({ client, game, activities, notices, color, now, soonDa
               <div className="pool-list">{game.pools!.map(p => <PoolCard key={`${p.name}-${p.endsAt}`} client={client} pool={p} game={game} now={now} />)}</div>
             </section>
           )}
-          {!single && <RoutinesSection client={client} game={game} now={now} onChanged={onChanged} />}
+          {!single && <RoutinesSection client={client} game={game} now={now} onChanged={onChanged} openSession={openSession} />}
           {/* A single-player game leads with its announcements; others with their events. */}
           {single && noticeSection}
           {(!single || live.length > 0 || finishedOnes.length > 0) ? (

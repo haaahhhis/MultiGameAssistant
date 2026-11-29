@@ -498,8 +498,6 @@ button.source-open { border: none; border-left: 1px solid var(--border); border-
 .routine-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-1); }
 .routine-col-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .routine-col-title { font-size: 13px; font-weight: 600; color: var(--text-2); box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--game, var(--accent)) 55%, transparent); }
-.routine-col-head .icon-button { width: 26px; height: 26px; }
-.routine-col-head .icon-button[aria-pressed="true"] { color: var(--accent); }
 .routine-empty { margin: 2px 0 0; }
 .routine-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .routine-row { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
@@ -514,6 +512,4 @@ button.source-open { border: none; border-left: 1px solid var(--border); border-
 .routine-row.done .routine-meta { color: color-mix(in srgb, var(--game, var(--accent)) 70%, var(--muted)); }
 .routine-remove { flex: none; width: 26px; height: 26px; opacity: 0; }
 .routine-row:hover .routine-remove, .routine-remove:focus-visible { opacity: 1; }
-.routine-add { display: flex; gap: 8px; }
-.routine-add .text-input { flex: 1; min-width: 0; }
 .schedule-group.cycle .schedule-group-title > span:first-child { color: color-mix(in srgb, var(--game, var(--accent)) 75%, var(--text)); }

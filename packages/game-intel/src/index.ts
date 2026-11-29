@@ -207,6 +207,7 @@ export class AdgGameIntel extends Service {
         recordNotices: async (game, notices) => { await this.ready; return this.recordNotices(game, notices) },
         routines: game => this.routineStatus(game),
         setRoutine: async (game, routine, done, evidence) => { await this.ready; return this.setRoutine(game, routine, done, 'agent', evidence) },
+        addRoutine: async (game, name, period) => { await this.ready; return this.addRoutine(game, name, period) },
         recordPools: async (game, pools) => {
           await this.ready
           this.game(game)
@@ -937,6 +938,16 @@ export class AdgGameIntel extends Service {
    * the game page (`user`), or an agent that saw it done (`agent`, with what it
    * saw). Found by id or by name.
    */
+  /** A hand-ticked 日常 / 周常 of the game's own, added by an agent (game_routine add; the page has no way to add one by hand). */
+  async addRoutine(gameId: string, name: string, period: 'daily' | 'weekly'): Promise<GameRoutine> {
+    const { manifest } = this.game(gameId)
+    const same = this.routineDefs(manifest, this.scriptsOf(gameId)).find(r => r.name === name.trim())
+    if (same !== undefined) throw new Error(`已经有「${same.name}」（${same.id}）了，不用再加`)
+    const own = await this.routines.addOwn(gameId, name.trim(), period, this.clock.now())
+    this.changed(gameId)
+    return this.routineInfo(manifest, this.scriptsOf(gameId)).routines!.find(r => r.id === own.id)!
+  }
+
   async setRoutine(gameId: string, routine: string, done: boolean, by: 'user' | 'agent' = 'user', detail?: string): Promise<GameRoutine> {
     const { manifest } = this.game(gameId)
     const defs = this.routineDefs(manifest, this.scriptsOf(gameId))
