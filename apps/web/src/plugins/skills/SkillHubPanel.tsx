@@ -75,25 +75,26 @@ export function buildTree(items: readonly HubItem[], games: readonly GameRef[], 
 }
 
 /** The directory on the left: games fold, then each script with its authors and their packs. */
-export function HubList({ tree, selected, searching, folded, onFold, onPick }: {
+export function HubList({ tree, selected, searching, opened, onToggle, onPick }: {
   tree: HubTree
   selected: string | undefined
   /** Searching shows every match, folded or not. */
   searching: boolean
-  folded: ReadonlySet<string>
-  onFold: (key: string) => void
+  /** The games opened: every one starts folded. */
+  opened: ReadonlySet<string>
+  onToggle: (key: string) => void
   onPick: (name: string) => void
 }) {
   return (
     <>
       {tree.map(game => {
         const key = `hub:${game.key || ':general'}`
-        const open = searching || !folded.has(key)
+        const open = searching || opened.has(key)
         const count = game.children.reduce((n, s) => n + s.children.reduce((m, a) => m + a.children.length, 0), 0)
         return (
           <div key={key} className={`skills-group ${open ? '' : 'folded'}`}>
             <div className="skills-section-head">
-              <button className="skills-fold" aria-expanded={open} onClick={() => onFold(key)}>
+              <button className="skills-fold" aria-expanded={open} onClick={() => onToggle(key)}>
                 <Icon name="chevron-down" className="skills-chevron" />
                 <Icon name={game.key === '' ? 'layers' : 'gamepad'} className="skills-section-icon" />
                 <span className="skills-group-name">{game.name}</span>

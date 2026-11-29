@@ -77,6 +77,7 @@ button.skill-row { padding: 7px 10px; }
 .skills-sub-head:hover { background: color-mix(in srgb, var(--accent) 15%, var(--page)); }
 .skills-sub-head:active { transform: none; }
 .skills-sub-head .skills-chevron { color: inherit; opacity: .7; }
+.skills-sub-head .skills-sub-icon { width: 13px; height: 13px; flex-shrink: 0; color: inherit; opacity: .8; }
 .skills-sub-head .skills-count { min-width: 16px; padding: 0 5px; line-height: 16px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: inherit; }
 .skills-sub.folded .skills-chevron { transform: rotate(-90deg); }
 .skills-sub > button.skill-row, .hub-author-block { margin-left: 9px; width: calc(100% - 9px); box-sizing: border-box; }

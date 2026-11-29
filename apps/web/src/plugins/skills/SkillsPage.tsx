@@ -23,12 +23,13 @@ type Category = 'script-pack' | 'game-pack' | 'skill' | 'core'
 const CATEGORIES: readonly { id: Category; label: string; icon: IconName; hint: string }[] = [
   { id: 'script-pack', label: '脚本包', icon: 'package', hint: '脚本怎么装、有哪些任务、运行前改哪些设置；按游戏分开，用不上的可以删' },
   { id: 'game-pack', label: '游戏包', icon: 'gamepad', hint: '游戏页从哪里读活动、游戏里怎么看；不玩的可以删' },
-  { id: 'skill', label: '技能', icon: 'sparkles', hint: '按游戏分开：名字旁写着「下载」的是从技能库下载的，其余是你或 agent 写的；只在处理对应的游戏和脚本时用' },
+  { id: 'skill', label: '技能', icon: 'sparkles', hint: '按脚本分开（只给游戏用的按游戏，都没选的在「通用」）：名字旁写着「下载」的是从技能库下载的，其余是你或 agent 写的；只在处理对应的脚本和游戏时用' },
   { id: 'core', label: '核心技能', icon: 'shield', hint: '软件自带、维持基本功能的技能：受保护，不能改，随软件更新' },
 ]
 const LABEL: Readonly<Record<Category, string>> = Object.fromEntries(CATEGORIES.map(c => [c.id, c.label])) as Record<Category, string>
-/** Sections whose rows are split by game. */
-const BY_GAME: ReadonlySet<Category> = new Set(['script-pack', 'skill'])
+
+/** A folder inside a section: a script, a game, or 通用. */
+interface Group { readonly id: string; readonly name: string; readonly icon: IconName; readonly items: Entry[] }
 
 /** One skill the agents have. */
 interface Entry {
@@ -52,13 +53,13 @@ function categoryOf(skill: SkillInfo, hub: HubItem | undefined): Category {
   return 'skill'
 }
 
-/** Sections folded away in the list, kept for the next visit. */
-const FOLDED_KEY = 'adg:skills:folded-kinds'
-function readFolded(): Set<string> {
-  try { return new Set(JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]') as string[]) } catch { return new Set() }
+/** Folders opened in the lists (here and in the 技能库): every one starts folded; kept while the app stays open. */
+const OPEN_KEY = 'adg:skills:open'
+function readOpen(): Set<string> {
+  try { return new Set(JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '[]') as string[]) } catch { return new Set() }
 }
-function writeFolded(folded: ReadonlySet<string>): void {
-  try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded])) } catch { /* private window: unfolded next time */ }
+function writeOpen(open: ReadonlySet<string>): void {
+  try { sessionStorage.setItem(OPEN_KEY, JSON.stringify([...open])) } catch { /* private window: folded again after a reload */ }
 }
 /** The list's game filter: every game, one game, or the general skills. */
 const ALL = ''
@@ -99,20 +100,22 @@ export function SkillsPage({ client, arg }: PageProps) {
   const [copied, setCopied] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [moving, setMoving] = useState(false)
-  const [folded, setFolded] = useState(readFolded)
-  const fold = (key: string) => setFolded(f => {
-    const next = new Set(f)
+  const [opened, setOpened] = useState(readOpen)
+  const toggle = (key: string) => setOpened(o => {
+    const next = new Set(o)
     if (!next.delete(key)) next.add(key)
-    writeFolded(next)
+    writeOpen(next)
     return next
   })
+  // A skill opened from elsewhere (a link, the 技能库, just saved or moved): its folders open so its row shows.
+  const [reveal, setReveal] = useState<string | null>(arg === undefined || arg.startsWith('hub') ? null : arg)
   const scripts = useScriptList(client).data?.scripts ?? []
   const [games, setGames] = useState<readonly GameRef[]>([])
   const hasHub = capabilities.has('skillhub')
 
   useEffect(() => {
     if (arg === undefined) return
-    if (arg.startsWith('hub')) { setTab('hub'); if (arg.startsWith('hub:')) setHubSelected(arg.slice(4)) } else { setTab('mine'); setSelected(arg) }
+    if (arg.startsWith('hub')) { setTab('hub'); if (arg.startsWith('hub:')) setHubSelected(arg.slice(4)) } else { setTab('mine'); setSelected(arg); setReveal(arg) }
     setDraft(null)
   }, [arg])
   useEffect(() => client.connection.on('skills/changed', () => setRevision(r => r + 1)), [client])
@@ -165,17 +168,41 @@ export function SkillsPage({ client, arg }: PageProps) {
     const known = findGame(id, games)
     return known !== undefined ? { id: known.id, name: known.name } : { id, name: (hub?.items ?? []).find(i => i.pack === 'game' && i.game === id)?.title ?? id }
   }
-  /** A section's rows by game: the games on the game page first, general last. */
-  const byGame = (rows: readonly Entry[]) => {
-    const groups = new Map<string, { id: string; name: string; items: Entry[] }>()
+  const rank = (id: string | undefined) => { const at = games.findIndex(g => g.id === id); return at < 0 ? games.length : at }
+  /** 脚本包 by game: the games on the game page first, general last. */
+  const byGame = (rows: readonly Entry[]): Group[] => {
+    const groups = new Map<string, Group>()
     for (const e of rows) {
-      const g = gameOfEntry(e) ?? { id: GENERAL, name: '通用' }
-      const group = groups.get(g.id) ?? { ...g, items: [] }
+      const g = gameOfEntry(e)
+      const group = groups.get(g?.id ?? GENERAL) ?? (g === undefined ? { id: GENERAL, name: '通用', icon: 'layers', items: [] } : { ...g, icon: 'gamepad', items: [] })
       group.items.push(e)
-      groups.set(g.id, group)
+      groups.set(group.id, group)
     }
-    const rank = (id: string) => { const at = games.findIndex(g => g.id === id); return at < 0 ? games.length : at }
     return [...groups.values()].sort((a, b) => Number(a.id === GENERAL) - Number(b.id === GENERAL) || rank(a.id) - rank(b.id) || a.name.localeCompare(b.name))
+  }
+  /**
+   * 技能 by script: one for scripts under each of them, one for games alone under each game, one for
+   * neither under 通用. A script goes next to its game (the game page's order), scripts before the
+   * game's own skills; scripts of no known game after them, 通用 last.
+   */
+  const byScript = (rows: readonly Entry[]): Group[] => {
+    const groups = new Map<string, Group & { game?: string | undefined; order: number }>()
+    const put = (key: string, make: () => Group & { game?: string | undefined; order: number }, e: Entry) => {
+      const group = groups.get(key) ?? make()
+      if (!group.items.includes(e)) group.items.push(e)
+      groups.set(key, group)
+    }
+    for (const e of rows) {
+      const own = placesOfEntry(e)
+      // A downloaded one says in the 技能库 which scripts and games it is for.
+      const places = own.length > 0 || e.hub === undefined ? own : placesOf({ scripts: e.hub.scripts, games: e.hub.games }, scripts, games)
+      for (const p of places) {
+        if (p.script !== undefined) put(`script:${p.script.id}`, () => ({ id: `script:${p.script!.id}`, name: p.script!.name, icon: 'package', items: [], game: p.game?.id, order: 0 }), e)
+        else if (p.game !== undefined) put(`game:${p.game.id}`, () => ({ id: `game:${p.game!.id}`, name: p.game!.name, icon: 'gamepad', items: [], game: p.game!.id, order: 1 }), e)
+      }
+      if (places.length === 0) put(GENERAL, () => ({ id: GENERAL, name: '通用', icon: 'layers', items: [], order: 2 }), e)
+    }
+    return [...groups.values()].sort((a, b) => Number(a.id === GENERAL) - Number(b.id === GENERAL) || rank(a.game) - rank(b.game) || a.order - b.order || a.name.localeCompare(b.name))
   }
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => entries.filter(e => {
@@ -189,10 +216,22 @@ export function SkillsPage({ client, arg }: PageProps) {
     ...c,
     items: shown.filter(e => e.category === c.id).sort((a, b) => a.title.localeCompare(b.title)),
   })).filter(s => s.items.length > 0 || (s.id === 'skill' && needle === '' && game === ALL)), [shown, needle, game])
-  // The rows as they are listed (by game inside some sections), for the first one to show.
-  const grouped = sections.map(s => ({ ...s, groups: BY_GAME.has(s.id) ? byGame(s.items) : undefined }))
+  // The rows as they are listed (in folders inside some sections), for the first one to show.
+  const grouped = sections.map(s => ({ ...s, groups: s.id === 'script-pack' ? byGame(s.items) : s.id === 'skill' ? byScript(s.items) : undefined }))
   const ordered = grouped.flatMap(s => s.groups?.flatMap(g => g.items) ?? s.items)
   const current = shown.find(e => e.name === selected) ?? ordered[0]
+  useEffect(() => {
+    if (reveal === null) return
+    const section = grouped.find(s => s.items.some(e => e.name === reveal))
+    if (section === undefined) return // not listed yet
+    const group = section.groups?.find(g => g.items.some(e => e.name === reveal))
+    setOpened(o => {
+      const next = new Set([...o, section.id, ...(group === undefined ? [] : [`${section.id}/${group.id}`])])
+      writeOpen(next)
+      return next
+    })
+    setReveal(null)
+  })
 
   // Its instructions, as the agents have them.
   useEffect(() => {
@@ -260,7 +299,7 @@ export function SkillsPage({ client, arg }: PageProps) {
       {e.category === 'core' && <span className="skill-row-mark" title="核心技能：受保护，不能改"><Icon name="shield" /></span>}
     </>
   )
-  const row = (e: Entry) => (
+  const row = (e: Entry, describe = false) => (
     <button key={e.name} className={`script-row skill-row ${draft === null && current?.name === e.name ? 'active' : ''}`}
       title={e.hub !== undefined ? `从技能库下载的（作者 ${e.hub.author ?? e.hub.repo}）` : mineOf(e) ? '你或 agent 写的' : undefined} onClick={() => choose(e.name)}>
       <span className="script-row-main">
@@ -268,7 +307,7 @@ export function SkillsPage({ client, arg }: PageProps) {
           <span className="script-row-name">{e.title}</span>
           {e.hub !== undefined && <span className="skill-row-from">下载</span>}
         </span>
-        <span className="muted small skills-row-desc">{where(e) || e.description}</span>
+        <span className="muted small skills-row-desc">{describe ? e.description : where(e) || e.description}</span>
       </span>
       {marks(e)}
     </button>
@@ -336,7 +375,7 @@ export function SkillsPage({ client, arg }: PageProps) {
           {hub === null && error === null && <p className="muted small pad">正在读取技能库…</p>}
           {hub !== null && hubNeedle !== '' && <p className="muted small skills-found">{hubOrdered.length === 0 ? '没有匹配的。' : `找到 ${hubOrdered.length} 个`}</p>}
           {hub !== null && hubNeedle === '' && hubOrdered.length === 0 && <p className="muted small pad">技能库里还没有东西。</p>}
-          <HubList tree={tree} selected={editingRepos ? undefined : hubCurrent?.name} searching={hubNeedle !== ''} folded={folded} onFold={fold}
+          <HubList tree={tree} selected={editingRepos ? undefined : hubCurrent?.name} searching={hubNeedle !== ''} opened={opened} onToggle={toggle}
             onPick={name => { setHubSelected(name); setEditingRepos(false); setMessage(null); setError(null) }} />
         </aside>
         <div className="scripts-detail">
@@ -353,7 +392,7 @@ export function SkillsPage({ client, arg }: PageProps) {
               })} />
             ) : hubCurrent !== undefined ? (
               <HubDetail key={hubCurrent.name} client={client} item={hubCurrent} where={hubWhere(hubCurrent.name)} busy={busy} now={now} act={act}
-                onOpen={name => { switchTab('mine'); setSelected(name) }} />
+                onOpen={name => { switchTab('mine'); setSelected(name); setReveal(name) }} />
             ) : null}
           </div>
         </div>
@@ -379,11 +418,11 @@ export function SkillsPage({ client, arg }: PageProps) {
           {grouped.map(section => {
             // Searching or filtering shows every match, folded or not.
             const searching = needle !== '' || game !== ALL
-            const open = searching || !folded.has(section.id)
+            const open = searching || opened.has(section.id)
             return (
               <div key={section.id} className={`skills-group ${open ? '' : 'folded'}`}>
                 <div className="skills-section-head" title={section.hint}>
-                  <button className="skills-fold" aria-expanded={open} onClick={() => fold(section.id)}>
+                  <button className="skills-fold" aria-expanded={open} onClick={() => toggle(section.id)}>
                     <Icon name="chevron-down" className="skills-chevron" />
                     <Icon name={section.icon} className="skills-section-icon" />
                     <span className="skills-group-name">{section.label}</span>
@@ -396,18 +435,20 @@ export function SkillsPage({ client, arg }: PageProps) {
                   )}
                 </div>
                 {open && section.items.length === 0 && <p className="muted small skills-empty">{section.id === 'skill' ? 'agent 做成一件事后会提议存成技能；也可以自己写一个，或在「技能库」里下载。' : '没有'}</p>}
-                {open && section.groups === undefined && section.items.map(row)}
+                {open && section.groups === undefined && section.items.map(e => row(e))}
                 {open && section.groups?.map(g => {
                   const key = `${section.id}/${g.id}`
-                  const subOpen = searching || !folded.has(key)
+                  const subOpen = searching || opened.has(key)
                   return (
                     <div key={key} className={`skills-sub ${subOpen ? '' : 'folded'}`}>
-                      <button className="skills-sub-head" aria-expanded={subOpen} onClick={() => fold(key)}>
+                      <button className="skills-sub-head" aria-expanded={subOpen} onClick={() => toggle(key)}>
                         <Icon name="chevron-down" className="skills-chevron" />
+                        <Icon name={g.icon} className="skills-sub-icon" />
                         <span className="skills-group-name">{g.name}</span>
                         <span className="skills-count">{g.items.length}</span>
                       </button>
-                      {subOpen && g.items.map(row)}
+                      {/* In a script's or game's folder the row says what it does; where it belongs is the folder. */}
+                      {subOpen && g.items.map(e => row(e, section.id === 'skill'))}
                     </div>
                   )
                 })}
@@ -421,7 +462,7 @@ export function SkillsPage({ client, arg }: PageProps) {
             {message !== null && <div className="notice info left small"><Icon name="check" /><span>{message}</span></div>}
             {draft !== null ? (
               <SkillForm client={client} draft={draft} scripts={scripts} games={games} onCancel={() => setDraft(null)}
-                onSaved={name => { setDraft(null); setSelected(name); setError(null); setMessage(draft.original === undefined ? '已保存，agent 现在就能用' : '已保存'); setRevision(r => r + 1) }} />
+                onSaved={name => { setDraft(null); setSelected(name); setReveal(name); setError(null); setMessage(draft.original === undefined ? '已保存，agent 现在就能用' : '已保存'); setRevision(r => r + 1) }} />
             ) : current === undefined ? (
               skills !== null && (
                 <div className="skills-blank">
@@ -445,7 +486,7 @@ export function SkillsPage({ client, arg }: PageProps) {
                 move={moving && current.skill !== undefined ? (
                   <MoveSkill client={client} skill={current.skill} content={content?.name === current.name ? content.text : undefined}
                     scripts={scripts} games={games} onCancel={() => setMoving(false)}
-                    onMoved={() => { setMoving(false); setError(null); setRevision(r => r + 1); setHubRevision(r => r + 1) }} />
+                    onMoved={() => { setMoving(false); setReveal(current.name); setError(null); setRevision(r => r + 1); setHubRevision(r => r + 1) }} />
                 ) : null}
               />
             )}

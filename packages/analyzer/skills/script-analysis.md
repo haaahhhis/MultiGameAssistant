@@ -36,7 +36,7 @@ description: 分析脚本库里的一个游戏自动化脚本（包括没见过�
    - `gui-config`：GUI 程序，靠配置文件决定做什么、能设置「启动后直接运行」。写 `patches` 改配置，`success: done-log` + 完成日志规则，`launch.stopAfterDone: true`（GUI 完成后不自己退出时）。
    - `generic-process`：只能启动程序，看退出码和日志。
    - 只有 `.bat` / `.cmd` / `.ps1` 启动器（常见于 Python 项目的「启动.bat」）：先读它的内容，`launch.exe` 优先写它调用的真正程序、`launch.args` 写入口文件（例如 `exe: runtime\python.exe`、`args: [main.py]`），任务参数接在后面；看不出来才直接写启动器（软件会经 cmd.exe 运行它，参数里不能有双引号）。启动器不认 `--help` 时别用它跑 `script_help`，它会直接开始跑任务。
-   - `visual`：以上都不行（需要截图点击，M5 支持），先写清楚现状。
+   - `visual`：以上都不行，先写清楚现状。
 6. 找日志：报告里的 `logFiles` 有样本；没有就根据文档写，标注「待运行后校准」。完成标志写 `level: done`，错误写 `level: error`。
 7. 判断资源：前台操作 PC 游戏 = `desktop`；模拟器 = `adb`（会自动启动模拟器，ADB 地址用 `{adb}` 占位符）；不占用 = `none`。同一游戏账号写 `account`。
    - 有 `adb` 任务就要写 `game.android.package`（平台靠它启动、关闭游戏，游戏页用它的图标）：用 `emulator_apps`（`name` 写游戏名，知道或猜到的包名写进 `packages`）查模拟器里真正装的应用，不要凭记忆写。写官服的包名（只装了渠道服时写它本身）；脚本自己的配置或文档里有客户端/包名对照表（例如 MAA 的 `packageName`）也要核对。
