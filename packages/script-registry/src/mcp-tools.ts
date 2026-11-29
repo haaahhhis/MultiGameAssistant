@@ -134,7 +134,7 @@ export function mcpTools(library: ScriptLibrary, integrations: ScriptIntegration
     }),
     tool({
       name: MCP_TOOL_NAMES.skills,
-      description: '列出脚本自己带的技能（脚本目录里 skills/、.claude/skills/、.agents/skills/ 等处的 SKILL.md），以及哪些已经放进了本软件的技能库（「技能」页，只在处理这个脚本时可见）。',
+      description: '列出脚本自己带的技能（脚本目录里 skills/、.claude/skills/、.agents/skills/、assets/agent/skills/ 等处的 SKILL.md），以及哪些已经放进了本软件的技能库（「技能」页，只在处理这个脚本时可见）。软件找到技能就会自动放进去；用户在「技能」页删掉的不会自动放回。',
       properties: { id },
       required: ['id'],
       kind: 'read',
@@ -147,7 +147,7 @@ export function mcpTools(library: ScriptLibrary, integrations: ScriptIntegration
     }),
     tool({
       name: MCP_TOOL_NAMES.importSkills,
-      description: '把脚本自带的技能放进本软件的技能库（「技能」页）：复制整个技能文件夹，归到这个脚本下，只有处理这个脚本的会话能看到和调用。再次导入会用脚本里现在的版本替换；脚本更新后，技能文件夹有变化、且在这里没被改过的会自动重新导入。',
+      description: '把脚本自带的技能放进本软件的技能库（「技能」页）：复制整个技能文件夹，归到这个脚本下，只有处理这个脚本的会话能看到和调用。用户或脚本的说明让你把它的技能复制到「你的用户级技能目录」（~/.agents/skills、~/.claude/skills 之类）时，就用这个。再次导入会用脚本里现在的版本替换；脚本更新后，技能文件夹有变化、且在这里没被改过的会自动重新导入。',
       properties: {
         id,
         names: { type: 'array', items: { type: 'string' }, description: '要导入的技能名或路径（script_skills 列出的）；省略导入全部。' },

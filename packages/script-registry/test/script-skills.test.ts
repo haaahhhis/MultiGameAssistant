@@ -121,3 +121,38 @@ test('a skill named like one of the user\'s own is not overwritten', async () =>
   assert.deepEqual(imported.map(i => i.name), ['demo-daily-run'])
   assert.match(readFileSync(join(skillsDir, 'daily-run', 'SKILL.md'), 'utf8'), /用户自己的/)
 })
+
+test('三月七\'s skill in assets/agent/skills is found; skills folders in a bundled Python are not', async () => {
+  const { scriptDir } = setup()
+  write(scriptDir, {
+    'assets/agent/skills/march7th-assistant/SKILL.md': skill('march7th-assistant', '操作三月七小助手'),
+    'assets/agent/skills/march7th-assistant/references/tasks.md': '# 任务',
+    '3rdparty/WindowsPython/Lib/site-packages/skills/x/SKILL.md': skill('not-mine', '某个 Python 包里的'),
+    'python/skills/y/SKILL.md': skill('runtime-one', '运行时里的'),
+  })
+  const found = await discoverSkills(scriptDir)
+  assert.deepEqual(found.map(s => [s.name, s.path]), [['march7th-assistant', 'assets/agent/skills/march7th-assistant']])
+})
+
+test('skills found in a script go into the library once, and one the user removed stays out', async () => {
+  const seenFile = join(mkdtempSync(join(tmpdir(), 'adg-seen-')), 'script-skills.json')
+  const { scriptDir, skillsDir, script, keeper } = setup()
+  const library = { get: () => script, packOf: () => undefined } as unknown as ScriptLibrary
+  const integrations = new ScriptIntegrations(library, new ScriptMcp({ dataDir: skillsDir }), () => keeper, { info() {}, warn() {} }, { seenFile })
+  write(scriptDir, { 'assets/agent/skills/march7th-assistant/SKILL.md': skill('march7th-assistant', '操作三月七小助手') })
+  assert.deepEqual(await integrations.autoImportSkills('demo'), ['march7th-assistant'])
+  const [copy] = await importedSkills(skillsDir)
+  assert.equal(copy?.origin['auto'], true, 'marked as put in by the app')
+  assert.equal(copy?.origin['script'], 'demo')
+  assert.deepEqual((await integrations.skills('demo')).map(s => s.imported?.current), [true], 'the 脚本 page shows it in the library')
+  assert.deepEqual(await integrations.autoImportSkills('demo'), [], 'once')
+  // The user removes it on the 技能 page; a new skill in the script still comes in, the removed one does not.
+  const { rmSync } = await import('node:fs')
+  rmSync(join(skillsDir, 'march7th-assistant'), { recursive: true, force: true })
+  write(scriptDir, { 'skills/new-one/SKILL.md': skill('new-one', '新加的') })
+  assert.deepEqual(await integrations.autoImportSkills('demo'), ['new-one'])
+  assert.deepEqual(JSON.parse(readFileSync(seenFile, 'utf8')), ['demo\0assets/agent/skills/march7th-assistant', 'demo\0skills/new-one'])
+  // A fresh start reads the record: still out.
+  const again = new ScriptIntegrations(library, new ScriptMcp({ dataDir: skillsDir }), () => keeper, { info() {}, warn() {} }, { seenFile })
+  assert.deepEqual(await again.autoImportSkills('demo'), [])
+})

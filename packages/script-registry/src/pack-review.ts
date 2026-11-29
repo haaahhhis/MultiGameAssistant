@@ -54,7 +54,7 @@ export function packReview(ctx: Context, library: () => ScriptLibrary, log: { wa
       `「${script.name}」（脚本 id ${id}）从 ${from} 更新到了 ${to}，它的脚本包 ${script.packId ?? ''} 是按 ${from} 写的。`,
       '请按技能 script-analysis 里「脚本更新后检查脚本包」的步骤做：',
       `1. 先用 script_changelog（id=${id}）读这几个版本的更新日志，挑出可能影响脚本包的改动（任务、参数、配置文件和键、启动方式、日志里的完成和出错文字、运行环境）；`,
-      '2. 只针对这些改动核对新版本的文件，更新日志没写清楚的再看代码；',
+      '2. 只针对这些改动核对新版本的文件，更新日志没写清楚的再看代码；界面上的改动（功能挪了位置、选项改了名）可以打开脚本程序看：script_settings 打开设置界面（命令行脚本用 script_help），window_list 找窗口，screen_capture（target=window）截图对照，看完用 script_stop 关掉；不要跑任务、不要改配置；',
       '3. 要改就用原来的脚本包 id 调用 pack_propose 保存（直接生效；summary 写明依据更新日志改了什么）；不用改就调用 pack_reviewed 说明理由；',
       '4. 最后用两三句话告诉用户结论。',
     ].join('\n')

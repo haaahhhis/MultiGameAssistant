@@ -72,7 +72,9 @@ export function McpCard({ client, script }: { client: AdgClient; script: ScriptI
           <h3>MCP 与技能</h3>
           <p className="muted small">
             {offer.servers.length > 0 ? '这个脚本自带 MCP 服务：agent 可以直接调用它的工具来操控脚本（查状态、只跑某一项、改设置），不只是运行整个任务。' : ''}
-            {offer.skills.length > 0 ? '它还自带给 agent 的技能，放进技能库后，处理这个脚本时 agent 就会用上。' : ''}
+            {offer.skills.length === 0 ? '' : `${offer.servers.length > 0 ? '它还' : '这个脚本'}自带给 agent 的技能，${offer.skills.every(s => s.problem !== undefined || s.imported !== undefined)
+              ? '找到就放进了技能库：只在处理这个脚本时用，脚本更新后跟着更新。'
+              : '放进技能库后，处理这个脚本时 agent 就会用上（新找到的技能会自动放进去）。'}`}
           </p>
         </div>
         {waiting.length > 1 && (
@@ -123,7 +125,7 @@ export function McpCard({ client, script }: { client: AdgClient; script: ScriptI
               <li key={skill.path} className="mcp-skill">
                 <div className="mcp-server-main">
                   <span className="version-name">{skill.name}</span>
-                  {skill.imported !== undefined && <span className="badge ok">已在技能库{skill.imported.name === skill.name ? '' : `（${skill.imported.name}）`}</span>}
+                  {skill.imported !== undefined && <span className="badge ok" title={skill.imported.auto === true ? '找到这个技能时自动放进的；在「技能」页删掉后不会再自动放回' : undefined}>{skill.imported.auto === true ? '已自动放进技能库' : '已在技能库'}{skill.imported.name === skill.name ? '' : `（${skill.imported.name}）`}</span>}
                   {skill.imported !== undefined && !skill.imported.current && <span className="badge warn" title={skill.imported.changed ? '技能库里的这份在这里改过，不会自动替换' : undefined}>脚本里有新版</span>}
                   <span className="spacer" />
                   {skill.problem === undefined && (skill.imported === undefined || !skill.imported.current) && (

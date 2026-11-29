@@ -1,9 +1,10 @@
 /**
  * Skills a script ships for agents (`skills/<name>/SKILL.md`,
- * `.claude/skills/…`, `.agents/skills/…`): found in its directory and, when
- * the user or the agent wants them, put among this app's own skills (the
- * gateway's skills folder, the 技能 page), each belonging to its script so
- * only the sessions working on that script see it (技能隔离).
+ * `.claude/skills/…`, `.agents/skills/…`, any `skills` folder near the top
+ * such as 三月七's `assets/agent/skills/…`): found in its directory and put
+ * among this app's own skills (the gateway's skills folder, the 技能 page) as
+ * soon as they are found, each belonging to its script so only the sessions
+ * working on that script see it (技能隔离).
  *
  * An imported skill is a copy of its folder with a `.origin.json` beside its
  * SKILL.md (which script, which folder, the folder's fingerprint and the
@@ -66,7 +67,28 @@ export async function discoverSkills(scriptDir: string): Promise<ScriptSkill[]> 
   for (const place of SKILL_PLACES) {
     for (const rel of await skillFolders(scriptDir, place, 3)) await add(rel, false)
   }
+  // Any other `skills` folder near the top (三月七: assets/agent/skills/march7th-assistant).
+  for (const place of await skillsDirs(scriptDir, '', 3)) {
+    if (SKILL_PLACES.includes(place as typeof SKILL_PLACES[number])) continue
+    for (const rel of await skillFolders(scriptDir, place, 3)) await add(rel, false)
+  }
   await add('', true)
+  return out
+}
+
+/** Folders a script's own files are not in: runtimes, packages, caches, history. */
+const NOT_THE_SCRIPTS = new Set(['node_modules', '.git', '__pycache__', 'site-packages', 'dist-packages', 'lib', 'libs', 'venv', '.venv', 'env', 'python', 'runtime', 'logs', 'log', 'cache', 'temp', 'tmp'])
+
+/** Folders named `skills` (or `.skills`) up to `depth` below `sub`, as paths relative to the script directory. */
+async function skillsDirs(root: string, sub: string, depth: number): Promise<string[]> {
+  const entries = await readdir(sub === '' ? root : join(root, ...sub.split('/')), { withFileTypes: true }).catch(() => [])
+  const out: string[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || NOT_THE_SCRIPTS.has(entry.name.toLowerCase())) continue
+    const rel = sub === '' ? entry.name : `${sub}/${entry.name}`
+    if (entry.name === 'skills' || entry.name === '.skills') out.push(rel)
+    else if (depth > 1) out.push(...await skillsDirs(root, rel, depth - 1))
+  }
   return out
 }
 

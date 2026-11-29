@@ -308,7 +308,7 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
           },
           skills: skills.length === 0 ? null : {
             items: skills.map(k => ({ name: k.name, description: k.description, path: k.path, ...(k.problem === undefined ? {} : { problem: k.problem }) })),
-            todo: '这个脚本自带技能：读一读它们，SKILL.md 里提一句；用户想用时用 script_skills_import 放进技能库',
+            todo: '这个脚本自带技能：软件找到就自动放进技能库（归到这个脚本），读一读它们，SKILL.md 里提一句，不要重写成另一个技能；script_skills 里还没放进去的用 script_skills_import 放',
           },
           readFirst: '先读文档（docs 里的文件、readme、docLinks 里的网页），再结合代码和配置核对、补全；只有完全找不到文档时才直接从代码分析。',
           currentPack: pack === undefined ? null : { id: pack.manifest.id, builtin: pack.builtin, manifest, skill: pack.skill },
@@ -317,7 +317,7 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'script_help',
-      description: '运行脚本程序的帮助参数（默认 --help），拿到它自己说明的命令和任务。最多运行 20 秒后结束。没有官方脚本包（技能库下载的）的脚本会先请用户确认，因为这会启动它的程序。.bat / .cmd / .ps1 启动器多半不认 --help、会直接开始跑任务：先用读文件工具看它里面调用的真正程序和参数（例如 runtime\\python.exe main.py），再用 exe 和 args 直接问那个程序。',
+      description: '运行脚本程序的帮助参数（默认 --help），拿到它自己说明的命令和任务。最多运行 20 秒后结束。还没有脚本包的脚本会先请用户确认，因为这会启动一个没见过的程序；已经有脚本包（用户在用它跑任务）的直接运行。.bat / .cmd / .ps1 启动器多半不认 --help、会直接开始跑任务：先用读文件工具看它里面调用的真正程序和参数（例如 runtime\\python.exe main.py），再用 exe 和 args 直接问那个程序。',
       properties: {
         id,
         exe: { type: 'string', description: '要运行的程序（相对脚本目录），例如 runtime\\node.exe 或 python\\python.exe；省略时用脚本包的启动程序，或找到的第一个程序（.exe 优先于 .bat）。' },
@@ -339,7 +339,8 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         if (exe.split(/[\\/]/).includes('..') || /^([A-Za-z]:|[\\/])/.test(exe)) throw new Error('exe 必须是脚本目录里的相对路径')
         const helpArgs = a.args ?? ['--help']
         const launcher = isScriptLauncher(exe) ? `；${exe} 是批处理启动器，它可能不认这些参数、直接开始跑任务` : ''
-        if (pack?.builtin !== true) await deps.approve(exec, `为了分析 ${script.name}，运行 ${exe} ${helpArgs.join(' ')}（最多 20 秒，只看它的帮助输出${launcher}）`)
+        // First contact asks: a program never run here. One with a pack (its tasks already run) does not: 优化脚本 and the check after an update use it unattended.
+        if (pack === undefined) await deps.approve(exec, `为了分析 ${script.name}，运行 ${exe} ${helpArgs.join(' ')}（最多 20 秒，只看它的帮助输出${launcher}）`)
         return runHelp(join(script.dir, exe), helpArgs, script.dir)
       },
     }),

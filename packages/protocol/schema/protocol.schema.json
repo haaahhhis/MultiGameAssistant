@@ -483,6 +483,12 @@
     "games/icon": {
       "capability": "games"
     },
+    "games/android/locate": {
+      "capability": "games"
+    },
+    "games/android/app": {
+      "capability": "games"
+    },
     "games/create": {
       "capability": "games"
     },
@@ -505,6 +511,15 @@
       "capability": "games"
     },
     "games/follow": {
+      "capability": "games"
+    },
+    "games/routine/set": {
+      "capability": "games"
+    },
+    "games/routine/add": {
+      "capability": "games"
+    },
+    "games/routine/remove": {
       "capability": "games"
     },
     "games/activity/progress": {
@@ -11417,6 +11432,9 @@
                   },
                   "changed": {
                     "type": "boolean"
+                  },
+                  "auto": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -21120,6 +21138,107 @@
                   "additionalProperties": false
                 }
               },
+              "routines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "period": {
+                      "type": "string",
+                      "enum": [
+                        "daily",
+                        "weekly",
+                        "event"
+                      ]
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "done": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "number"
+                        },
+                        "by": {
+                          "type": "string",
+                          "enum": [
+                            "log",
+                            "task",
+                            "agent",
+                            "user"
+                          ]
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "script": {
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "by"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "resetsAt": {
+                      "type": "number"
+                    },
+                    "activities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "period",
+                    "from",
+                    "links"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "hiddenRoutines": {
+                "type": "number"
+              },
+              "resets": {
+                "type": "object",
+                "properties": {
+                  "daily": {
+                    "type": "number"
+                  },
+                  "weekly": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "daily",
+                  "weekly"
+                ],
+                "additionalProperties": false
+              },
               "refreshed": {
                 "type": "object",
                 "properties": {
@@ -22096,6 +22215,125 @@
       },
       "additionalProperties": false
     },
+    "games/android/locate.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "scriptId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "scriptId"
+      ],
+      "additionalProperties": false
+    },
+    "games/android/locate.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "installed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "package": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "client": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "icon": {
+                "type": "object",
+                "properties": {
+                  "mediaType": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mediaType",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "package",
+              "reason",
+              "score"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "device",
+        "installed",
+        "candidates"
+      ],
+      "additionalProperties": false
+    },
+    "games/android/app.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "package"
+      ],
+      "additionalProperties": false
+    },
+    "games/android/app.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "object",
+          "properties": {
+            "mediaType": {
+              "type": "string"
+            },
+            "data": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mediaType",
+            "data"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "games/create.params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -22359,6 +22597,174 @@
       "additionalProperties": false
     },
     "games/follow.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "games/routine/set.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "game": {
+          "type": "string"
+        },
+        "routine": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "game",
+        "routine",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    "games/routine/set.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "games/routine/add.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "game": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "period": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "weekly"
+          ]
+        }
+      },
+      "required": [
+        "game",
+        "name",
+        "period"
+      ],
+      "additionalProperties": false
+    },
+    "games/routine/add.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "routine": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "period": {
+              "type": "string",
+              "enum": [
+                "daily",
+                "weekly",
+                "event"
+              ]
+            },
+            "description": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "done": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "by": {
+                  "type": "string",
+                  "enum": [
+                    "log",
+                    "task",
+                    "agent",
+                    "user"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "script": {
+                  "type": "string"
+                },
+                "runId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "by"
+              ],
+              "additionalProperties": false
+            },
+            "resetsAt": {
+              "type": "number"
+            },
+            "activities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "period",
+            "from",
+            "links"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "routine"
+      ],
+      "additionalProperties": false
+    },
+    "games/routine/remove.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "game": {
+          "type": "string"
+        },
+        "routine": {
+          "type": "string"
+        },
+        "restore": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "game"
+      ],
+      "additionalProperties": false
+    },
+    "games/routine/remove.result": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {},

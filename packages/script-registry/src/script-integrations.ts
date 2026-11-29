@@ -4,7 +4,10 @@
  * (`script_mcp_*`, `script_skills*`) and the 脚本 page (`scripts/mcp`,
  * `scripts/mcp/probe`, `scripts/skills/import`).
  */
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import type { ScriptInfo } from '@adg/protocol'
+import { writeFileAtomic } from '@adg/protocol/node'
 import type { ScriptLibrary } from './library.ts'
 import { fingerprint, ScriptMcp, type McpEndpoint, type McpToolInfo } from './mcp.ts'
 import { discoverSkills, type ScriptSkill, type SkillOrigin } from './script-skills.ts'
@@ -40,7 +43,7 @@ export interface ScriptSkillView {
   readonly path: string
   readonly problem?: string
   /** Among this app's skills, under this name. */
-  readonly imported?: { readonly name: string; readonly current: boolean; readonly changed: boolean }
+  readonly imported?: { readonly name: string; readonly current: boolean; readonly changed: boolean; readonly auto?: boolean }
 }
 
 export class ScriptIntegrations {
@@ -48,12 +51,17 @@ export class ScriptIntegrations {
   readonly #library: ScriptLibrary
   readonly #keeper: () => SkillKeeper | undefined
   readonly #log: { info(message: string): void; warn(message: string): void }
+  /** The script skills put in once (`<script>\0<path>`): one the user takes out again is not brought back. */
+  readonly #seenFile: string | undefined
+  #seen: Promise<Set<string>> | undefined
+  #auto: Promise<unknown> = Promise.resolve()
 
-  constructor(library: ScriptLibrary, mcp: ScriptMcp, keeper: () => SkillKeeper | undefined, log: { info(message: string): void; warn(message: string): void }) {
+  constructor(library: ScriptLibrary, mcp: ScriptMcp, keeper: () => SkillKeeper | undefined, log: { info(message: string): void; warn(message: string): void }, options: { seenFile?: string } = {}) {
     this.#library = library
     this.mcp = mcp
     this.#keeper = keeper
     this.#log = log
+    this.#seenFile = options.seenFile
   }
 
   #installed(id: string): ScriptInfo & { dir: string } {
@@ -147,7 +155,7 @@ export class ScriptIntegrations {
       return {
         name: skill.name, description: skill.description, path: skill.path,
         ...(skill.problem === undefined ? {} : { problem: skill.problem }),
-        ...(copy === undefined ? {} : { imported: { name: copy.name, current: copy.origin['hash'] === skill.hash, changed: copy.changed } }),
+        ...(copy === undefined ? {} : { imported: { name: copy.name, current: copy.origin['hash'] === skill.hash, changed: copy.changed, ...(copy.origin['auto'] === true ? { auto: true } : {}) } }),
       }
     })
   }
@@ -204,6 +212,71 @@ export class ScriptIntegrations {
     }
     if (again.length > 0) this.#log.info(`skills taken again after ${id} changed: ${again.join(', ')}`)
     return again
+  }
+
+  /**
+   * Put a script's skills among this app's skills as soon as they are found
+   * (installed, imported, updated, or already there when the app starts):
+   * each belongs to the script, like 放进技能库 on the 脚本 page. Each is put
+   * in once; one the user removed from the 技能 page stays out until taken by hand.
+   * @returns the names put in.
+   */
+  autoImportSkills(id: string): Promise<string[]> {
+    // One at a time: two scripts changing together would read and write the record at once.
+    const next = this.#auto.then(() => this.#autoImport(id))
+    this.#auto = next.catch(() => undefined)
+    return next
+  }
+
+  async #autoImport(id: string): Promise<string[]> {
+    const keeper = this.#keeper()
+    if (keeper === undefined) return []
+    let script
+    try { script = this.#installed(id) } catch { return [] }
+    const found = (await discoverSkills(script.dir)).filter(s => s.problem === undefined)
+    if (found.length === 0) return []
+    const seen = await this.#seenSet()
+    const key = (skill: ScriptSkill) => `${id}\0${skill.path}`
+    const imported = await keeper.importedSkills().catch(() => [])
+    const here = (skill: ScriptSkill) => imported.some(item => item.origin.kind === 'script' && item.origin['script'] === id && item.origin['path'] === skill.path)
+    const names: string[] = []
+    let grew = false
+    for (const skill of found) {
+      if (seen.has(key(skill))) continue
+      if (!here(skill)) {
+        try {
+          const input = this.#importInput(script, skill)
+          names.push((await keeper.importSkill({ ...input, origin: { ...input.origin, auto: true } })).name)
+        } catch (error) {
+          this.#log.warn(`skill ${skill.name} of ${id} not put in: ${error instanceof Error ? error.message : String(error)}`)
+          continue
+        }
+      }
+      seen.add(key(skill))
+      grew = true
+    }
+    if (grew) await this.#saveSeen(seen)
+    if (names.length > 0) this.#log.info(`skills of ${id} put in the skill library: ${names.join(', ')}`)
+    return names
+  }
+
+  #seenSet(): Promise<Set<string>> {
+    this.#seen ??= (async () => {
+      if (this.#seenFile === undefined) return new Set<string>()
+      try {
+        const saved = JSON.parse(await readFile(this.#seenFile, 'utf8')) as unknown
+        return new Set(Array.isArray(saved) ? saved.filter((v): v is string => typeof v === 'string') : [])
+      } catch {
+        return new Set<string>()
+      }
+    })()
+    return this.#seen
+  }
+
+  async #saveSeen(seen: Set<string>): Promise<void> {
+    if (this.#seenFile === undefined) return
+    await mkdir(dirname(this.#seenFile), { recursive: true })
+    await writeFileAtomic(this.#seenFile, `${JSON.stringify([...seen].sort(), null, 1)}\n`)
   }
 
   #importInput(script: ScriptInfo & { dir: string }, skill: ScriptSkill) {

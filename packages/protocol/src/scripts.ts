@@ -389,8 +389,11 @@ export const ScriptSkillItem = z.object({
   /** Its folder in the script directory. */
   path: z.string(),
   problem: z.string().optional(),
-  /** Among this app's skills: under which name, whether it is the script's current version, whether it was changed here. */
-  imported: z.object({ name: z.string(), current: z.boolean(), changed: z.boolean() }).optional(),
+  /**
+   * Among this app's skills: under which name, whether it is the script's current version, whether it was
+   * changed here, and whether the app put it there by itself (as soon as it was found).
+   */
+  imported: z.object({ name: z.string(), current: z.boolean(), changed: z.boolean(), auto: z.boolean().optional() }).optional(),
 })
 export type ScriptSkillItem = z.infer<typeof ScriptSkillItem>
 const ById = z.object({ id: ScriptId })

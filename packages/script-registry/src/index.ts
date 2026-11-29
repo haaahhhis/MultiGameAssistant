@@ -91,13 +91,14 @@ export class AdgScripts extends Service {
     const ref = (value: string) => value as CredentialRef
     const handOff = setupHandOff(ctx, () => this.library, { info: message => log.info(message), warn: message => log.warn(message) })
 
-    // A script that changed (an update) may ship newer versions of the skills taken from it: take them again, a little later.
+    // A script that changed (installed, imported, updated) may ship skills: new ones go into the skill
+    // library at once, and newer versions of the ones taken from it are taken again, a little later.
     const syncing = new Map<string, ReturnType<typeof setTimeout>>()
     const skillSync = (id: string) => {
       clearTimeout(syncing.get(id))
       const timer = setTimeout(() => {
         syncing.delete(id)
-        void this.ready.then(() => this.integrations.syncSkills(id)).then(names => {
+        void this.ready.then(async () => [...await this.integrations.syncSkills(id), ...await this.integrations.autoImportSkills(id)]).then(names => {
           if (names.length > 0) ctx.get('adgGateway')?.broadcast('skills/changed', {})
         }, error => log.warn(`skills of ${id} not synced: ${error instanceof Error ? error.message : String(error)}`))
       }, 5_000)
@@ -130,7 +131,7 @@ export class AdgScripts extends Service {
       log: { info: message => log.info(message), warn: message => log.warn(message) },
     })
     const library = this.library
-    this.integrations = new ScriptIntegrations(library, new ScriptMcp({ dataDir: spec.dataDir, log: { info: message => log.info(message), warn: message => log.warn(message) } }), () => ctx.get('adgGateway'), { info: message => log.info(message), warn: message => log.warn(message) })
+    this.integrations = new ScriptIntegrations(library, new ScriptMcp({ dataDir: spec.dataDir, log: { info: message => log.info(message), warn: message => log.warn(message) } }), () => ctx.get('adgGateway'), { info: message => log.info(message), warn: message => log.warn(message) }, { seenFile: join(spec.dataDir, 'script-skills.json') })
     const integrations = this.integrations
     ctx.effect(() => () => void integrations.mcp.dispose(), 'adg-scripts MCP connections')
     this.ready = library.start()
@@ -167,6 +168,14 @@ export class AdgScripts extends Service {
     const summaries = scriptSummaries(ctx, library, { warn: message => log.warn(message) })
     ctx.inject(['adgGateway'], scoped => {
       scoped.effect(() => scoped.adgGateway.role(SCRIPT_ROLE), 'adg-script-registry role')
+      // Scripts already here when the app starts: the skills they ship go into the library too (once each).
+      void this.ready.then(async () => {
+        let put = false
+        for (const script of library.list().scripts) {
+          if (script.dir !== undefined) put = (await integrations.autoImportSkills(script.id).catch(() => [])).length > 0 || put
+        }
+        if (put) scoped.adgGateway.broadcast('skills/changed', {})
+      })
       // Skill isolation: a script in a session's focus also stands for its pack and the game it plays.
       scoped.adgGateway.skillScope.resolveScripts(id => {
         let pack
