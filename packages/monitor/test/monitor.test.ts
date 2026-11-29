@@ -116,6 +116,12 @@ async function settle(runner: Runner, monitor: Monitor, runId: string) {
 
 const byTag = (incidents: Incident[], tag: string) => incidents.find(i => i.tag === tag)
 
+/** Until the stand-in script has got that far: starting it takes longer when every package's tests run at once. */
+async function until(done: () => boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms
+  while (!done() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 50))
+}
+
 test('MAA drops the emulator: L0 reconnects ADB, restarts the task, the restart succeeds and settles everything', async () => {
   const { runner, monitor, notices, reconnects } = setup(MAA, { 'daily.json': replay('maa-adb-disconnect.log', 'debug/gui.log', [{ sleepMs: 60_000 }]) })
   await monitor.start(0)
@@ -260,7 +266,7 @@ test('L1/L2: what L0 leaves goes to the agent first; fixed is not pushed, given 
   const fixed = setup(pack, { 'daily.json': steps }, port)
   await fixed.monitor.start(0)
   const run1 = await fixed.runner.start('maa', 'daily')
-  await new Promise(resolve => setTimeout(resolve, 800))
+  await until(() => handled.length >= 1)
   await fixed.monitor.idle()
   assert.deepEqual(handled, ['adb-disconnected:act:shot'], 'with the incident screenshot')
   const first = fixed.monitor.incidents({ status: 'all' })[0]!
@@ -274,7 +280,7 @@ test('L1/L2: what L0 leaves goes to the agent first; fixed is not pushed, given 
   const gaveUp = setup(pack, { 'daily.json': steps }, port)
   await gaveUp.monitor.start(0)
   const run2 = await gaveUp.runner.start('maa', 'daily')
-  await new Promise(resolve => setTimeout(resolve, 800))
+  await until(() => gaveUp.notices.length >= 1)
   await gaveUp.monitor.idle()
   const notice = gaveUp.notices[0]!
   assert.deepEqual(notice.actions.map(a => a.id), ['resume', 'stop', 'retry', 'resolve'])
@@ -291,7 +297,7 @@ test('L1/L2: what L0 leaves goes to the agent first; fixed is not pushed, given 
   const capped = setup(pack, { 'daily.json': steps }, port)
   await capped.monitor.start(0)
   const run3 = await capped.runner.start('maa', 'daily')
-  await new Promise(resolve => setTimeout(resolve, 800))
+  await until(() => capped.notices.length >= 1)
   await capped.monitor.idle()
   assert.equal(handled.length, 2, 'over the daily cap: the agent is not called')
   assert.match(capped.monitor.incidents()[0]!.steps.map(s => s.detail).join(' '), /今天的 agent 处理次数（10）已用完/)

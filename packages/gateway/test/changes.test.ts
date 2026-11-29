@@ -63,19 +63,17 @@ test('a lead\'s other conversation of the same agent sees them too', async () =>
   assert.deepEqual(listed.waiting.map(c => c.id), [change.id])
 })
 
-test('what is still to decide survives a restart, for a week', () => {
+test('what is still to decide survives a restart, for a week', async () => {
   const file = join(mkdtempSync(join(tmpdir(), 'adg-held-')), 'held-changes.json')
   let now = 1_000_000
   const store = new HeldChanges(file, () => now)
   const kept = store.hold({ tool: 'skill_save', args: { name: 'a' }, area: area('skills'), from: 's', lead: 'l' })
   const done = store.hold({ tool: 'skill_save', args: { name: 'b' }, area: area('skills'), from: 's', lead: 'l' })
   store.settle(done.id, 'applied', 'ok')
-  return new Promise<void>(resolve => setTimeout(() => {
-    assert.deepEqual((JSON.parse(readFileSync(file, 'utf8')) as Array<{ id: string }>).map(c => c.id), [kept.id], 'decided ones are not kept')
-    const again = new HeldChanges(file, () => now)
-    assert.deepEqual(again.waiting('l').map(c => c.id), [kept.id])
-    now += HELD_FOR_MS + 1
-    assert.deepEqual(again.waiting('l'), [], 'gone after a week')
-    resolve()
-  }, 50))
+  await store.saved()
+  assert.deepEqual((JSON.parse(readFileSync(file, 'utf8')) as Array<{ id: string }>).map(c => c.id), [kept.id], 'decided ones are not kept')
+  const again = new HeldChanges(file, () => now)
+  assert.deepEqual(again.waiting('l').map(c => c.id), [kept.id])
+  now += HELD_FOR_MS + 1
+  assert.deepEqual(again.waiting('l'), [], 'gone after a week')
 })

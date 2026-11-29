@@ -83,6 +83,11 @@ export class HeldChanges {
     return this.#items.get(id)
   }
 
+  /** Resolves once what was held or decided so far is on disk. */
+  saved(): Promise<void> {
+    return this.#saving
+  }
+
   settle(id: string, state: 'applied' | 'discarded' | 'failed', outcome: string): void {
     const change = this.#items.get(id)
     if (change === undefined) return
