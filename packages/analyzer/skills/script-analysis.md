@@ -36,6 +36,9 @@ description: 分析脚本库里的一个游戏自动化脚本（包括没见过�
    - `visual`：以上都不行（需要截图点击，M5 支持），先写清楚现状。
 6. 找日志：报告里的 `logFiles` 有样本；没有就根据文档写，标注「待运行后校准」。完成标志写 `level: done`，错误写 `level: error`。
 7. 判断资源：前台操作 PC 游戏 = `desktop`；模拟器 = `adb`（会自动启动模拟器，ADB 地址用 `{adb}` 占位符）；不占用 = `none`。同一游戏账号写 `account`。
+   - 有 `adb` 任务就要写 `game.android.package`（平台靠它启动、关闭游戏，游戏页用它的图标）：用 `emulator_apps`（`name` 写游戏名，知道或猜到的包名写进 `packages`）查模拟器里真正装的应用，不要凭记忆写。写官服的包名（只装了渠道服时写它本身）；脚本自己的配置或文档里有客户端/包名对照表（例如 MAA 的 `packageName`）也要核对。
+   - 用户装的不是官服（B服、国际服等）：用 `game_path_set` 的 `android_package` 存给这个脚本，脚本包里仍写官服的。
+   - `pack_propose` 保存后，模拟器开着时会自己再查一遍：只有一个版本就直接存给这个脚本；结果里的 `android` 和 `next` 会说还缺什么，照着做。
 8. **MCP 和自带技能**：`script_analyze` 的 `mcp` 不为空时，脚本自带 MCP 服务，按下面「MCP」一节写 manifest 的 `mcp` 和 SKILL.md 的「MCP」一节（缺了 `pack_propose` 会失败）；`skills` 不为空时，脚本自带给 agent 的技能，读一读，SKILL.md 里提一句它们讲什么，用户想用时用 `script_skills_import` 放进技能库。
 9. 写使用说明（下面「使用说明」一节）和 SKILL.md（「SKILL.md」一节）。
 10. 写好后用 `pack_propose` 保存：`docs` 写读过的文档（出处和从中得到了什么）；确实没有文档时用 `no_docs` 说明找过哪些地方。校验失败（包括使用说明的检查）会返回具体位置，修正后再提交。
@@ -108,7 +111,7 @@ recovery:                       # 出问题时平台自动做的事（每条最�
   - { on: adb-disconnected, do: restart }          # do：reconnect-adb | restart | stop
 game:                           # 脚本玩的游戏：脚本自己不启动游戏时，平台在运行前启动它
   name: 明日方舟
-  android: { package: com.example.game }          # 模拟器任务：运行前在模拟器里启动
+  android: { package: com.example.game }          # 模拟器任务：运行前在模拟器里启动；写官服的包名，拿不准用 emulator_apps 在模拟器里查
   pc: { process: Game.exe }                       # PC 任务：进程名（程序位置由用户在界面里设置）
   selfLaunch: never             # 脚本自己会启动游戏时写 always，或写配置条件：
                                 # [{ file: config/gui.json, path: [Start, StartGame], equals: 'True' }]

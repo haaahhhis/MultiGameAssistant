@@ -1665,6 +1665,12 @@ button.preset-option:hover:not(:disabled) { border-color: var(--accent-line); bo
 button.candidate { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 6px 10px; }
 button.candidate.chosen { border-color: var(--accent); background: var(--accent-soft); }
 button.candidate .mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+/* An app in the emulator: its launcher icon beside its name and package */
+button.candidate.app-candidate { flex-direction: row; align-items: center; gap: 10px; }
+.app-candidate-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.app-icon { flex-shrink: 0; width: 36px; height: 36px; border-radius: 9px; object-fit: cover; }
+.key-input .app-icon { width: 30px; height: 30px; align-self: center; }
+.app-icon.blank { display: inline-flex; align-items: center; justify-content: center; background: var(--sunken); color: var(--muted); font-weight: 600; }
 .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* Pipeline start / end markers */
 .step-node.marker { display: flex; align-items: center; gap: 8px; width: auto; min-width: 0; padding: 8px 18px; border-radius: 999px; font-weight: 600; }

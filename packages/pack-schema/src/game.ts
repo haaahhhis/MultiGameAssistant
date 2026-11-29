@@ -142,6 +142,18 @@ export const GameManifest = z.object({
   weeklyReset: WeeklyReset.default({ day: 1 }),
   /** Its 日常 and 周常, and the recurring events that are one (routine.ts); the scripts that play it add theirs. */
   routines: z.array(GameRoutine).default([]),
+  /**
+   * Its Android builds, one per client, as MAA's resource/config.json
+   * `packageName` lists Arknights' (Official, Bilibili, YoStarEN…): matched
+   * against the apps installed in the emulator to find which one the user plays.
+   */
+  android: z.object({
+    packages: z.array(z.object({
+      package: z.string().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, 'an Android package name like com.example.game'),
+      /** Which client, for people: 官服, B服, 国际服… */
+      client: z.string().min(1).optional(),
+    })).min(1),
+  }).optional(),
   /** How the agent sees the game: in the emulator, or its PC window. */
   screen: z.object({
     target: z.enum(['emulator', 'window']),

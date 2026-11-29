@@ -472,18 +472,27 @@ export function runnerTools(runner: Runner, config: {
     }),
     tool({
       name: TOOL_NAMES.gamePathSet,
-      description: '保存某个脚本的 PC 游戏程序位置（运行前由本应用启动游戏时用）。只在找到并确认了程序后调用；路径必须是存在的 .exe。',
-      properties: { id, path: { type: 'string', description: '游戏程序的完整路径，例如 D:\\Games\\Endfield\\Endfield.exe。' } },
-      required: ['id', 'path'],
+      description: '保存某个脚本要玩的游戏在哪：PC 游戏程序的位置（path），或模拟器里用户装的那个版本的包名（android_package，例如 B服 com.hypergryph.arknights.bilibili；用 emulator_apps 查到的）。运行前由本应用启动、关闭游戏时用，游戏页的头像也用它。只在找到并确认后调用；path 必须是存在的 .exe。',
+      properties: {
+        id,
+        path: { type: 'string', description: '游戏程序的完整路径，例如 D:\\Games\\Endfield\\Endfield.exe。' },
+        android_package: { type: 'string', description: '模拟器里这个游戏的包名，例如 com.hypergryph.arknights。' },
+      },
+      required: ['id'],
       kind: 'other',
-      title: a => `保存游戏位置：${String(a['path'] ?? '')}`,
+      title: a => `保存游戏位置：${String(a['path'] ?? a['android_package'] ?? '')}`,
       execute: async args => {
-        const a = parse(z.object({ id: ScriptId, path: z.string().trim().min(1) }), args)
+        const a = parse(z.object({ id: ScriptId, path: z.string().trim().min(1).optional(), android_package: z.string().trim().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, '安卓包名像 com.example.game').optional() }), args)
+        if (a.path === undefined && a.android_package === undefined) throw new Error('写 path（PC 游戏程序）或 android_package（模拟器里的包名）')
+        if (a.path === undefined) {
+          const settings = await runner.launch.set(a.id, { androidPackage: a.android_package })
+          return { saved: settings.androidPackage, note: '已保存，下次运行生效' }
+        }
         const path = a.path.replace(/^"|"$/g, '')
         if (!isAbsolute(path) || !/\.exe$/i.test(path)) throw new Error('要填 .exe 程序的完整路径')
         if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`找不到 ${path}`)
-        const settings = await runner.launch.set(a.id, { pcExe: path })
-        return { saved: settings.pcExe, process: settings.pcProcess ?? basename(path), note: '已保存，下次运行生效' }
+        const settings = await runner.launch.set(a.id, { pcExe: path, ...(a.android_package === undefined ? {} : { androidPackage: a.android_package }) })
+        return { saved: settings.pcExe, process: settings.pcProcess ?? basename(path), ...(settings.androidPackage === undefined ? {} : { android_package: settings.androidPackage }), note: '已保存，下次运行生效' }
       },
     }),
   ]

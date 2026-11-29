@@ -13,7 +13,7 @@ import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { renderTask, type LogRule, type ScriptManifest } from '@adg/pack-schema'
-import type { LaunchSettings, RunInfo, RunLogLine, ScriptInfo, TaskInfo } from '@adg/protocol'
+import type { AndroidAppCandidate, LaunchSettings, RunInfo, RunLogLine, ScriptInfo, TaskInfo } from '@adg/protocol'
 import { listWithNew, readChoices } from './choices.ts'
 import { closeGame, describeSelfLaunch, ensureGame, LaunchStore, type GameStart } from './game.ts'
 import { BusyError, ResourceLocks } from './locks.ts'
@@ -54,6 +54,14 @@ export interface EmulatorBridge {
   expectedAddress?(): Promise<string | undefined>
   /** A PNG screenshot of the device at this address. */
   screencap?(address: string, signal: AbortSignal): Promise<Buffer>
+  /**
+   * The installed apps that are a game (its known packages, other builds of
+   * them, apps named like it), best first; starts the emulator when needed,
+   * unless `start: false` (then it throws when the emulator is not up).
+   */
+  findApps?(hints: { packages: ReadonlyArray<{ package: string; client?: string | undefined; source?: string | undefined }>; names: readonly string[] }, signal: AbortSignal, onStatus?: (text: string) => void, options?: { start?: boolean }): Promise<{ device: string; installed: number; candidates: AndroidAppCandidate[] }>
+  /** An app's name and icon as last read; `live`: read it now when none was kept and the emulator is up. */
+  appInfo?(pkg: string, live?: boolean): Promise<{ label?: string | undefined; icon?: { mediaType: string; data: string } | undefined } | undefined>
 }
 
 /** Live feed of runs for other plugins (the monitor). Listener errors are ignored. */
