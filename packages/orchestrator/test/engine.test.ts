@@ -370,15 +370,17 @@ test('a run that failed as it started and nobody took up ends the step at once',
 
 test('a rerun that ends while the pipeline is still going is recorded on the step that gave up; a success makes it good', async () => {
   const maa = script('maa3', 'none', { t: fail(50) })
-  const later = script('later', 'none', { t: ok(800) })
-  const { engine, runner } = setup([maa, later])
+  const { engine, runner } = setup([maa])
+  // b waits for a 确认 this test gives only once the rerun is recorded: the pipeline is still going however slow the machine is.
   const p = pipeline({
-    nodes: [{ id: 'a', kind: 'script-task', scriptId: 'maa3', taskId: 't' }, { id: 'b', kind: 'script-task', scriptId: 'later', taskId: 't' }],
+    nodes: [{ id: 'a', kind: 'script-task', scriptId: 'maa3', taskId: 't' }, { id: 'b', kind: 'gate', text: '继续吗？' }],
     edges: [{ from: 'a', to: 'b', when: 'always' }],
   })
   const started = engine.start(p, { kind: 'manual' })
-  // The step gives up on its run; while b runs, the run is rerun and succeeds (the scenario now passes).
-  for (let i = 0; i < 100 && engine.active()[0]?.nodes['a']?.state !== 'failed'; i++) await delay(20)
+  // The step gives up on its run; while b waits, the run is rerun and succeeds (the scenario now passes).
+  const waiting = () => { const nodes = engine.active()[0]?.nodes; return nodes?.['a']?.state === 'failed' && nodes['b']?.state === 'running' }
+  for (let i = 0; i < 1500 && !waiting(); i++) await delay(20)
+  assert.ok(waiting(), 'a gave up and b is waiting')
   const first = engine.active()[0]!.nodes['a']!.runIds.at(-1)!
   writeFileSync(join(maa.dir, 't.json'), JSON.stringify({ steps: ok(50) }))
   const rerun = await runner.restart(first, '补跑')
@@ -386,6 +388,7 @@ test('a rerun that ends while the pipeline is still going is recorded on the ste
   assert.equal(ended.state, 'succeeded')
   const live = engine.recordRepair(ended)
   assert.equal(live?.state, 'running', 'recorded while the pipeline still runs')
+  engine.gate(started.id, 'b', 'continue')
   const run = await engine.finished(started.id)
   assert.equal(run.nodes['a']!.state, 'succeeded')
   assert.equal(run.nodes['a']!.repair?.runId, rerun.id)
