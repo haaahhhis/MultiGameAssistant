@@ -12,13 +12,22 @@ function when(at: number, now: number): string {
   return new Date(now).toDateString() === d.toDateString() ? time : `${d.toLocaleDateString('zh-CN', { weekday: 'short' })} ${time}`
 }
 
-/** What ticked it off, for its row. */
+/** What ticked it off, in full: the tile's tooltip. */
 function doneText(done: NonNullable<GameRoutine['done']>, now: number): string {
   const at = when(done.at, now)
   if (done.by === 'user') return `${at} 我勾的`
   if (done.by === 'agent') return `${at} agent 记的${done.detail === undefined ? '' : `：${done.detail}`}`
   if (done.by === 'task') return `${at} ${done.script ?? '脚本'}「${done.detail ?? '任务'}」运行成功`
   return `${at} ${done.script ?? '脚本'} 日志：${done.detail ?? ''}`
+}
+
+/** Everything about an item, for hovering its tile. */
+function tooltip(r: GameRoutine, now: number): string {
+  const lines = [r.name]
+  if (r.done !== undefined) lines.push(`已完成：${doneText(r.done, now)}`)
+  if (r.description !== undefined && r.description !== '') lines.push(r.description)
+  lines.push(r.links.length > 0 ? `自动勾选：${r.links.join('、')}` : '手动勾选')
+  return lines.join('\n')
 }
 
 /** What the 脚本 agent is asked when the user wants items added (it has pack_propose and game_routine). */
@@ -86,34 +95,32 @@ export function RoutinesSection({ client, game, now, onChanged, openSession }: {
           <Icon name="sparkles" />{busy === 'agent' ? '正在交给 agent…' : '让 agent 添加'}
         </button>
       </div>
-      <div className="routine-columns">
+      <div className="routine-periods">
         {columns.map(col => (
-          <div key={col.period} className="routine-col">
-            <div className="routine-col-head">
-              <span className="routine-col-title">{col.title}</span>
+          <div key={col.period} className="routine-period">
+            <div className="routine-period-head">
+              <span className="routine-period-title">{col.title}</span>
+              {col.rows.length > 0 && <span className="routine-period-count">{col.rows.filter(r => r.done !== undefined).length}/{col.rows.length}</span>}
               {col.resetsAt !== undefined && <span className="muted small" title={new Date(col.resetsAt).toLocaleString('zh-CN', { hour12: false })}>{countdown(col.resetsAt, now)}后重置</span>}
             </div>
-            {col.rows.length === 0 && (
+            {col.rows.length === 0 ? (
               <p className="muted small routine-empty">{col.period === 'daily' ? '还没有日常。' : '还没有周常。'}玩它的脚本包写了的会自动列出来；也可以点上面的「让 agent 添加」。</p>
-            )}
-            <ul className="routine-list">
-              {col.rows.map(r => (
-                <li key={r.id} className={`routine-row ${r.done !== undefined ? 'done' : ''}`}>
-                  <label className="routine-check">
-                    <input type="checkbox" aria-label={r.name} checked={r.done !== undefined} disabled={busy !== null} onChange={() => void tick(r)} />
-                    <span className="routine-text">
+            ) : (
+              <ul className="routine-grid">
+                {col.rows.map(r => (
+                  <li key={r.id} className={`routine-row ${r.done !== undefined ? 'done' : ''}`} title={tooltip(r, now)}>
+                    <label className="routine-check">
+                      <input type="checkbox" aria-label={r.name} checked={r.done !== undefined} disabled={busy !== null} onChange={() => void tick(r)} />
                       <span className="routine-name">{r.name}</span>
-                      <span className="routine-meta muted small" title={[r.description, ...r.links].filter(Boolean).join('\n')}>
-                        {r.done !== undefined ? doneText(r.done, now) : r.links.length > 0 ? `自动：${r.links[0]}${r.links.length > 1 ? ` 等 ${r.links.length} 处` : ''}` : (r.description ?? '手动勾选')}
-                      </span>
-                    </span>
-                  </label>
-                  <button className="icon-button routine-remove" title={r.from === 'own' ? '删除这一项' : '不在这里显示（脚本包、游戏包里的可以再显示回来）'} aria-label={`移除${r.name}`} disabled={busy !== null} onClick={() => void remove(r)}>
-                    <Icon name="close" />
-                  </button>
-                </li>
-              ))}
-            </ul>
+                      {r.done !== undefined ? <span className="routine-meta">{when(r.done.at, now)}</span> : r.links.length > 0 && <span className="routine-meta">自动</span>}
+                    </label>
+                    <button className="icon-button routine-remove" title={r.from === 'own' ? '删除这一项' : '不在这里显示（脚本包、游戏包里的可以再显示回来）'} aria-label={`移除${r.name}`} disabled={busy !== null} onClick={() => void remove(r)}>
+                      <Icon name="close" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         ))}
       </div>
