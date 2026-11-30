@@ -101,8 +101,17 @@ test('the game is started only when the script will not and it is not running', 
   assert.equal(started.length, 1, 'no program path: nothing to start')
 })
 
-test('MaaEnd: the chosen instance starts the game itself when it has a launch task or pre-run program ticked', async () => {
-  const pack = parseManifest(readFileSync(fileURLToPath(new URL('../../packs/packs/maaend/adg.script.yaml', import.meta.url)), 'utf8'))
+test('selfLaunch by the chosen instance: a launch task or a pre-run program ticked in an MXU instance', async () => {
+  const where = "{ where: { field: name, equals: '{instance}' } }"
+  const programs = "{ enabled: true, program: { match: 'Endfield|Hypergryph|终末地|鹰角' } }"
+  const pack = parseManifest([
+    'id: mxu', 'name: MXU', 'launch: { exe: MaaEnd.exe }',
+    'game:', '  name: 终末地', '  pc: { process: Endfield.exe }', '  selfLaunch:',
+    `    - { file: config/mxu-MaaEnd.json, path: [instances, ${where}, tasks], some: { enabled: true, taskName: { match: '^__MXU_PRETASK__Launch|^AndroidOpenGame$' } }, note: 实例里勾选了「启动游戏」 }`,
+    `    - { file: config/mxu-MaaEnd.json, path: [instances, ${where}, preActions], some: ${programs}, note: 实例的「运行前程序」会打开游戏 }`,
+    `    - { file: config/mxu-MaaEnd.json, path: [instances, ${where}, preAction], some: ${programs}, note: 实例的「运行前程序」会打开游戏 }`,
+    '',
+  ].join('\n'))
   const dir = mkdtempSync(join(tmpdir(), 'adg-maaend-'))
   mkdirSync(join(dir, 'config'))
   const write = (instances: unknown[]) => writeFileSync(join(dir, 'config', 'mxu-MaaEnd.json'), JSON.stringify({ version: '1', instances, settings: {} }))

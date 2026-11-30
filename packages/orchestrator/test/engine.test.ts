@@ -27,7 +27,7 @@ function script(id: string, input: 'adb' | 'desktop' | 'none', scenarios: Record
 const ok = (ms = 300) => [{ log: 'working' }, { sleepMs: ms }, { exit: 0 }]
 const fail = (ms = 100) => [{ log: 'boom' }, { sleepMs: ms }, { exit: 2 }]
 
-function setup(scripts: ReturnType<typeof script>[]) {
+function setup(scripts: ReturnType<typeof script>[], options: { prepare?: () => Promise<{ address: string; label: string }> } = {}) {
   const byId = new Map(scripts.map(s => [s.id, s]))
   const library = {
     get: (id: string) => {
@@ -40,7 +40,7 @@ function setup(scripts: ReturnType<typeof script>[]) {
   const runner = new Runner({
     library,
     dataDir: mkdtempSync(join(tmpdir(), 'adg-orch-data-')),
-    emulators: () => ({ prepare: async () => ({ address: '127.0.0.1:16384', label: 'MuMu 0' }), expectedAddress: async () => '127.0.0.1:16384' }),
+    emulators: () => ({ prepare: options.prepare ?? (async () => ({ address: '127.0.0.1:16384', label: 'MuMu 0' })), expectedAddress: async () => '127.0.0.1:16384' }),
     onState: () => {},
     onLog: () => {},
     command: (_exe, args) => ({ file: process.execPath, args: [CLI, ...args] }),
@@ -329,6 +329,68 @@ test('a retried node holds back what follows until the retry ends', async () => 
   assert.equal(run.nodes['a']!.runIds.length, 2)
   const second = runner.get(run.nodes['a']!.runIds[1]!)
   assert.ok(run.nodes['b']!.startedAt! >= second.endedAt!, `b started ${second.endedAt! - run.nodes['b']!.startedAt!} ms before the retry ended`)
+  engine.dispose()
+})
+
+test('a run that failed as it started, held for its incident and rerun, is followed: the step succeeds with the rerun (11-30 MAA)', async () => {
+  const maa = script('maa1', 'adb', { t: ok(200) })
+  // As on 11-30: the first start fails before the script runs (the game could not be started over ADB).
+  let prepared = 0
+  const { engine, runner } = setup([maa], { prepare: async () => {
+    if (++prepared === 1) throw new Error("启动 com.hypergryph.arknights 失败：连不上模拟器 127.0.0.1:16384（adb.exe: device '127.0.0.1:16384' not found）")
+    return { address: '127.0.0.1:16384', label: 'MuMu 0' }
+  } })
+  // Like the monitor: an error holds the run while it is handled; the handling reruns it.
+  const off = runner.watch({ state: run => {
+    if (run.state !== 'failed' || run.retryOf !== undefined) return
+    const release = runner.hold(run.id)
+    setTimeout(() => { void runner.restart(run.id, '处理后重跑').finally(release) }, 200)
+  } })
+  const p = pipeline({
+    nodes: [{ id: 'a', kind: 'script-task', scriptId: 'maa1', taskId: 't' }, { id: 'b', kind: 'notify', text: '下一步' }],
+    edges: [{ from: 'a', to: 'b', when: 'always' }],
+  })
+  const run = await engine.finished(engine.start(p, { kind: 'manual' }).id)
+  off()
+  assert.equal(run.nodes['a']!.state, 'succeeded', run.nodes['a']!.detail)
+  assert.equal(run.nodes['a']!.runIds.length, 2, 'the failed start and its rerun')
+  assert.equal(run.state, 'succeeded')
+  assert.ok(run.nodes['b']!.startedAt! >= runner.get(run.nodes['a']!.runIds[1]!).endedAt!, 'b waited for the rerun')
+  engine.dispose()
+})
+
+test('a run that failed as it started and nobody took up ends the step at once', async () => {
+  const maa = script('maa2', 'adb', { t: ok(200) })
+  const { engine } = setup([maa], { prepare: async () => { throw new Error('没有模拟器') } })
+  const run = await engine.finished(engine.start(pipeline({ nodes: [{ id: 'a', kind: 'script-task', scriptId: 'maa2', taskId: 't' }] }), { kind: 'manual' }).id)
+  assert.equal(run.nodes['a']!.state, 'failed')
+  assert.match(run.nodes['a']!.detail ?? '', /没有模拟器/)
+  engine.dispose()
+})
+
+test('a rerun that ends while the pipeline is still going is recorded on the step that gave up; a success makes it good', async () => {
+  const maa = script('maa3', 'none', { t: fail(50) })
+  const later = script('later', 'none', { t: ok(800) })
+  const { engine, runner } = setup([maa, later])
+  const p = pipeline({
+    nodes: [{ id: 'a', kind: 'script-task', scriptId: 'maa3', taskId: 't' }, { id: 'b', kind: 'script-task', scriptId: 'later', taskId: 't' }],
+    edges: [{ from: 'a', to: 'b', when: 'always' }],
+  })
+  const started = engine.start(p, { kind: 'manual' })
+  // The step gives up on its run; while b runs, the run is rerun and succeeds (the scenario now passes).
+  for (let i = 0; i < 100 && engine.active()[0]?.nodes['a']?.state !== 'failed'; i++) await delay(20)
+  const first = engine.active()[0]!.nodes['a']!.runIds.at(-1)!
+  writeFileSync(join(maa.dir, 't.json'), JSON.stringify({ steps: ok(50) }))
+  const rerun = await runner.restart(first, '补跑')
+  const ended = await runner.finished(rerun.id)
+  assert.equal(ended.state, 'succeeded')
+  const live = engine.recordRepair(ended)
+  assert.equal(live?.state, 'running', 'recorded while the pipeline still runs')
+  const run = await engine.finished(started.id)
+  assert.equal(run.nodes['a']!.state, 'succeeded')
+  assert.equal(run.nodes['a']!.repair?.runId, rerun.id)
+  assert.deepEqual(run.nodes['a']!.runIds, [first, rerun.id])
+  assert.equal(run.state, 'succeeded', 'the pipeline no longer counts MAA as failed')
   engine.dispose()
 })
 

@@ -146,6 +146,7 @@ export class AdgEmulators extends Service {
   async prepare(options: { prefer?: string | undefined; index?: number | undefined; signal: AbortSignal; onStatus: (text: string) => void }): Promise<{ address: string; label: string; managed: boolean }> {
     await this.ready
     if (this.settings.manualAddress !== undefined && options.index === undefined) {
+      await this.connectQuietly(this.settings.manualAddress, options.onStatus)
       return { address: this.settings.manualAddress, label: '手动配置的 ADB 地址', managed: false }
     }
     const mumu = await this.manager()
@@ -156,7 +157,20 @@ export class AdgEmulators extends Service {
       throw new Error(`MuMu 实例 ${index} 没有运行，且已关闭「任务需要时自动启动」`)
     }
     const ready = await mumu.ensureReady(index, { timeoutMs: this.settings.bootTimeoutSeconds * 1000, signal: options.signal, onStatus: options.onStatus })
-    return { address: await mumu.adbAddress(index), label: `MuMu ${ready.index}（${ready.name}）`, managed: true }
+    const address = await mumu.adbAddress(index)
+    // Booted is not connected: our adb needs `adb connect` to this address once (on 11-30 the game start failed with
+    // "device not found" right after MuMu came up, while MAA, connecting by itself, worked).
+    await this.connectQuietly(address, options.onStatus)
+    return { address, label: `MuMu ${ready.index}（${ready.name}）`, managed: true }
+  }
+
+  /** `connect`, saying so instead of failing: the script may still connect by itself. */
+  private async connectQuietly(address: string, onStatus: (text: string) => void): Promise<void> {
+    try {
+      await this.connect(await this.adb(), address)
+    } catch (error) {
+      onStatus(`本应用的 adb 没有连上 ${address}（${error instanceof Error ? error.message : String(error)}），脚本可能会自己连接`)
+    }
   }
 
   /** The address `prepare` would return, without starting anything (the runner locks it first). */
@@ -217,9 +231,13 @@ export class AdgEmulators extends Service {
    */
   async launchApp(address: string, pkg: string): Promise<void> {
     await this.ready
-    const result = await this.exec(await this.adb(), ['-s', address, 'shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], { timeoutMs: 30_000 })
+    const adb = await this.adb()
+    await this.connect(adb, address)
+    const result = await this.exec(adb, ['-s', address, 'shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], { timeoutMs: 30_000 })
     if (result === undefined) throw new Error('找不到 adb，无法启动游戏')
     const output = `${result.stdout}${result.stderr}`
+    const last = output.trim().split('\n').pop() ?? ''
+    if (/device .*not found|device offline|no devices|unauthorized/i.test(output)) throw new Error(`启动 ${pkg} 失败：连不上模拟器 ${address}（${last}）`)
     if (/No activities found|monkey aborted|not found/i.test(output) || !/Events injected/i.test(output)) {
       throw new Error(`启动 ${pkg} 失败：模拟器里可能没有装这个游戏（${output.trim().split('\n').pop() ?? ''}）`)
     }

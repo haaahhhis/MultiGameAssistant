@@ -241,6 +241,23 @@ export interface AndroidCheck {
   readonly note?: string
 }
 
+/**
+ * What a rewritten pack lost of the one it replaces that the platform acts
+ * on: the 日常 / 周常 the game page ticks off (routines), and that the script
+ * starts the game itself (without it the platform starts it too, first).
+ */
+export function rewriteIssues(previous: ScriptManifest | undefined, manifest: ScriptManifest, text: string): string[] {
+  const issues: string[] = []
+  const lost = (previous?.routines ?? []).filter(r => !manifest.routines.some(n => n.id === r.id))
+  if (lost.length > 0) issues.push(`原来的脚本包有日常周常（routines）：${lost.map(r => `${r.name}（${r.id}）`).join('、')}，新的里没有。游戏页靠它们自动勾选，照原样保留（log 换成运行日志里真实的原文更好）`)
+  const selfLaunch = previous?.game?.selfLaunch
+  // Written out as never on purpose is a decision, not a loss.
+  if (selfLaunch !== undefined && selfLaunch !== 'never' && (manifest.game?.selfLaunch ?? 'never') === 'never' && !/^\s*selfLaunch\s*:/m.test(text)) {
+    issues.push(`原来的脚本包写着脚本自己会启动游戏（game.selfLaunch: ${typeof selfLaunch === 'string' ? selfLaunch : JSON.stringify(selfLaunch)}），新的里没有了：平台会在脚本之前再启动一次游戏。照原样保留 game 一节；确实要平台来启动时明写 selfLaunch: never，并在 summary 里说明依据`)
+  }
+  return issues
+}
+
 /** What the agent does next about the package, after pack_propose. */
 export function androidNext(manifest: ScriptManifest, check: AndroidCheck | undefined): string {
   if (check === undefined) return ''
@@ -415,11 +432,10 @@ function analyzerTools(deps: ToolDeps): ToolDefinition[] {
         if (strays.length > 0) issues.push(`这些不是脚本包的字段，保存时会被丢掉：${strays.join('、')}（常见问题写在 guide.troubleshooting 下；日常周常的日志写 routines[].log）`)
         // Log patterns that parse but cannot be meant (every line an error, no line a 日常).
         issues.push(...patternIssues(manifest))
-        // The game page's 日常 / 周常 are ticked off by the pack's routines: a rewrite keeps them.
+        // A rewrite keeps what the old pack said that the platform acts on.
         let previous
         try { previous = deps.library.pack(a.pack_id)?.manifest } catch { previous = undefined }
-        const lost = (previous?.routines ?? []).filter(r => !manifest.routines.some(n => n.id === r.id))
-        if (lost.length > 0) issues.push(`原来的脚本包有日常周常（routines）：${lost.map(r => `${r.name}（${r.id}）`).join('、')}，新的里没有。游戏页靠它们自动勾选，照原样保留（log 换成运行日志里真实的原文更好）`)
+        issues.push(...rewriteIssues(previous, manifest, a.manifest))
         // A script with MCP servers gets a pack that says how to use them (or why not).
         const dir = deps.library.get(a.script_id).dir
         if (manifest.mcp === undefined && dir !== undefined && (await discoverMcp(dir)).some(e => e.disabled !== true)) {

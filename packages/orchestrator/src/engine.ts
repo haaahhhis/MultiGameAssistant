@@ -308,9 +308,10 @@ export class Engine {
       case 'script-task': {
         // Stopping the pipeline stops the run also while it is still starting (emulator, game): the run has no id here yet.
         let current: RunInfo = await this.#deps.runner.start(node.scriptId, node.taskId, node.params, { profile: node.profile, signal })
-        // A run that failed as it started never ran. A restart that has failed already by the time it is reached may
-        // have been restarted in turn (R1 → R2 failed → R3 succeeded): the chain is followed to its end either way.
-        if (current.endedAt !== undefined && current.state === 'failed') {
+        // A run that failed as it started never ran — unless its problem is being handled (the monitor holds it, e.g. the
+        // game could not be started over ADB): then, like a restart that has failed already by the time it is reached and
+        // may have been restarted in turn (R1 → R2 failed → R3 succeeded), the chain is followed to its end.
+        if (current.endedAt !== undefined && current.state === 'failed' && this.#deps.runner.held?.(current.id) !== true) {
           this.#addRun(active, node.id, current)
           return { ok: false, detail: current.outcome ?? '没有启动' }
         }
@@ -374,6 +375,23 @@ export class Engine {
         if (answer === 'continue') return { ok: true, detail: '已确认继续' }
         return { ok: false, detail: answer === 'stop' ? '你选择了停止' : '流水线已取消', stopPipeline: answer === 'stop' }
       }
+    }
+  }
+
+  /**
+   * A rerun of a step's run that ended while the pipeline is still going,
+   * after the step had already given up on it (failed): recorded on that
+   * step, as `Pipelines.recordRepair` does for a pipeline run that ended.
+   * @returns the updated run, or undefined when no running pipeline's failed step ends with `retryOf`.
+   */
+  recordRepair(repair: RunInfo): PipelineRun | undefined {
+    if (!repair.retryOf || repair.endedAt === undefined || (repair.state !== 'succeeded' && repair.state !== 'cancelled' && repair.state !== 'failed')) return
+    for (const active of this.#active.values()) {
+      const entry = Object.entries(active.run.nodes).find(([, node]) => node.state === 'failed' && node.runIds.at(-1) === repair.retryOf)
+      if (entry === undefined) continue
+      const [key, node] = entry
+      this.#set(active, key, repairedNode(node, repair))
+      return structuredClone(active.run)
     }
   }
 
@@ -502,6 +520,18 @@ export class Engine {
   #emit(active: Active): void {
     if (active.cancelKind === 'user' && active.finishing !== true && active.run.state === 'running') active.run.stopping = this.#stoppingText(active)
     this.#deps.onRun(structuredClone(active.run))
+  }
+}
+
+/**
+ * A failed step once a rerun of its last run has ended: the rerun is one of
+ * its runs, and when it succeeded the step's work is done after all.
+ */
+export function repairedNode(node: NodeRun, repair: RunInfo): NodeRun {
+  const state = repair.state as 'succeeded' | 'failed' | 'cancelled'
+  return {
+    ...node, runIds: [...node.runIds, repair.id], repair: { runId: repair.id, state, at: repair.endedAt! },
+    ...(state === 'succeeded' ? { state: 'succeeded', detail: `重新运行后成功（${repair.id}）` } : {}),
   }
 }
 

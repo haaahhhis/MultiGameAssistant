@@ -4,7 +4,7 @@
  */
 import { isMarker, Pipeline, type PipelineCheck, type PipelineRun, type PipelineSummary, type PipelineTrigger, type RunInfo } from '@adg/protocol'
 import { checkPipeline, type CheckLibrary } from './check.ts'
-import type { Engine } from './engine.ts'
+import { repairedNode, type Engine } from './engine.ts'
 import type { PipelineStore } from './store.ts'
 
 export class Pipelines {
@@ -40,14 +40,21 @@ export class Pipelines {
 
   recordRepair(repair: RunInfo): PipelineRun | undefined {
     if (!repair.retryOf || repair.endedAt === undefined || (repair.state !== 'succeeded' && repair.state !== 'cancelled' && repair.state !== 'failed')) return
+    // Still going (the step gave up and the pipeline went on): the engine has that run, and reports the change itself.
+    const live = this.#engine.recordRepair(repair)
+    if (live !== undefined) return live
     for (const original of this.#runs) {
       if (original.state === 'running') continue
       const entry = Object.entries(original.nodes).find(([, node]) => node.state === 'failed' && node.runIds.at(-1) === repair.retryOf)
       if (!entry) continue
       const [key, node] = entry
-      const updated: PipelineRun = { ...original, nodes: { ...original.nodes, [key]: {
-        ...node, runIds: [...node.runIds, repair.id], repair: { runId: repair.id, state: repair.state, at: repair.endedAt },
-      } } }
+      const nodes = { ...original.nodes, [key]: repairedNode(node, repair) }
+      // Its last failure made good: the run as a whole succeeded after all.
+      const settled = original.state === 'failed' && !Object.values(nodes).some(n => n.state === 'failed')
+      const updated: PipelineRun = {
+        ...original, nodes,
+        ...(settled ? { state: 'succeeded', outcome: `${original.outcome ?? ''}；${repair.scriptName} 重新运行后成功` } : {}),
+      }
       this.recordRun(updated)
       this.#changed()
       return updated

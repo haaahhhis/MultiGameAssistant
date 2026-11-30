@@ -25,10 +25,9 @@ launch:
   exe: MaaEnd.exe
   settings:
     exe: MaaEnd.exe
-# The game: started before a run when it is not running yet, unless the
-# instance the run uses starts it itself: a ticked MXU pretask
-# (__MXU_PRETASK__LaunchGamePC / LaunchGamePlayCover / LaunchCloudWeb), a
-# ticked AndroidOpenGame task, or a 「运行前程序」 that opens the game.
+# The game: started before a run when it is not running yet. MaaEnd's own
+# AndroidOpenGame / OpenGame tasks, when an instance has them, then find it
+# already open, so the two never fight.
 game:
   name: 终末地
   android:
@@ -36,19 +35,7 @@ game:
   pc:
     process: Endfield.exe
     keywords: [Endfield, 终末地, Hypergryph, 鹰角]
-  selfLaunch:
-    - file: config/mxu-MaaEnd.json
-      path: [instances, { where: { field: name, equals: '{instance}' } }, tasks]
-      some: { enabled: true, taskName: { match: '^__MXU_PRETASK__Launch|^AndroidOpenGame$' } }
-      note: 实例里勾选了「启动游戏」
-    - file: config/mxu-MaaEnd.json
-      path: [instances, { where: { field: name, equals: '{instance}' } }, preActions]
-      some: { enabled: true, program: { match: 'Endfield|Hypergryph|终末地|鹰角' } }
-      note: 实例的「运行前程序」会打开游戏
-    - file: config/mxu-MaaEnd.json
-      path: [instances, { where: { field: name, equals: '{instance}' } }, preAction]
-      some: { enabled: true, program: { match: 'Endfield|Hypergryph|终末地|鹰角' } }
-      note: 实例的「运行前程序」会打开游戏
+  selfLaunch: never
   startupSeconds: 40
 tasks:
   # Whether a run holds the mouse depends on the instance's controller, hence two tasks;

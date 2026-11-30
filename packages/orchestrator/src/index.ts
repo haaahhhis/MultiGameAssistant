@@ -123,6 +123,8 @@ export class AdgOrchestrator extends Service {
         const history = pipelines.recordRepair(run)
         if (history) {
           ctx.get('adgGateway')?.broadcast('pipelines/run', history)
+          // Still going: its summary (sent when it ends) says how the step came out.
+          if (history.state === 'running') return
           return ctx.get('adgNotify')?.update(`pipeline:${history.id}:summary`, { done: `${run.scriptName} 补偿${run.state === 'succeeded' ? '成功' : '未成功'}（${run.id}）` })
         }
       }).catch(error => log.warn(String(error)))

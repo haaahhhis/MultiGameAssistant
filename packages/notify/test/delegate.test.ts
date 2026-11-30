@@ -79,3 +79,16 @@ test('the asker can let the doer make some lasting changes itself; other kinds w
   assert.match(tool.description, /由接手的 agent 决定/)
   fake.release()
 })
+
+test('an agent cannot hand work to itself: its own work it does, or gives a sub-agent (11-30: 助手 → 助手)', async () => {
+  const fake = fakeConversations()
+  const agents = [{ id: 'main', name: '助手' }, ...AGENTS]
+  const tool = delegateTool({ agents: () => agents, conversations: () => fake.conversations, agentOf: sessionId => (sessionId === 'scripts-1' ? AGENTS[1] : sessionId === 'main-1' ? agents[0] : undefined) })
+  await assert.rejects(tool.execute({ agent: '助手', task: '写一个文件', done_when: '写好' }, exec('main-1', 'c1')), /不能交给自己.*subagent/)
+  await assert.rejects(tool.execute({ agent: 'scripts', task: '查脚本', done_when: '查完' }, exec('scripts-1', 'c2')), /不能交给自己（你就是「脚本」）/)
+  await assert.rejects(tool.execute({ agent: '助手', task: 'x', done_when: 'y' }, exec('unknown', 'c3')), /不能交给自己/, 'a conversation of no role is 助手\'s')
+  assert.equal(fake.handed.length, 0)
+  await tool.execute({ agent: '助手', task: '帮我看看', done_when: '看完' }, exec('scripts-1', 'c4'))
+  assert.equal(fake.handed[0]!.relay, true, 'to another role it goes as before')
+  fake.release()
+})

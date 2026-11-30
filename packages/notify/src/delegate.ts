@@ -112,9 +112,12 @@ export function delegateTool(deps: DelegateDeps): ToolDefinition {
       if (agent === undefined) throw new Error(`没有叫「${wanted}」的 agent。可以交给：${agents.map(a => a.name).join('、') || '（没有）'}`)
       const conversations = deps.conversations()
       if (conversations === undefined) throw new Error('agent 服务还没有准备好')
+      // Its own work an agent does itself, or gives a sub-agent: agent_delegate is between roles.
+      if (agent.id === caller?.id || (caller === undefined && agent.name === DELEGATOR)) {
+        throw new Error(`不能交给自己（你就是「${agent.name}」）：自己这块的事自己做，要分出去并行做就开子 agent（subagent）；agent_delegate 只用来交给别的角色`)
+      }
       if ((out.get(parent) ?? 0) >= MAX_OUT) throw new Error(`这个对话已经有 ${MAX_OUT} 件事在别的 agent 那里，等其中一件回来再交`)
-      const self = agent.id === caller?.id
-      const refusal = self ? undefined : conversations.handOffRefusal?.(parent, agent.id, caller?.id ?? '', agent.name)
+      const refusal = conversations.handOffRefusal?.(parent, agent.id, caller?.id ?? '', agent.name)
       if (refusal !== undefined) throw new Error(refusal)
       out.set(parent, (out.get(parent) ?? 0) + 1)
       const line = task.split('\n').find(l => l.trim() !== '')!.trim()
@@ -127,7 +130,7 @@ export function delegateTool(deps: DelegateDeps): ToolDefinition {
         ...(expecting ? { expecting } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
         from: { sessionId: parent, callId, asker: by, ...(caller === undefined ? {} : { agent: caller.id }) },
-        relay: !self,
+        relay: true,
         ...(relayed === undefined ? {} : { relayed }),
       }).catch(() => {}).finally(() => settle(parent))
       return { agent: agent.name, id: callId } as never

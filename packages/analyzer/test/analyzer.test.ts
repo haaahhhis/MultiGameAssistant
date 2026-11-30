@@ -227,3 +227,19 @@ test('after pack_propose the agent is told what is missing of the game in the em
   assert.match(androidNext(without, { note: '没查模拟器里的游戏（模拟器没有运行）；模拟器开着时用 emulator_apps 查' }), /game\.android\.package 没写：没查模拟器里的游戏（模拟器没有运行）/)
   assert.equal(androidNext(withPkg, { device: 'MuMu 0', candidates: two.candidates, script_has: 'com.hypergryph.arknights' }), '')
 })
+
+test('a rewritten pack keeps its routines and that the script starts the game itself (11-30: MAA lost selfLaunch: always)', async () => {
+  const { rewriteIssues } = await import('../src/index.ts')
+  const { parseManifest } = await import('@adg/pack-schema')
+  const yaml = (game: string) => `id: maa\nname: MAA\nlaunch: { exe: MAA.exe }\n${game}tasks:\n  - { id: daily, title: 日常, resources: { input: adb } }\n`
+  const before = parseManifest(yaml('game:\n  name: 明日方舟\n  selfLaunch: always\n'))
+  const dropped = yaml('')
+  assert.match(rewriteIssues(before, parseManifest(dropped), dropped).join('\n'), /selfLaunch: always.*新的里没有了/)
+  const noKey = yaml('game:\n  name: 明日方舟\n  android: { package: com.hypergryph.arknights }\n')
+  assert.equal(rewriteIssues(before, parseManifest(noKey), noKey).length, 1, 'a game section without it loses it too')
+  const kept = yaml('game:\n  name: 明日方舟\n  selfLaunch: always\n')
+  assert.deepEqual(rewriteIssues(before, parseManifest(kept), kept), [])
+  const decided = yaml('game:\n  name: 明日方舟\n  selfLaunch: never\n')
+  assert.deepEqual(rewriteIssues(before, parseManifest(decided), decided), [], 'written out as never: a decision')
+  assert.deepEqual(rewriteIssues(undefined, parseManifest(dropped), dropped), [], 'a new pack')
+})
