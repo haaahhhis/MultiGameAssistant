@@ -288,6 +288,19 @@ test('notices are part of 助手\'s conversation: kept for the app, told to 助�
   assert.equal((saved.at(-1) as { told?: boolean }[]).every(n => n.told === true), true)
 })
 
+test('a notice for another agent (游戏助手\'s daily report) is kept with it and told to it, not to 助手', async () => {
+  const { notify } = setup()
+  notify.registerChannel(fakeChannel().channel)
+  await notify.send(notice('inc-1'))
+  await notify.send({ id: 'report', scope: 'games', agent: 'games', title: '日报', text: '今天没有活动结束', severity: 'info' })
+  assert.deepEqual(notify.notices().map(n => [n.id, n.agent]), [['inc-1', undefined], ['report', 'games']])
+  assert.deepEqual(notify.untold().map(n => n.id), ['inc-1'], '助手 is told only of its own')
+  assert.deepEqual(notify.untold('games').map(n => n.id), ['report'])
+  notify.markTold(['report'], 'games')
+  assert.deepEqual(notify.untold('games'), [])
+  assert.deepEqual(notify.untold().map(n => n.id), ['inc-1'], 'telling 游戏助手 tells 助手 nothing')
+})
+
 test('notice_act: 助手 picks a notice\'s action for the person who answered it in words', async () => {
   const { notify } = setup()
   const chat = fakeChannel()

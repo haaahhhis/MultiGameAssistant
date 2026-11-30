@@ -52,6 +52,8 @@ export interface Notice {
   /** PNG shown with the notice. */
   readonly image?: Buffer
   readonly actions?: readonly NoticeAction[]
+  /** The agent whose conversation shows it and is told of it; absent: 助手's. */
+  readonly agent?: string
 }
 
 export interface NoticePatch {
@@ -148,8 +150,7 @@ export interface Conversations {
   askRefusal?(sessionId: string): string | undefined
   /** The hand-offs under way, for saying something in one. */
   readonly desk?: HandOffDesk
-  /** `voice`: what the task answers goes to the user as it is (the daily report), so it is written in the agent's reply style. */
-  prepareTask?(role: string, title: string, focus?: { scripts?: string[]; games?: string[] }, options?: { voice?: boolean }): Promise<PreparedTask>
+  prepareTask?(role: string, title: string, focus?: { scripts?: string[]; games?: string[] }): Promise<PreparedTask>
   /** When the session last changed (epoch ms). */
   lastActive?(sessionId: string): Promise<number | undefined>
 }
@@ -280,17 +281,17 @@ export class Notify {
     return this.#history.map(shown)
   }
 
-  /** Notices of the last day 助手 has not been told about yet (the latest few), oldest first. */
-  untold(): ChatNotice[] {
+  /** Notices of the last day an agent (助手: `main`) has not been told about yet (the latest few), oldest first. */
+  untold(agent = 'main'): ChatNotice[] {
     const since = this.#now() - REPLY_WINDOW_MS
-    return this.#history.filter(n => n.told !== true && n.at >= since).slice(-TELL_AT_MOST).map(shown)
+    return this.#history.filter(n => n.told !== true && n.at >= since && (n.agent ?? 'main') === agent).slice(-TELL_AT_MOST).map(shown)
   }
 
-  /** 助手 has been told about these (and so no longer needs the older ones). */
-  markTold(ids: readonly string[]): void {
+  /** The agent has been told about these (and so no longer needs its older ones). */
+  markTold(ids: readonly string[], agent = 'main'): void {
     const last = Math.max(-1, ...ids.map(id => this.#history.findIndex(n => n.id === id)))
     if (last < 0) return
-    this.#history = this.#history.map((n, i) => (i <= last && n.told !== true ? { ...n, told: true } : n))
+    this.#history = this.#history.map((n, i) => (i <= last && n.told !== true && (n.agent ?? 'main') === agent ? { ...n, told: true } : n))
     this.#saveHistory()
   }
 
@@ -337,6 +338,7 @@ export class Notify {
       actions: (notice.actions ?? []).map(a => ({ id: a.id, label: a.label, ...(a.style === undefined ? {} : { style: a.style }) })),
       channels: reached,
       ...(notice.image === undefined ? {} : { image: true }),
+      ...(notice.agent === undefined ? {} : { agent: notice.agent }),
     }
     this.#history = [...this.#history.filter(n => n.id !== notice.id), item].slice(-KEEP_HISTORY)
     this.#saveHistory()

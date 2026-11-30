@@ -1,10 +1,11 @@
 /**
  * What the app told the person through the chat apps (`notify/notices`: an
  * incident, a pipeline's message or question, the daily report, 「脚本包要不要
- * 跟着改」) is part of 助手's conversation: shown there, between its turns,
- * with the same buttons; what was picked anywhere shows under it.
+ * 跟着改」) is part of an agent's conversation — 助手's, or the one it names
+ * (游戏助手's daily report): shown there, between its turns, with the same
+ * buttons; what was picked anywhere shows under it.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AdgClient, ChatItem } from '@adg/client-core'
 import type { ChatNotice } from '@adg/protocol'
 import { useStore } from '../../hooks.ts'
@@ -14,8 +15,12 @@ import { Icon } from '../../components/Icons.tsx'
 /** A notice, placed in the conversation. */
 export type SentItem = { readonly kind: 'sent'; readonly id: string; readonly notice: ChatNotice }
 
-/** The notices, oldest first, kept current; none when `enabled` is false (not 助手's conversation). */
-export function useSentNotices(client: AdgClient, enabled: boolean): readonly ChatNotice[] | null {
+/**
+ * The notices for one agent's conversation (its `agent`; none named: 助手's), oldest first, kept
+ * current; none when `agent` is undefined (not an agent's one conversation).
+ */
+export function useSentNotices(client: AdgClient, agent: string | undefined): readonly ChatNotice[] | null {
+  const enabled = agent !== undefined
   const status = useStore(client.connection.status)
   const capabilities = useStore(client.capabilities)
   // null until the first list came back (or failed).
@@ -35,7 +40,8 @@ export function useSentNotices(client: AdgClient, enabled: boolean): readonly Ch
       return at < 0 ? [...list, item] : list.map(n => (n.id === item.id ? item : n))
     }))
   }, [client, on])
-  return on ? items : NONE
+  const mine = useMemo(() => (items === null ? null : items.filter(n => (n.agent ?? 'main') === agent)), [items, agent])
+  return on ? mine : NONE
 }
 
 const NONE: readonly ChatNotice[] = []

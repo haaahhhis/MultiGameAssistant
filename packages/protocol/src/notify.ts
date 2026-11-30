@@ -104,6 +104,8 @@ export const ChatNotice = z.object({
   channels: z.array(z.string()),
   /** It came with a picture (a screenshot), sent to the chat apps only. */
   image: z.boolean().optional(),
+  /** The agent whose conversation shows it and is told of it (the daily report: `games`); absent: 助手's (`main`). */
+  agent: z.string().optional(),
   /** Its buttons no longer apply (dealt with, or over): what came of it. */
   done: z.string().optional(),
   /** Someone picked one of its actions: who, which, what came of it. */

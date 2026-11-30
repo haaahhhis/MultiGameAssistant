@@ -131,9 +131,12 @@ export class AdgNotify extends Service {
         const decision = await next()
         if (decision.kind !== 'enter' || payload.step !== 1 || payload.signal.aborted) return decision
         try {
-          const items = notify.untold()
-          if (items.length === 0 || payload.agent.session.id !== await gateway.home(MAIN)) return decision
-          notify.markTold(items.map(n => n.id))
+          // Each agent is told in its one conversation of the notices shown there (助手's, or e.g. 游戏助手's daily report).
+          const home = gateway.homes.agentOf(payload.agent.session.id)
+          if (home === undefined) return decision
+          const items = notify.untold(home)
+          if (items.length === 0) return decision
+          notify.markTold(items.map(n => n.id), home)
           return { ...decision, messages: [...decision.messages, noticesMessage(noticesNote(items, timeZone))] }
         } catch (error) {
           log.warn(`notices note for ${payload.agent.session.id}: ${error instanceof Error ? error.message : String(error)}`)

@@ -25,7 +25,6 @@ import { readNoticeArticle } from './read-notice.ts'
 import { ExeIcons } from '@adg/protocol/node'
 import { DailyReport, localDay, realClock, type Clock } from './daily.ts'
 import { buildReport, recentDigest, type ReportGame } from './report.ts'
-import { wallClock } from './time.ts'
 import { readHoyo, readPools, readSmw, readSra, readSteam, steamNewsSource, type Fetch, type SiteEvent, type SitePool, type SiteVersion } from './sources.ts'
 import { matchScripts } from './script-match.ts'
 import { followedId, followedManifest, givesPools, poolSources, SRA_GAMES } from './sra-games.ts'
@@ -1617,29 +1616,27 @@ export class AdgGameIntel extends Service {
   }
 
   /**
-   * The agent's summary of the recent events (just started, ending soon,
-   * starting soon), in a session of its own. @returns undefined when the
-   * setting is off, nothing is recent, or the agent cannot (the plain list goes out).
+   * 游戏助手's summary of the recent events (just started, ending soon,
+   * starting soon): one model call as 游戏助手 — its role, memory, reply
+   * style and model — outside any conversation, so no session is left and
+   * nothing comes back into 游戏助手's conversation to be summarized again
+   * (gateway writeAs). @returns undefined when the setting is off, nothing
+   * is recent, or it cannot be written (the plain list goes out).
    */
   private async summarize(): Promise<string | undefined> {
     const settings = this.calendar.settings.report
-    const sessions = this.ctx.get('sessionController')
-    if (!settings.ai || sessions === undefined) return undefined
-    const now = this.clock.now()
-    const digest = recentDigest(this.reportGames(), this.calendar.list(), settings, now)
+    const gateway = this.ctx.get('adgGateway')
+    if (!settings.ai || gateway === undefined) return undefined
+    const digest = recentDigest(this.reportGames(), this.calendar.list(), settings, this.clock.now())
     if (digest === undefined) return undefined
-    const local = wallClock(now, Intl.DateTimeFormat().resolvedOptions().timeZone)
-    const conversations = sessionConversations(sessions, () => this.ctx.get('adgGateway')?.workspaceDir(), undefined, () => this.ctx.get('adgGateway'))
+    const prompt = [
+      '把下面这些近期的游戏活动写成今天发到飞书的日报正文。只根据给出的内容写。',
+      '要求：中文，按游戏分段（段首用【游戏名】），每个游戏一两句；先说日常、周常还差哪几项、什么时候重置（都做完了一句带过；周常快重置还没做完要提醒），再说快结束且没做完的活动（写清剩几天、还差什么），最后说刚开始和即将开始的；用户已做完的不用提醒；不用 Markdown 标题、加粗或表格；整篇不超过 12 行。语气、称呼和自称按你的「回复风格」来（没有设定就平实地写）：可以用一句符合风格的话开头，内容照上面的要求，不要客套的结束语。',
+      '',
+      digest,
+    ].join('\n')
     try {
-      // Sent as it is: written in 游戏's reply style (the gateway gives the task its persona).
-      const work = await conversations.prepareTask(GAME_ROLE.id, `日报：${local.month}月${local.day}日`, undefined, { voice: true })
-      const prompt = [
-        '把下面这些近期的游戏活动写成今天发到飞书的日报正文。只根据给出的内容写，不调用工具，不提问。',
-        '要求：中文，按游戏分段（段首用【游戏名】），每个游戏一两句；先说日常、周常还差哪几项、什么时候重置（都做完了一句带过；周常快重置还没做完要提醒），再说快结束且没做完的活动（写清剩几天、还差什么），最后说刚开始和即将开始的；用户已做完的不用提醒；不用 Markdown 标题、加粗或表格；整篇不超过 12 行。语气、称呼和自称按你的「回复风格」来（没有设定就平实地写）：可以用一句符合风格的话开头，内容照上面的要求，不要客套的结束语。',
-        '',
-        digest,
-      ].join('\n')
-      const answer = (await work.run(taskMessage('定时', `日报：${local.month}月${local.day}日`, prompt), AbortSignal.timeout(SUMMARY_TIMEOUT_MS))).trim()
+      const answer = await gateway.writeAs(GAME_ROLE.id, prompt, AbortSignal.timeout(SUMMARY_TIMEOUT_MS))
       return answer.length === 0 ? undefined : answer
     } catch (error) {
       this.log.warn(`daily report: the agent summary failed, sending the plain list: ${error instanceof Error ? error.message : String(error)}`)
@@ -1655,7 +1652,8 @@ export class AdgGameIntel extends Service {
     let channels: string[] = []
     let result: string
     try {
-      channels = await this.ctx.adgNotify.notify.send({ id: `games-report:${day}:${this.clock.now()}`, scope: 'games', title, text, severity: 'info' })
+      // Shown as a card in 游戏助手's conversation (the notices of the others are in MultiGameAssistant's).
+      channels = await this.ctx.adgNotify.notify.send({ id: `games-report:${day}:${this.clock.now()}`, scope: 'games', agent: GAME_ROLE.id, title, text, severity: 'info' })
       result = channels.length === 0 ? '没有发出去：还没有设置好的聊天渠道' : `已发到${channels.join('、')}`
     } catch (error) {
       result = `发送失败：${error instanceof Error ? error.message : String(error)}`

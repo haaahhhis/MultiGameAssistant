@@ -58,9 +58,10 @@ export function ChatView({ client, session, state, readOnly }: SessionViewProps)
   const roles = useRoles(client)
   const item = useStore(client.sessions).items.find(i => i.id === session.id)
   const agentId = item === undefined ? MAIN_AGENT : agentIdOf(item, roles)
-  // 助手's one conversation has the notices sent to the chat apps in it. The list says so at once; asking the server is the fallback.
+  // An agent's one conversation has the notices for it in it (助手's: most of them; 游戏助手's: the daily report).
+  // The list says whose home this is at once; asking the server for 助手's is the fallback.
   const home = useHome(client, MAIN_AGENT)
-  const sent = useSentNotices(client, item !== undefined ? item.home === MAIN_AGENT : home.sessionId === session.id)
+  const sent = useSentNotices(client, item !== undefined ? item.home : home.sessionId === session.id ? MAIN_AGENT : undefined)
   // Nothing is drawn until the conversation and its notices are both in, so it shows whole, at its end,
   // not the notices alone first (or the steps of a part) and then swapped for it. Once shown, it stays.
   const [shown, setShown] = useState(false)

@@ -285,6 +285,11 @@ export class MemoryViews {
     return new Set([...known].flatMap(([id, line]) => (line === null ? [] : [id])))
   }
 
+  /** An agent's memory section as it is now, for something it writes outside any conversation (nothing pinned). */
+  current(owner: string): string {
+    return this.#render(owner, undefined, this.#now())
+  }
+
   #render(owner: string, lead: string | undefined, now: number): string {
     return memoryPrompt(this.#store.visibleTo(owner), owner, { now: new Date(now), ...(this.#timeZone === undefined ? {} : { timeZone: this.#timeZone }), ...(lead === undefined ? {} : { lead }) })
   }

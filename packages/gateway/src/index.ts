@@ -379,8 +379,6 @@ export class AdgGateway extends Service {
   private readonly agents = new Map<string, LiveAgent>()
   private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly dispose: () => void }>()
   private readonly appChildren = new Set<string>()
-  /** App tasks whose answer goes to the user as it is (runChild's `voice`): they talk in their lead's reply style. */
-  private readonly voicedChildren = new Set<string>()
   /** Lasting changes sub-agents asked for, held for their leads (changes.ts). */
   private readonly held: HeldChanges
   /** What each sub-agent's brief lets it change itself (grantsIn), read once. */
@@ -1428,13 +1426,7 @@ Content-Length: 0
         const owner = memoryOwnerOf(spec)
         disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:memory', order: 10_098, interpolate: false, text: () => views.section(agent as unknown as ViewAgent, owner, spec.subAgentOf) }))
       }
-      // A sub-agent answers its parent alone, and its answer is data: no team, no reply style — unless the app hands
-      // what it writes to the user as it is (the daily report): then it is its lead talking, in its lead's style.
-      if (spec.subAgentOf !== undefined && this.voicedChildren.has(agent.session.id) && this.persona !== undefined) {
-        const persona = this.persona
-        const lead = memoryOwnerOf(spec)
-        disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:persona', order: 10_100, interpolate: false, text: () => voicedPrompt(personaPrompt(persona.of(lead))) }))
-      }
+      // A sub-agent answers its parent alone, and its answer is data: no team, no reply style.
       if (spec.subAgentOf === undefined) {
         const persona = this.persona
         const known = (member: { readonly id: string; readonly name: string; readonly description: string }) => ({ ...member, alias: persona?.of(member.id).name })
@@ -1487,6 +1479,27 @@ Content-Length: 0
   }
 
   /** One model call outside any conversation, for its text (dsh's llm service). */
+  /**
+   * Something an agent writes for the user in one model call, outside any
+   * conversation (the daily report): who it is, what it remembers, its reply
+   * style and its model, no tools. No session is made, so none is left
+   * behind and nothing is handed back to its own conversation to summarize again.
+   * @throws Error when the agent is unknown or no model is set.
+   */
+  async writeAs(agentId: string, prompt: string, signal: AbortSignal): Promise<string> {
+    const spec = agentId === MAIN_AGENT.id ? MAIN_AGENT : this.roles.spec(agentId)
+    if (spec === undefined) throw new Error(`没有这个 agent：${agentId}`)
+    const selection = this.agentModel(agentId) ?? (this.ctx.get('agentDefaultModel')?.currentSelection() as ModelSelection | undefined)
+    if (selection === undefined) throw new Error('还没有设置模型')
+    const system = [
+      `你是 MultiGameAssistant（多游戏助手）的「${spec.name}」agent。这一次只写一段给用户看的文字：不调用工具，不提问，直接给出正文。`,
+      spec === MAIN_AGENT ? '' : spec.duty ?? '',
+      this.memoryViews?.current(agentId) ?? '',
+      this.persona === undefined ? '' : voicedPrompt(personaPrompt(this.persona.of(agentId))),
+    ].filter(part => part !== '').join('\n\n')
+    return (await this.completeOnce({ selection, system, prompt, signal })).trim()
+  }
+
   private async completeOnce(request: { selection: ModelSelection; system: string; prompt: string; signal: AbortSignal }): Promise<string> {
     const llm = this.ctx.get('llm')
     if (llm === undefined) throw new Error('no model service')
@@ -1668,7 +1681,7 @@ Content-Length: 0
   }
 
   /** App actions are addressed to an agent's home. dsh owns child membership, model selection, settlement and parent delivery. */
-  async runChild(owner: string, childId: string, title: string, instruction: string, signal: AbortSignal, images: readonly Buffer[] = [], options: { voice?: boolean } = {}): Promise<string> {
+  async runChild(owner: string, childId: string, title: string, instruction: string, signal: AbortSignal, images: readonly Buffer[] = []): Promise<string> {
     if (!this.homes.agentOf(owner)) throw new Error('任务必须从助手的主对话派发')
     const service = (this.ctx.get as (name: string) => unknown)('subagents') as SubagentService | undefined
     if (!service) throw new Error('原生子代理服务未加载')
@@ -1678,7 +1691,6 @@ Content-Length: 0
     signal.throwIfAborted()
     const ptc = this.compaction?.state().settings.ptcSubagents ?? true
     this.appChildren.add(childId)
-    if (options.voice === true) this.voicedChildren.add(childId)
     try {
       const activation = await service.startActivation({
         provider: 'spawn', parent, childId, label: title,
@@ -1714,7 +1726,6 @@ Content-Length: 0
       }
     } finally {
       this.appChildren.delete(childId)
-      this.voicedChildren.delete(childId)
       const child = this.agents.get(childId)
       if (child) this.narrow(child)
     }
