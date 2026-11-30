@@ -7,7 +7,7 @@
  * code only reads packs; nothing here names a particular script or game.
  */
 export {
-  ConfigFile, ConfigPatch, declaresFile, Game, Guide, Launch, LogEncoding, LogRule, Logs, LogSource, Mcp, MCP_SERVER_NAME, McpServer, ParamChoices, PathSegment, Recovery, Requirement, Resources, ScriptManifest, Task, TaskParam,
+  ConfigFile, ConfigPatch, declaresFile, Game, Guide, Launch, LogEncoding, LogRule, Logs, LogSource, Mcp, MCP_SERVER_NAME, McpServer, ParamChoices, PathSegment, Recovery, Requirement, Resources, ScriptManifest, SelfLaunchCondition, Task, TaskParam,
   type ScriptManifestInput,
 } from './manifest.ts'
 export { guideIssues, guideView, keyText, valueText } from './guide.ts'

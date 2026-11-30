@@ -4,7 +4,8 @@
  *
  * - `off`: never; `auto` (default): only when the pack says the script will
  *   not start it in this run (`game.selfLaunch`, checked against the config
- *   the run actually uses); `platform`: whenever it is not running.
+ *   the run actually uses, e.g. the chosen instance has a 「启动游戏」 task
+ *   ticked); `platform`: whenever it is not running.
  * - Never when it is already running (a process for PC games, `pidof` in the
  *   emulator for Android games).
  * - Android games start in the emulator the task uses (after the emulator
@@ -15,7 +16,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import type { Game, ScriptManifest } from '@adg/pack-schema'
+import type { Game, PathSegment, ScriptManifest, SelfLaunchCondition } from '@adg/pack-schema'
 import type { LaunchSettings } from '@adg/protocol'
 import { parseConfig } from './choices.ts'
 import { inside } from './patch.ts'
@@ -51,25 +52,67 @@ export class LaunchStore {
   }
 }
 
+/** A condition in words: its note, or the last key of its path. */
+function conditionText(condition: SelfLaunchCondition): string {
+  if (condition.note !== undefined) return condition.note
+  const key = condition.path.findLast(seg => typeof seg === 'string')
+  return `脚本设置里打开了 ${key ?? condition.file}`
+}
+
 /** "脚本自己会启动游戏" in words, for the settings page. */
 export function describeSelfLaunch(game: Game | undefined): string {
   if (game === undefined || game.selfLaunch === 'never') return '脚本不会自己启动游戏'
   if (game.selfLaunch === 'always') return '脚本自己会启动游戏'
-  return `脚本设置里打开了 ${game.selfLaunch.map(c => c.path.at(-1)).join(' / ')} 时，脚本自己会启动游戏`
+  return `${[...new Set(game.selfLaunch.map(conditionText))].join('，或')}时，脚本自己会启动游戏`
 }
 
-/** Whether the script starts the game itself in this run, judged from the config files now in its directory. */
-export async function scriptLaunchesGame(game: Game | undefined, scriptDir: string): Promise<boolean> {
-  if (game === undefined || game.selfLaunch === 'never') return false
-  if (game.selfLaunch === 'always') return true
+/**
+ * Whether the script starts the game itself in this run, judged from the
+ * config files now in its directory; `params` (the run's parameters) fill
+ * `{placeholders}` in `where` segments.
+ * @returns why it does (the condition in words), or undefined when it does not.
+ */
+export async function scriptLaunchesGame(game: Game | undefined, scriptDir: string, params: Readonly<Record<string, string | number | boolean>> = {}): Promise<string | undefined> {
+  if (game === undefined || game.selfLaunch === 'never') return undefined
+  if (game.selfLaunch === 'always') return '脚本自己会启动游戏'
   for (const condition of game.selfLaunch) {
     try {
-      let node = parseConfig(condition.file, await readFile(inside(scriptDir, condition.file), 'utf8'))
-      for (const key of condition.path) node = node !== null && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined
-      if (node !== undefined && String(node).toLowerCase() === String(condition.equals).toLowerCase()) return true
+      const node = valueAt(parseConfig(condition.file, await readFile(inside(scriptDir, condition.file), 'utf8')), condition.path, params)
+      if (node === undefined) continue
+      if (condition.equals !== undefined ? same(node, condition.equals) : someMatches(node, condition.some ?? {})) return conditionText(condition)
     } catch { /* missing or unreadable: does not say so */ }
   }
-  return false
+  return undefined
+}
+
+/** The value at `path`; undefined when anything along it is missing (or a placeholder has no value). */
+function valueAt(data: unknown, path: readonly PathSegment[], params: Readonly<Record<string, string | number | boolean>>): unknown {
+  let node = data
+  for (const seg of path) {
+    if (node === null || typeof node !== 'object') return undefined
+    if (typeof seg === 'object') {
+      if (!Array.isArray(node)) return undefined
+      const wanted = seg.where.equals.replace(/\{([A-Za-z][A-Za-z0-9_.]*)\}/g, (whole, name: string) => params[name] === undefined ? whole : String(params[name]))
+      if (/\{[A-Za-z][A-Za-z0-9_.]*\}/.test(wanted)) return undefined
+      node = node.find(item => item !== null && typeof item === 'object' && String((item as Record<string, unknown>)[seg.where.field]) === wanted)
+    } else {
+      node = (node as Record<string | number, unknown>)[seg]
+    }
+  }
+  return node
+}
+
+function same(value: unknown, expected: string | number | boolean): boolean {
+  return value !== null && typeof value !== 'object' && String(value).toLowerCase() === String(expected).toLowerCase()
+}
+
+/** Some item of the list (or the one object) has every field as given. */
+function someMatches(node: unknown, fields: NonNullable<SelfLaunchCondition['some']>): boolean {
+  const items = Array.isArray(node) ? node : node !== null && typeof node === 'object' ? [node] : []
+  return items.some(item => item !== null && typeof item === 'object' && Object.entries(fields).every(([field, want]) => {
+    const value = (item as Record<string, unknown>)[field]
+    return typeof want === 'object' ? value !== null && typeof value !== 'object' && value !== undefined && new RegExp(want.match, 'i').test(String(value)) : same(value, want)
+  }))
 }
 
 /** What the runner needs to start (and close) an Android game. */
@@ -84,6 +127,8 @@ export interface GameStart {
   readonly settings: LaunchSettings
   readonly input: 'desktop' | 'window' | 'adb' | 'none'
   readonly scriptDir: string
+  /** The run's task parameters, for `selfLaunch` conditions (e.g. the chosen instance). */
+  readonly params?: Readonly<Record<string, string | number | boolean>> | undefined
   readonly address?: string | undefined
   readonly android: AndroidPort | undefined
   readonly signal: AbortSignal
@@ -154,9 +199,12 @@ export async function ensureGame(start: GameStart): Promise<void> {
   const sleep = start.sleep ?? delay
   const startupMs = (game?.startupSeconds ?? 30) * 1000
   const name = game?.name ?? '游戏'
-  if (settings.mode === 'auto' && await scriptLaunchesGame(game, start.scriptDir)) {
-    if (game !== undefined) line(`${name}由脚本自己启动`)
-    return
+  if (settings.mode === 'auto') {
+    const why = await scriptLaunchesGame(game, start.scriptDir, start.params)
+    if (why !== undefined) {
+      line(`${name}由脚本自己启动（${why}），本应用不再启动`)
+      return
+    }
   }
 
   if (start.input === 'adb') {

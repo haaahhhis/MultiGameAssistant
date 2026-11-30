@@ -58,9 +58,9 @@ test('the game is started only when the script will not and it is not running', 
   writeFileSync(join(dir, 'config', 'gui.json'), JSON.stringify({ Start: { StartGame: 'True' } }))
   const manifest = (game: string) => parseManifest(`id: g\nname: G\nlaunch: { exe: g.exe }\n${game}`)
   const condition = "game:\n  android: { package: com.example.game }\n  selfLaunch: [{ file: config/gui.json, path: [Start, StartGame], equals: 'True' }]\n  startupSeconds: 1\n"
-  assert.equal(await scriptLaunchesGame(manifest(condition).game, dir), true)
+  assert.equal(await scriptLaunchesGame(manifest(condition).game, dir), '脚本设置里打开了 StartGame')
   writeFileSync(join(dir, 'config', 'gui.json'), JSON.stringify({ Start: { StartGame: 'False' } }))
-  assert.equal(await scriptLaunchesGame(manifest(condition).game, dir), false)
+  assert.equal(await scriptLaunchesGame(manifest(condition).game, dir), undefined)
 
   const calls: string[] = []
   const lines: string[] = []
@@ -99,6 +99,54 @@ test('the game is started only when the script will not and it is not running', 
   assert.equal(started.length, 1, 'running now: not started twice')
   await ensureGame({ ...base, ...pc, manifest: manifest('game:\n  pc: { process: Game.exe }\n'), settings: { mode: 'auto' }, input: 'desktop', android: undefined })
   assert.equal(started.length, 1, 'no program path: nothing to start')
+})
+
+test('MaaEnd: the chosen instance starts the game itself when it has a launch task or pre-run program ticked', async () => {
+  const pack = parseManifest(readFileSync(fileURLToPath(new URL('../../packs/packs/maaend/adg.script.yaml', import.meta.url)), 'utf8'))
+  const dir = mkdtempSync(join(tmpdir(), 'adg-maaend-'))
+  mkdirSync(join(dir, 'config'))
+  const write = (instances: unknown[]) => writeFileSync(join(dir, 'config', 'mxu-MaaEnd.json'), JSON.stringify({ version: '1', instances, settings: {} }))
+  const task = (taskName: string, enabled: boolean) => ({ id: taskName, taskName, enabled, optionValues: {} })
+  write([
+    { id: 'a', name: 'PC', controllerName: 'Win32-Front', tasks: [task('__MXU_PRETASK__LaunchGamePC', true), task('DailyRewards', true)] },
+    { id: 'b', name: '没勾', controllerName: 'Win32-Front', tasks: [task('__MXU_PRETASK__LaunchGamePC', false), task('DailyRewards', true)] },
+    { id: 'c', name: '模拟器', controllerName: 'ADB', tasks: [task('AndroidOpenGame', true)] },
+    { id: 'd', name: '运行前程序', controllerName: 'Win32-Front', tasks: [], preActions: [{ id: 'p', enabled: true, program: 'D:\\Hypergryph Launcher\\Launcher.exe', args: '', waitForExit: false, skipIfRunning: true, useCmd: false }] },
+    { id: 'e', name: '旧版运行前程序', controllerName: 'Win32-Front', tasks: [], preAction: { enabled: true, program: 'D:\\Games\\Endfield\\Endfield.exe', args: '', waitForExit: false, skipIfRunning: true, useCmd: false } },
+    { id: 'f', name: '开模拟器', controllerName: 'ADB', tasks: [], preActions: [{ id: 'p', enabled: true, program: 'C:\\MuMu\\MuMuPlayer.exe', args: '', waitForExit: false, skipIfRunning: true, useCmd: false }] },
+  ])
+  const launches = (instance: string) => scriptLaunchesGame(pack.game, dir, { instance })
+  assert.equal(await launches('PC'), '实例里勾选了「启动游戏」')
+  assert.equal(await launches('没勾'), undefined, 'unticked: the platform starts it')
+  assert.equal(await launches('模拟器'), '实例里勾选了「启动游戏」')
+  assert.equal(await launches('运行前程序'), '实例的「运行前程序」会打开游戏')
+  assert.equal(await launches('旧版运行前程序'), '实例的「运行前程序」会打开游戏')
+  assert.equal(await launches('开模拟器'), undefined, 'a pre-run program that is not the game')
+  assert.equal(await launches('没有这个实例'), undefined)
+  assert.equal(await scriptLaunchesGame(pack.game, dir), undefined, 'no instance given: not known')
+
+  const lines: string[] = []
+  const calls: string[] = []
+  await ensureGame({
+    manifest: pack, settings: { mode: 'auto', pcExe: 'D:\\Hypergryph Launcher\\Launcher.exe' }, input: 'desktop', scriptDir: dir, params: { instance: 'PC' },
+    android: undefined, signal: AbortSignal.timeout(5000), line: t => lines.push(t), sleep: async () => {},
+    processRunning: async () => false, startProgram: exe => calls.push(exe), launchMaaEnd: async () => { calls.push('maaend') },
+  })
+  assert.deepEqual(calls, [], 'not started over the script')
+  assert.deepEqual(lines, ['终末地由脚本自己启动（实例里勾选了「启动游戏」），本应用不再启动'])
+  await ensureGame({
+    manifest: pack, settings: { mode: 'auto', pcExe: 'D:\\Hypergryph Launcher\\Launcher.exe' }, input: 'desktop', scriptDir: dir, params: { instance: '没勾' },
+    android: undefined, signal: AbortSignal.timeout(5000), line: () => {}, sleep: async () => {},
+    processRunning: async () => false, startProgram: exe => calls.push(exe), launchMaaEnd: async () => { calls.push('maaend') },
+  })
+  assert.deepEqual(calls, ['D:\\Hypergryph Launcher\\Launcher.exe'], 'unticked: started here')
+})
+
+test('a selfLaunch condition needs exactly one of equals / some', () => {
+  const bad = (cond: string) => () => parseManifest(`id: g\nname: G\nlaunch: { exe: g.exe }\ngame:\n  selfLaunch: [${cond}]\n`)
+  assert.throws(bad('{ file: a.json, path: [x] }'), /equals 或 some/)
+  assert.throws(bad("{ file: a.json, path: [x], equals: 1, some: { a: 1 } }"), /equals 或 some/)
+  assert.throws(bad("{ file: a.json, path: [x], some: { a: { match: '(' } } }"), /regular expression/)
 })
 
 test('a run: managed-emulator patches apply only with a managed emulator; tasks list config choices; the game starts after the config is in place', async () => {

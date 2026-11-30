@@ -621,7 +621,7 @@ export class Runner {
       // The game, for scripts that do not start it themselves (judged on the config now in place).
       if (mode === 'task') {
         await ensureGame({
-          manifest, settings: await this.launch.get(scriptId), input: resources.input, scriptDir: dir, address: vars['adb'],
+          manifest, settings: await this.launch.get(scriptId), input: resources.input, scriptDir: dir, params: rendered.params, address: vars['adb'],
           android: this.#options.emulators?.(), signal: run.controller.signal, line: text => this.#line(run, 'adg', text),
           launched: where => { launchedGame = where },
           ...this.#options.game,

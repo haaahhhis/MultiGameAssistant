@@ -217,6 +217,24 @@ export type Logs = z.infer<typeof Logs>
  * event run in order; `max` limits how often per run chain (a run and its
  * restarts). Anything not handled here is pushed to the user.
  */
+const Scalar = z.union([z.string(), z.number(), z.boolean()])
+
+/**
+ * One way the script is told to start the game: the value at `path` equals
+ * `equals`, or (`some`) the list at `path` (or the one object there) has an
+ * item whose fields all match: a value, or `{ match }` (a regular
+ * expression, case-insensitive), e.g. an enabled 「启动游戏」 task.
+ */
+export const SelfLaunchCondition = z.object({
+  file: z.string().min(1),
+  path: z.array(PathSegment).min(1),
+  equals: Scalar.optional(),
+  some: z.record(z.string().min(1), z.union([Scalar, z.object({ match: Regex })])).optional(),
+  /** What it is, for people: 「实例里勾选了启动游戏」. */
+  note: z.string().optional(),
+}).refine(c => (c.equals === undefined) !== (c.some === undefined), 'selfLaunch 的条件要写 equals 或 some 其中一个')
+export type SelfLaunchCondition = z.infer<typeof SelfLaunchCondition>
+
 /**
  * The game a script plays, so MultiGameAssistant can start it for scripts that
  * do not, and leave it alone for those that do.
@@ -233,11 +251,12 @@ export const Game = z.object({
   }).optional(),
   /**
    * When the script starts the game itself: `always`, `never`, or when any
-   * of these config values (the effective config of the run) is set.
+   * of these conditions holds in the config the run uses (task parameters
+   * fill `{placeholders}` in `where` segments, e.g. the chosen instance).
    */
   selfLaunch: z.union([
     z.enum(['always', 'never']),
-    z.array(z.object({ file: z.string().min(1), path: z.array(z.string().min(1)).min(1), equals: z.union([z.string(), z.number(), z.boolean()]) })).min(1),
+    z.array(SelfLaunchCondition).min(1),
   ]).default('never'),
   /** Seconds to give the game after starting it, before the script starts. */
   startupSeconds: z.number().int().min(0).max(600).default(30),
