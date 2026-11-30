@@ -146,7 +146,7 @@ const llm = await startFakeLlm({
       const since = (body.messages ?? []).slice((body.messages ?? []).findLastIndex(m => m.role === 'assistant') + 1)
       seen.cutIn = since.some(m => m.role === 'tool' && textOf(m.content).includes('E2E-SLOW'))
     }
-    if (last?.role === 'tool' && lastTool(body) === 'agent_delegate') return { text: '已经交给「脚本」了。' }
+    if (last?.role === 'tool' && lastTool(body) === 'agent_delegate') return { text: '已经交给「脚本助手」了。' }
     if (said.includes('E2E-DELEGATE')) return call('agent_delegate', { agent: '脚本', task: 'E2E-LEAD 看看 MAA 为什么报错', done_when: '找到报错原因', expecting: '报错原因' })
     if (said.includes('E2E-THREAD ')) return call('agent_delegate', { agent: '脚本', task: 'E2E-THREAD-TASK 装 MAA', done_when: 'MAA 装好' })
     if (said.includes('E2E-QUESTION')) {
@@ -233,8 +233,8 @@ try {
   const leadSystem = systemOf(seen.lead[0])
   const mainSystem = systemOf(seen.main[0])
   for (const [who, text, wanted] of [
-    ['脚本', leadSystem, ['你是「脚本」（scripts）', '上级是「助手」（main，用户也叫它「' + NAME + '」）', '「游戏」（games）', '「干预」（intervene）', '没有任何标注：用户本人']],
-    ['助手', mainSystem, ['你是「助手」（main）', '最上级', '「脚本」（scripts）', '没有任何标注：用户本人']],
+    ['脚本', leadSystem, ['你是「脚本助手」（scripts）', '上级是「MultiGameAssistant」（main，用户也叫它「' + NAME + '」）', '「游戏助手」（games）', '「干预助手」（intervene）', '没有任何标注：用户本人']],
+    ['助手', mainSystem, ['你是「MultiGameAssistant」（main）', '最上级', '「脚本助手」（scripts）', '没有任何标注：用户本人']],
   ]) for (const part of wanted) if (!text.includes(part)) fail(`${who} was not told: ${part}`)
   if (childSystem.includes('# 团队')) fail('a sub-agent has no team of its own')
   if (leadSystem.includes(`你的名字是「${NAME}」`)) fail("脚本 was given the name that is 助手's")
@@ -254,14 +254,14 @@ try {
   // Layer 2: more than one question and one answer, and leads talking directly.
   const threadSince = Date.now()
   await rpc('session/prompt', { sessionId: main, requestId: `e2e-t-${threadSince}`, text: 'E2E-THREAD 让脚本装 MAA', mode: 'queue' })
-  const thread = await until('the thread to close', async () => (await rpc('handoffs/list', { sessionId: scripts })).items.find(h => h.startedAt >= threadSince && h.by === '助手' && h.state !== 'running' && h.state !== 'waiting'), 90_000)
+  const thread = await until('the thread to close', async () => (await rpc('handoffs/list', { sessionId: scripts })).items.find(h => h.startedAt >= threadSince && h.by === 'MultiGameAssistant' && h.state !== 'running' && h.state !== 'waiting'), 90_000)
   if (thread.state !== 'done') fail(`the thread ended as ${thread.state}: ${thread.reply}`)
   const kinds = (thread.messages ?? []).map(m => `${m.from}:${m.kind}`).join(' ')
   if (kinds !== '脚本:question 助手:answer') fail(`the thread went: ${kinds}; ${JSON.stringify(thread).slice(0, 700)}; all: ${JSON.stringify((await rpc("handoffs/list", { sessionId: scripts })).items.filter(h => h.startedAt >= threadSince).map(h => [h.id, h.by, h.to, h.state, h.reply])).slice(0, 700)}; 脚本 was asked: ${seen.lead.slice(-6).map(b => JSON.stringify(b.messages?.at(-1)).slice(0, 160)).join(" | ")}`)
   if (!thread.reply?.includes('按国服今晚装好了')) fail(`it concluded without what it heard: ${thread.reply}`)
   step('脚本 asked 助手 mid-way, was answered, and went on', kinds)
 
-  const peer = (await rpc('handoffs/list', { sessionId: scripts })).items.find(h => h.startedAt >= threadSince && h.by === '脚本')
+  const peer = (await rpc('handoffs/list', { sessionId: scripts })).items.find(h => h.startedAt >= threadSince && h.by === '脚本助手')
   if (peer?.to !== 'games' || peer.state !== 'done') fail(`脚本 did not ask 游戏 directly: ${JSON.stringify(peer)}`)
   if (peer.parent !== thread.id || peer.chain?.join('>') !== 'main>scripts>games') fail(`the chain is wrong: ${JSON.stringify(peer)}`)
   if (seen.main.some(b => newSince(b).includes('E2E-PEER'))) fail('助手 was woken for what two leads said to each other')
@@ -283,7 +283,7 @@ try {
 
   // What two agents said before reaches the next thing one hands the other, and only theirs.
   const threadTask = seen.lead.map(b => (b.messages ?? []).map(m => textOf(m.content)).find(t => t.startsWith('（助手交给你的事：E2E-THREAD-TASK'))).find(t => t !== undefined)
-  if (!threadTask?.includes('你和「助手」之前的来往') || !threadTask.includes('第 212 行报错')) fail(`脚本 was not reminded of what it and 助手 said before: ${threadTask?.slice(0, 400)}`)
+  if (!threadTask?.includes('你和「MultiGameAssistant」之前的来往') || !threadTask.includes('第 212 行报错')) fail(`脚本 was not reminded of what it and 助手 said before: ${threadTask?.slice(0, 400)}`)
   const peerTask = seen.peer.map(b => (b.messages ?? []).map(m => textOf(m.content)).find(t => t.includes('E2E-PEER'))).find(t => t !== undefined)
   if (peerTask === undefined || peerTask.includes('第 212 行报错')) fail(`游戏 was told about what others said: ${peerTask?.slice(0, 400)}`)
   step('a new thread comes with what those two agents said before, and nobody else\'s')
@@ -292,7 +292,7 @@ try {
   const talkSince = Date.now()
   await rpc('session/prompt', { sessionId: main, requestId: `e2e-talk-${talkSince}`, text: 'E2E-TALK 让脚本边做边说', mode: 'queue' })
   await until('what 脚本 said while working to reach 助手', () => seen.heard.some(s => s.includes('E2E-FIRST')))
-  const talk = await until('the work to be handed back', async () => (await rpc('handoffs/list', { sessionId: scripts })).items.find(h => h.startedAt >= talkSince && h.by === '助手' && h.state === 'done'))
+  const talk = await until('the work to be handed back', async () => (await rpc('handoffs/list', { sessionId: scripts })).items.find(h => h.startedAt >= talkSince && h.by === 'MultiGameAssistant' && h.state === 'done'))
   if (!talk.reply?.includes('E2E-CONCLUDED')) fail(`it concluded on: ${talk.reply}`)
   if (seen.main.some(b => newSince(b).includes('E2E-CONCLUDED') && !seen.heard.some(s => s.includes('E2E-FIRST')))) fail('the conclusion arrived before what was said along the way')
   step('what 脚本 said while working reached 助手 as a message, before its conclusion')

@@ -7,7 +7,7 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { AgentTaskId, ClockTime, isMarker, Pipeline, PipelineId, PowerAction, withStartEnd, type PipelineInput, type PipelineRun } from '@adg/protocol'
+import { AgentTaskId, ClockTime, isAgentNamed, isMarker, MAIN_AGENT_NAME, Pipeline, PipelineId, PowerAction, withStartEnd, type PipelineInput, type PipelineRun } from '@adg/protocol'
 import { systemInfo } from './system.ts'
 import { PARAMS_SCHEMA, taskParams } from '@adg/runner'
 import { z } from 'zod'
@@ -225,7 +225,7 @@ export function pipelineTools(pipelines: Pipelines, engine: Engine, library: Che
     }),
     tool({
       name: 'pipeline_draft',
-      description: `按用户的描述生成一条流水线草稿并保存（只是到点让某个 agent 做一件事、没有脚本步骤的，用 schedule_task_save 做成定时任务，不要做成流水线），用户会在「编排」页看到、可以拖拽修改；草稿可以立即用 pipeline_run 运行，但用户在界面里保存之前不会按定时运行。不能覆盖已经保存的流水线：要改那一条，用 agent_delegate 交给「编排」，它可以直接改好保存；要另起一条就换个 id。返回运行前检查的结果，有 error 要修正后重新提交。\n${DRAFT_HELP}`,
+      description: `按用户的描述生成一条流水线草稿并保存（只是到点让某个 agent 做一件事、没有脚本步骤的，用 schedule_task_save 做成定时任务，不要做成流水线），用户会在「编排」页看到、可以拖拽修改；草稿可以立即用 pipeline_run 运行，但用户在界面里保存之前不会按定时运行。不能覆盖已经保存的流水线：要改那一条，用 agent_delegate 交给「编排助手」，它可以直接改好保存；要另起一条就换个 id。返回运行前检查的结果，有 error 要修正后重新提交。\n${DRAFT_HELP}`,
       properties: DRAFT_SCHEMA,
       required: ['id', 'name', 'nodes'],
       kind: 'other',
@@ -306,7 +306,7 @@ export function pipelineTools(pipelines: Pipelines, engine: Engine, library: Che
     }),
     tool({
       name: 'schedule_set',
-      description: '设置一条流水线的定时：每天（或指定星期几）的几个时间点自动运行；错过不超过 catch_up_minutes 分钟（电脑睡眠、刚开机）会补跑。用户说「每天四点半跑日常」时使用。草稿要保存后才会按定时运行（用户在「编排」页保存，或「编排」用 pipeline_save 保存）。',
+      description: '设置一条流水线的定时：每天（或指定星期几）的几个时间点自动运行；错过不超过 catch_up_minutes 分钟（电脑睡眠、刚开机）会补跑。用户说「每天四点半跑日常」时使用。草稿要保存后才会按定时运行（用户在「编排」页保存，或「编排助手」用 pipeline_save 保存）。',
       properties: {
         id,
         enabled: { type: 'boolean', description: '开启或关闭定时。' },
@@ -328,7 +328,7 @@ export function pipelineTools(pipelines: Pipelines, engine: Engine, library: Che
           ...(a.catch_up_minutes == null ? {} : { catchUpMinutes: a.catch_up_minutes }),
         }
         const { pipeline } = await pipelines.save({ ...current, schedule }, current.draft === true ? 'agent' : 'user')
-        return { ok: true, schedule: pipeline.schedule, note: pipeline.draft === true ? '这是草稿：保存后才会按定时运行（用户在「编排」页保存，或「编排」用 pipeline_save 保存）' : undefined }
+        return { ok: true, schedule: pipeline.schedule, note: pipeline.draft === true ? '这是草稿：保存后才会按定时运行（用户在「编排」页保存，或「编排助手」用 pipeline_save 保存）' : undefined }
       },
     }),
     tool({
@@ -350,9 +350,9 @@ export function pipelineTools(pipelines: Pipelines, engine: Engine, library: Che
  */
 export function taskTools(tasks: AgentTasks, agents: () => readonly { readonly id: string; readonly name: string }[]): ToolDefinition[] {
   const agentOf = (wanted: string) => {
-    if (wanted === 'main' || wanted === '助手') return 'main'
-    const found = agents().find(a => a.id === wanted || a.name === wanted)
-    if (found === undefined) throw new Error(`没有叫「${wanted}」的 agent；可以交给：助手、${agents().map(a => a.name).join('、')}`)
+    if (isAgentNamed({ id: 'main', name: MAIN_AGENT_NAME }, wanted)) return 'main'
+    const found = agents().find(a => isAgentNamed(a, wanted))
+    if (found === undefined) throw new Error(`没有叫「${wanted}」的 agent；可以交给：${MAIN_AGENT_NAME}、${agents().map(a => a.name).join('、')}`)
     return found.id
   }
   return [
@@ -373,7 +373,7 @@ export function taskTools(tasks: AgentTasks, agents: () => readonly { readonly i
       description: '新建或修改一个定时任务：每天（或指定星期几）的几个时间点，把一段话交给一个 agent 去做，结果回到它的对话里，要紧的再由助手告诉用户。用户说「每天早上九点看看活动」「每周一提醒我…」这类只需要 agent 动手、不用跑脚本的事时用它，不要做成流水线。改已有的要带 id。',
       properties: {
         id: { type: 'string', description: '要修改的任务 id（schedule_task_list 可查）；新建不填。' },
-        agent: { type: 'string', description: '谁来做：助手，或某个 agent 的名字。' },
+        agent: { type: 'string', description: `谁来做：${MAIN_AGENT_NAME}，或某个 agent 的名字。` },
         title: { type: 'string', description: '一句话的名字，例如「看今天结束的活动」。' },
         prompt: { type: 'string', description: '交给它的话，写完整：要做什么、要交回什么。' },
         times: { type: 'array', items: { type: 'string' }, description: '时间点，HH:MM，例如 ["09:00"]。' },

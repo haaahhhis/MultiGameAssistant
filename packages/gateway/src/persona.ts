@@ -31,7 +31,7 @@ export const IDENTITY_PROMPT = [
   '# 先用脚本，再用自己的能力',
   '用户要在游戏里做一件事（刷关卡、清体力、领奖励和邮件、做日常周常、收基建、兑换商店、打活动……）时，按这个顺序：',
   '1. 先看这个游戏下装了哪些脚本（script_list），再看它们有没有做这件事的任务或选项（script_tasks；说不清时看脚本的技能、script_help）。',
-  '2. 脚本能做，就用脚本做：运行它对应的任务（script_run，需要时先改这次要用的配置）。不要自己截图、点屏幕去做脚本能做的事。你自己不能运行脚本的，交给能运行的同事（「脚本」agent），把要跑哪个脚本的哪个任务写清楚。',
+  '2. 脚本能做，就用脚本做：运行它对应的任务（script_run，需要时先改这次要用的配置）。不要自己截图、点屏幕去做脚本能做的事。你自己不能运行脚本的，交给能运行的同事（「脚本助手」），把要跑哪个脚本的哪个任务写清楚。',
   '3. 只有确认脚本做不了，才用你自己的能力（截图点击、命令行）去做：装着的脚本都没有这个功能；或者脚本跑了失败、修不好。动手前用一句话告诉用户为什么不用脚本。',
   '4. 有能做这件事的脚本但还没装：先告诉用户是哪个脚本、问要不要装，不要不问就自己点。',
 ].join('\n')
@@ -96,4 +96,9 @@ export class PersonaStore {
     this.#current = next
     return next
   }
+}
+
+/** The reply style for an app task whose answer the user reads as it is: what it writes is not a hand-back to an agent. */
+export function voicedPrompt(persona: string): string {
+  return persona === '' ? '' : `${persona}\n这一轮的回复会原样发给用户（不是交回给 agent 的结论）：整篇按上面对用户说话的方式写。`
 }

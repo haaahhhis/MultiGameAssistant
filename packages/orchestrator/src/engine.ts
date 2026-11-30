@@ -74,7 +74,7 @@ type Outcome = { ok: true; detail?: string } | { ok: false; detail: string; stop
  */
 export const PIPELINE_ROLE: RoleSpec = {
   id: 'pipelines',
-  name: '编排',
+  name: '编排助手',
   description: '新建、修改流水线和它们的定时（直接保存生效），运行流水线；也做流水线里交给 agent 的步骤',
   handles: '流水线的事交给它：把几个脚本排成每天自动跑的流程，新建、修改流水线和它们的定时（直接保存生效），运行流水线、查运行状态。只是到点让某个 agent 做一件事的，用定时任务，不用流水线。',
   order: 40,

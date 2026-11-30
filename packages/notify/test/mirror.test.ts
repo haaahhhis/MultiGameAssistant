@@ -58,7 +58,7 @@ test('messages between 助手 and the other agents are lines; a reply with nothi
   assert.deepEqual(posts.map(p => p.text), [
     '助手 → 游戏：看今天结束的活动',
     '游戏 → 助手：看今天结束的活动（交回了）',
-    '定时任务 → 助手：晚上看日报',
+    '定时任务 → MultiGameAssistant：晚上看日报',
     '日报没有新东西',
   ])
 })

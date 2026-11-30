@@ -179,7 +179,7 @@ export class QQBot implements Channel {
     await this.#options.save(this.#state)
     this.#setCheck('users', true)
     this.#options.changed()
-    await this.#api?.sendText(openId, '你已被允许使用 MultiGameAssistant 机器人：和助手的对话会同步到这里，脚本出问题时也会通知你。直接发消息就能让它干活，例如「现在什么状态」。').catch(() => {})
+    await this.#api?.sendText(openId, '你已被允许使用 MultiGameAssistant 机器人：和 MultiGameAssistant 的对话会同步到这里，脚本出问题时也会通知你。直接发消息就能让它干活，例如「现在什么状态」。').catch(() => {})
   }
 
   /** Take someone off the list, or dismiss them from the pending ones. */
@@ -427,7 +427,7 @@ export function questionMessage(request: QuestionRequested): Outgoing {
   const first = request.questions[0]
   const text = questionText(request)
   return {
-    markdown: text.replace(/^【助手问你】/, '**助手问你**'),
+    markdown: text.replace(/^【(MultiGameAssistant |助手)问你】/, '**$1问你**'),
     plain: text,
     ...(first === undefined || (first.options ?? []).length === 0 ? {} : { buttons: choiceButtons(first) }),
   }

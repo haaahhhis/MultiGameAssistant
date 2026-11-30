@@ -206,7 +206,7 @@ export function ScheduleOverview({ client, focus, agent: firstAgent }: { client:
         </div>
       </header>
       <div className="schedule-body" ref={body}>
-        <p className="muted small">到点把一件事交给某个 agent，在它的对话里做；做完后要紧的由助手告诉你。所有 agent 的定时任务、它们在对话里自己设的提醒、按时运行的流水线和游戏的每日日报都在这里。要跑脚本的多步任务，用「编排」做成流水线。</p>
+        <p className="muted small">到点把一件事交给某个 agent，在它的对话里做；做完后要紧的由 MultiGameAssistant 告诉你。所有 agent 的定时任务、它们在对话里自己设的提醒、按时运行的流水线和游戏的每日日报都在这里。要跑脚本的多步任务，用「编排」做成流水线。</p>
         {error !== null && <div className="notice error left"><Icon name="alert" /><span>{error}</span></div>}
         {form?.kind === 'new' && <TaskForm client={client} agents={agents} task={{ agent: form.agent }} onDone={() => setForm(null)} />}
 

@@ -92,7 +92,7 @@ test('编排 saves a pipeline outright, over one the user saved; a draft from an
     edges: [{ from: 'maa', to: 'again', when: 'always' }, { from: 'again', to: 'done', when: 'always' }],
     close_game_after: false,
   }
-  await assert.rejects(call('pipeline_draft', change), /草稿不能覆盖.*交给「编排」/, 'a draft does not replace a saved pipeline')
+  await assert.rejects(call('pipeline_draft', change), /草稿不能覆盖.*交给「编排助手」/, 'a draft does not replace a saved pipeline')
   assert.equal(pipelines.get('daily').nodes.length, 4, 'left as it was')
 
   const saved = await call('pipeline_save', change)

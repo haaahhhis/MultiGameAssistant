@@ -10,7 +10,7 @@ type Sessions = Pick<SessionController, 'list' | 'follow' | 'prompt' | 'projecti
 type SessionId = SessionSummary['sessionId']
 /** The gateway's part: a new conversation's preset, role and model; each agent's own one; the hand-offs it keeps. */
 interface AppSessions extends Pick<AdgGateway, 'promptChild' | 'stopSubAgent'> {
-  runChild(owner: string, childId: string, title: string, instruction: string, signal: AbortSignal, images?: readonly Buffer[]): Promise<string>
+  runChild(owner: string, childId: string, title: string, instruction: string, signal: AbortSignal, images?: readonly Buffer[], options?: { voice?: boolean }): Promise<string>
   home(agentId: string): Promise<string>
   readonly handOffs: { put(item: HandOff): Promise<void>; all(): readonly HandOff[] }
   /** Resolves once the agent there is done, its sub-agents back and its reply to them given. */
@@ -98,12 +98,12 @@ export function sessionConversations(sessions: Sessions, _cwd: () => string | un
     if (options.focus !== undefined) await focus?.(sessionId, options.focus)
     return sessionId
   }
-  const prepareTask = async (role: string, title: string, scope?: { scripts?: string[]; games?: string[] }) => {
+  const prepareTask = async (role: string, title: string, scope?: { scripts?: string[]; games?: string[] }, options: { voice?: boolean } = {}) => {
     const owner = await gateway().home(role)
     const id = crypto.randomUUID()
     if (scope) await focus?.(id, scope)
     return { owner, id, run: (instruction: string, signal: AbortSignal, images?: readonly Buffer[]) =>
-      gateway().runChild(owner, id, title, instruction, signal, images) }
+      gateway().runChild(owner, id, title, instruction, signal, images, options) }
   }
   let own: HandOffDesk | undefined
   const desk = (): HandOffDesk => {

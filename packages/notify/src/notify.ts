@@ -30,7 +30,7 @@
  * Channels (Feishu, QQ; WeCom / Telegram later) only translate.
  */
 import { randomUUID } from 'node:crypto'
-import { type ApprovalRequested, type ChannelStatus, type ChatNotice, type QuestionAnswerItem, type QuestionItem, type QuestionRequested } from '@adg/protocol'
+import { MAIN_AGENT_NAME, type ApprovalRequested, type ChannelStatus, type ChatNotice, type QuestionAnswerItem, type QuestionItem, type QuestionRequested } from '@adg/protocol'
 import { MAIN, type HandOffDesk } from './handoff.ts'
 import { textReply, type Reply } from './reply.ts'
 
@@ -148,7 +148,8 @@ export interface Conversations {
   askRefusal?(sessionId: string): string | undefined
   /** The hand-offs under way, for saying something in one. */
   readonly desk?: HandOffDesk
-  prepareTask?(role: string, title: string, focus?: { scripts?: string[]; games?: string[] }): Promise<PreparedTask>
+  /** `voice`: what the task answers goes to the user as it is (the daily report), so it is written in the agent's reply style. */
+  prepareTask?(role: string, title: string, focus?: { scripts?: string[]; games?: string[] }, options?: { voice?: boolean }): Promise<PreparedTask>
   /** When the session last changed (epoch ms). */
   lastActive?(sessionId: string): Promise<number | undefined>
 }
@@ -376,7 +377,7 @@ export class Notify {
 
   /** Who picked an action, for people: 你（软件）, 你（QQ）, 助手. */
   #actorName(actor: Actor): string {
-    if (actor.channel === 'agent') return actor.name ?? '助手'
+    if (actor.channel === 'agent') return actor.name ?? MAIN_AGENT_NAME
     if (actor.channel === 'app') return '你（软件）'
     return `${actor.name ?? '你'}（${this.channelName(actor.channel)}）`
   }
@@ -676,7 +677,7 @@ export function approvalText(request: ApprovalRequested): string {
 export function questionText(request: QuestionRequested): string {
   const first = request.questions[0]
   const more = request.questions.length > 1 ? `（共 ${request.questions.length} 个问题，答完一个发下一个）` : ''
-  return ['【助手问你】' + more, first === undefined ? '' : describeQuestion(first), '回复选项的数字或文字，或直接写你的回答。'].join('\n')
+  return [`【${MAIN_AGENT_NAME} 问你】` + more, first === undefined ? '' : describeQuestion(first), '回复选项的数字或文字，或直接写你的回答。'].join('\n')
 }
 
 /** A question as chat text: the question, then its choices numbered (reply with the number or the words). */

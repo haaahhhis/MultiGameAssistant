@@ -91,7 +91,7 @@ export function RoutinesSection({ client, game, now, onChanged, openSession }: {
             显示隐藏的 {game.hiddenRoutines} 项
           </button>
         )}
-        <button className="small-button" disabled={busy !== null} title="让「脚本」agent 看玩这个游戏的脚本能做哪些日常周常，写进脚本包（脚本跑完自动勾上）；没有脚本做的加成手动勾选的" onClick={() => void askAgent()}>
+        <button className="small-button" disabled={busy !== null} title="让「脚本助手」看玩这个游戏的脚本能做哪些日常周常，写进脚本包（脚本跑完自动勾上）；没有脚本做的加成手动勾选的" onClick={() => void askAgent()}>
           <Icon name="sparkles" />{busy === 'agent' ? '正在交给 agent…' : '让 agent 添加'}
         </button>
       </div>

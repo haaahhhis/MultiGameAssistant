@@ -185,7 +185,7 @@ test("助手's question reaches the person whose conversation asks, as text; the
     assert.equal(bot.questions.active('AAAA1111BBBB2222'), true)
     assert.equal(bot.questions.active(undefined), false, "other sessions' questions stay in the app")
     fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '提醒我换赤金' })
-    const asked = await fake.waitForMessage(m => m.text.startsWith('**助手问你**'))
+    const asked = await fake.waitForMessage(m => m.text.startsWith('**MultiGameAssistant 问你**'))
     assert.match(asked.text, /什么时候提醒？\n1\. 今天\n2\. 明天\n回复选项的数字/)
     assert.deepEqual(asked.buttons, [[{ label: '1. 今天', data: '1' }, { label: '2. 明天', data: '2' }]], 'a button sends its number, answered like a typed one')
     fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '2' })

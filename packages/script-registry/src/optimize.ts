@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@adg/gateway'
 import { sessionConversations } from '@adg/notify'
-import { optimizeScriptPrompt, taskMessage, type ScriptInfo } from '@adg/protocol'
+import { MAIN_AGENT_NAME, optimizeScriptPrompt, taskMessage, type ScriptInfo } from '@adg/protocol'
 import type { ScriptLibrary } from './library.ts'
 import { SCRIPT_ROLE } from './role.ts'
 
@@ -58,7 +58,7 @@ export function optimizer(ctx: Context, library: () => ScriptLibrary, log: { war
     const prompt = optimizeScriptPrompt(script.name, why(script), id)
     await lib.optimizeDone(id, 'run')
     void work.run(taskMessage(by, `优化脚本：${script.name}`, prompt), AbortSignal.timeout(OPTIMIZE_TIMEOUT_MS)).catch(error => log.warn(`optimizing ${id}: ${error instanceof Error ? error.message : String(error)}`))
-    close(id, '已交给「脚本」优化，脚本包的改动会在「脚本」页等你确认')
+    close(id, '已交给「脚本助手」优化，脚本包的改动会在「脚本」页等你确认')
     return { sessionId }
   }
 
@@ -66,8 +66,8 @@ export function optimizer(ctx: Context, library: () => ScriptLibrary, log: { war
     scoped.effect(() => scoped.adgNotify.onAction(OPTIMIZE_SCOPE, async (noticeId, actionId, actor) => {
       const id = noticeId.split(':')[1]
       if (id === undefined || (actionId !== 'run' && actionId !== 'keep')) throw new Error(`未知操作 ${actionId}`)
-      const { sessionId } = await decide(id, actionId, actor.channel === 'agent' ? (actor.name ?? '助手') : '你')
-      return sessionId === undefined ? '好的，这次不优化，之后跑够了再问' : '好的，「脚本」会重新总结脚本包、调卡住时间、把走通的步骤存成技能；脚本包的改动会在「脚本」页等你确认'
+      const { sessionId } = await decide(id, actionId, actor.channel === 'agent' ? (actor.name ?? MAIN_AGENT_NAME) : '你')
+      return sessionId === undefined ? '好的，这次不优化，之后跑够了再问' : '好的，「脚本助手」会重新总结脚本包、调卡住时间、把走通的步骤存成技能；脚本包的改动会在「脚本」页等你确认'
     }), 'adg-scripts optimize actions')
   })
 
@@ -84,7 +84,7 @@ export function optimizer(ctx: Context, library: () => ScriptLibrary, log: { war
         title: `要优化「${script.name}」吗？`,
         text: [
           `${script.name} ${why(script) ?? ''}，攒下的运行记录够用来优化它了。`,
-          '要让「脚本」agent 一次做完：按这些运行重新总结脚本包、按正常时的日志节奏调「多久没动静算卡住」、把反复走通的步骤存成只给它用的技能吗？脚本包要改的它会直接改好（之前的版本留在历史里），结果会告诉你。',
+          '要让「脚本助手」一次做完：按这些运行重新总结脚本包、按正常时的日志节奏调「多久没动静算卡住」、把反复走通的步骤存成只给它用的技能吗？脚本包要改的它会直接改好（之前的版本留在历史里），结果会告诉你。',
         ].join('\n'),
         severity: 'info',
         actions: [{ id: 'run', label: '优化脚本', style: 'primary' }, { id: 'keep', label: '这次不用' }],

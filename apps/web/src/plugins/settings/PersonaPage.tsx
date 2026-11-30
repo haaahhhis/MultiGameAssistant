@@ -154,6 +154,7 @@ export function PersonaPage({ client }: { client: AdgClient }) {
         {error !== null && <div className="notice error left persona-error"><Icon name="alert" /><span>{error}</span></div>}
         <div className="persona-panes">
           <div className="persona-form">
+            {scope === 'games' && <p className="muted small">每天发到飞书的日报（用 AI 总结时）也按这里写。</p>}
             <div className="field">
               <span className="field-title">风格</span>
               <div className="persona-tiles" role="radiogroup" aria-label="风格">

@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@adg/gateway'
-import { NOTIFY_CAPABILITY, type RequestParams } from '@adg/protocol'
+import { MAIN_AGENT_NAME, NOTIFY_CAPABILITY, type RequestParams } from '@adg/protocol'
 import { noticeActTool, noticesMessage } from './notices.ts'
 import { z } from 'zod'
 import { sessionConversations } from './conversations.ts'
@@ -120,12 +120,12 @@ export class AdgNotify extends Service {
       })
       // Agents working together (delegate.ts); the gateway keeps these from sub-agents. What 助手 hands out and hears back reaches the chat apps through the mirror.
       const agentOf = (sessionId: string) => scoped.adgGateway.agentOfSession(sessionId)
-      const agentName = (id: string) => (id === MAIN ? '助手' : scoped.adgGateway.roles.list().find(r => r.id === id)?.name ?? id)
-      scoped.adgGateway.agentPart('adg-notify agent_delegate', agent => agent.tools.register(delegateTool({ agents: () => [{ id: MAIN, name: '助手' }, ...scoped.adgGateway.roles.list()], conversations, agentOf })))
+      const agentName = (id: string) => (id === MAIN ? MAIN_AGENT_NAME : scoped.adgGateway.roles.list().find(r => r.id === id)?.name ?? id)
+      scoped.adgGateway.agentPart('adg-notify agent_delegate', agent => agent.tools.register(delegateTool({ agents: () => [{ id: MAIN, name: MAIN_AGENT_NAME }, ...scoped.adgGateway.roles.list()], conversations, agentOf })))
       scoped.adgGateway.agentPart('adg-notify agent_message', agent => agent.tools.register(messageTool({ desk: () => conversations()?.desk, agentOf })))
       scoped.adgGateway.agentPart('adg-notify agent_threads', agent => agent.tools.register(threadsTool({ list: () => scoped.adgGateway.handOffs.all(), name: agentName })))
       // The notices sent since 助手's last turn, told when its next one starts (notices.ts); notice_act answers them for the person.
-      scoped.adgGateway.agentPart('adg-notify notice_act', agent => agent.tools.register(noticeActTool(notify, gateway.roles.list().find(r => r.id === MAIN)?.name ?? '助手')))
+      scoped.adgGateway.agentPart('adg-notify notice_act', agent => agent.tools.register(noticeActTool(notify, gateway.roles.list().find(r => r.id === MAIN)?.name ?? MAIN_AGENT_NAME)))
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
       scoped.adgGateway.agentPart('adg-notify notices note', agent => agent.on('agent/pre-step' as never, (async (payload: NoticeStep, next: () => Promise<NoticeDecision>) => {
         const decision = await next()

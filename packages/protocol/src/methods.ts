@@ -99,6 +99,23 @@ export const Role = z.object({
 })
 export type Role = z.infer<typeof Role>
 
+/** The main agent's name: the app's own (it was 助手). */
+export const MAIN_AGENT_NAME = 'MultiGameAssistant'
+
+/**
+ * What the agents were called before 2026-11-30, by id: memories, old threads
+ * and the user may still use them, so a name given to agent_delegate or a
+ * timed task finds the agent by either.
+ */
+export const FORMER_AGENT_NAMES: Readonly<Record<string, string>> = {
+  main: '助手', games: '游戏', scripts: '脚本', pipelines: '编排', intervene: '干预',
+}
+
+/** Is `wanted` this agent: its id, its name, or what it was called before? */
+export function isAgentNamed(agent: { readonly id: string; readonly name: string }, wanted: string): boolean {
+  return wanted === agent.id || wanted === agent.name || wanted === FORMER_AGENT_NAMES[agent.id]
+}
+
 /**
  * A message sent while the agent was busy, still waiting in the session's
  * queue: `next-turn` starts a turn once the current one ends; `next-step` goes

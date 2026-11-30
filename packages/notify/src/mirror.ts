@@ -16,7 +16,7 @@
  */
 import type { SessionController, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
 import { convertRecord } from '@adg/gateway'
-import { BY_YOU, isQuiet, parseRelay, parseTask, parseThreadNote, reminderLine, reminderPrompts, type HandOff } from '@adg/protocol'
+import { BY_YOU, isQuiet, MAIN_AGENT_NAME, parseRelay, parseTask, parseThreadNote, reminderLine, reminderPrompts, type HandOff } from '@adg/protocol'
 import { TurnReply, type ConversationEvent } from './conversations.ts'
 import { personWords, type Actor, type MirrorPost } from './notify.ts'
 import { finalText, replyMarkdown, type Reply } from './reply.ts'
@@ -40,7 +40,7 @@ export interface MirrorDeps {
 }
 
 /** 助手, as people call it. */
-const MAIN_NAME = '助手'
+const MAIN_NAME = MAIN_AGENT_NAME
 /** Hand-offs whose last state was mirrored, at most. */
 const KEEP_SEEN = 200
 

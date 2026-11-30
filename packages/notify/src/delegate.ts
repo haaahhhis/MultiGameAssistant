@@ -21,7 +21,7 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { briefText, DECISION_AREAS, type HandOff } from '@adg/protocol'
+import { briefText, DECISION_AREAS, FORMER_AGENT_NAMES, isAgentNamed, MAIN_AGENT_NAME, type HandOff } from '@adg/protocol'
 import { z } from 'zod'
 import { type HandOffDesk } from './handoff.ts'
 import type { Conversations } from './notify.ts'
@@ -31,7 +31,7 @@ import type { Reply } from './reply.ts'
 export const MAX_OUT = 4
 
 /** Who asks, when the asking agent cannot be told (a client without the gateway). */
-export const DELEGATOR = '助手'
+export const DELEGATOR = MAIN_AGENT_NAME
 
 /** Work an agent takes longer than this on is stopped (and said to have failed). */
 const TIMEOUT_MS = 2 * 60 * 60_000
@@ -85,7 +85,7 @@ export function delegateTool(deps: DelegateDeps): ToolDefinition {
     parameters: {
       type: 'object',
       properties: {
-        agent: { type: 'string', description: 'agent 的名字或 id，例如「游戏」「脚本」。' },
+        agent: { type: 'string', description: 'agent 的名字或 id，例如「游戏助手」「脚本助手」。' },
         task: { type: 'string', description: '目标：要做成什么样，加上已经知道的情况。不写步骤。' },
         limits: { type: 'string', description: '边界：哪些不能动、做到哪一步为止，例如「只查不改」「不要重跑」（可选）。' },
         allow: { type: 'array', items: { type: 'string', enum: DECISION_AREAS.map(a => a.id) }, description: '用户已经明确要做、可以让对方直接做的改动类别（可选；不写就都交回给你决定）。' },
@@ -108,7 +108,7 @@ export function delegateTool(deps: DelegateDeps): ToolDefinition {
       if (parent === undefined) throw new Error('只能在会话里交出去')
       const caller = deps.agentOf?.(parent)
       const agents = deps.agents()
-      const agent = agents.find(a => a.name === wanted || a.id === wanted)
+      const agent = agents.find(a => isAgentNamed(a, wanted))
       if (agent === undefined) throw new Error(`没有叫「${wanted}」的 agent。可以交给：${agents.map(a => a.name).join('、') || '（没有）'}`)
       const conversations = deps.conversations()
       if (conversations === undefined) throw new Error('agent 服务还没有准备好')
@@ -209,7 +209,9 @@ export function threadsTool(deps: { list: () => readonly HandOff[]; name: (agent
       const all = deps.list()
       if (parsed.data.id == null) {
         const who = parsed.data.with
-        const about = who == null ? all : all.filter(h => h.by === who || h.to === who || h.by === deps.name(who) || deps.name(h.to) === who)
+        // By id, by name, or by what it was called when the thread began (threads keep `by` as it was then).
+        const agentId = (x: string) => Object.keys(FORMER_AGENT_NAMES).find(id => isAgentNamed({ id, name: deps.name(id) }, x)) ?? x
+        const about = who == null ? all : all.filter(h => agentId(h.by) === agentId(who) || agentId(h.to) === agentId(who))
         return (about.slice(-20).reverse().map(line).join('\n') || (who == null ? '（还没有线索）' : `（和「${who}」还没有线索）`)) as never
       }
       const found = all.find(h => h.id === parsed.data.id)

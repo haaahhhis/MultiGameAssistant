@@ -100,7 +100,7 @@ export class Pipelines {
   async save(input: Pipeline, by: 'user' | 'orchestrator' | 'agent'): Promise<{ pipeline: Pipeline; check: PipelineCheck }> {
     const existing = this.#pipelines.get(input.id)
     if (by === 'agent' && existing !== undefined && existing.draft !== true) {
-      throw new Error(`已经有一条保存过的流水线叫 ${input.id}，草稿不能覆盖它：要改它，用 agent_delegate 交给「编排」（它可以直接修改保存）；要另起一条，换一个 id`)
+      throw new Error(`已经有一条保存过的流水线叫 ${input.id}，草稿不能覆盖它：要改它，用 agent_delegate 交给「编排助手」（它可以直接修改保存）；要另起一条，换一个 id`)
     }
     const now = this.#now()
     const pipeline = Pipeline.parse({ ...input, createdAt: existing?.createdAt ?? now, updatedAt: now })

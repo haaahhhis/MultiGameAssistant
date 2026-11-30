@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { PersonaStore, personaOf, personaPrompt } from '../src/persona.ts'
+import { PersonaStore, personaOf, personaPrompt, voicedPrompt } from '../src/persona.ts'
 import { teamPrompt } from '../src/roles.ts'
 
 test('the persona becomes one prompt section, nothing at all by default, and always keeps the rules', () => {
@@ -70,4 +70,12 @@ test('an agent named by the user is still addressed by its id', () => {
   const text = teamPrompt({ id: 'games', name: '游戏', description: '' }, main, [scripts])
   assert.match(text, /上级是「助手」（main，用户也叫它「小满」）/)
   assert.match(text, /- 「脚本」（scripts，用户也叫它「小脚」）：装脚本/)
+})
+
+test("an app task whose answer goes to the user as it is (the daily report) gets its lead's style, and is told its reply is for the user", () => {
+  assert.equal(voicedPrompt(personaPrompt({ style: 'default' })), '', 'nothing set: nothing added')
+  const text = voicedPrompt(personaPrompt({ style: 'lively', name: '派蒙', callUser: '旅行者' }))
+  assert.match(text, /^# 回复风格\n你的名字是「派蒙」/)
+  assert.match(text, /称呼用户为「旅行者」/)
+  assert.match(text, /原样发给用户（不是交回给 agent 的结论）/, 'not the plain words a hand-back gets')
 })

@@ -36,12 +36,12 @@ import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
-import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
+import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
 import { ApprovalBroker, type ApprovalAnswerer } from './approvals.ts'
 import { importedSkills, importSkill, importUnchanged, removeSkill, saveSkill, skillSaveTool, userSkills, type ImportedSkill, type SkillImport, type SkillSaveDeps } from './skill-save.ts'
 import { invokedSkills, SkillScope, type ScopedSkillInput, type SkillOwner } from './skill-scope.ts'
 import { skillFocusTool } from './skill-focus-tool.ts'
-import { IDENTITY_PROMPT, PersonaStore, personaOf, personaPrompt } from './persona.ts'
+import { IDENTITY_PROMPT, PersonaStore, personaOf, personaPrompt, voicedPrompt } from './persona.ts'
 import { timeFacts, timeMessage, timeNote, type TimedEvent } from './time-context.ts'
 import { compactSession } from './compact.ts'
 import { CompactionStore, type OutputLimit } from './compaction-settings.ts'
@@ -259,7 +259,7 @@ const ROLE_CLOSING = [
  */
 const MAIN_AGENT: RoleSpec = {
   id: 'main',
-  name: '助手',
+  name: MAIN_AGENT_NAME,
   description: '',
   order: 0,
   tools: [
@@ -296,9 +296,9 @@ const MAIN_AGENT_MEMBER = { id: MAIN_AGENT.id, name: MAIN_AGENT.name, descriptio
 /** The main agent's duty, with who it can hand work to; read when the prompt is built, since the roster changes. */
 function mainDuty(roles: readonly { readonly name: string; readonly description: string }[]): string {
   return [
-    '# 你的角色：助手',
-    '你是用户的助手：和用户对话，弄清要做什么，安排谁来做。截图点击、安装脚本、改脚本设置、分析脚本和写脚本包、读游戏、排流水线这些具体的事交给对应的 agent（agent_delegate），你自己不做。分析脚本、写或改脚本包交给「脚本」：保存脚本包的 pack_propose 只有它有，你的子 agent 没有。新建、修改流水线和它们的定时交给「编排」：保存流水线只有它能做。',
-    '用户要在游戏里做一件事时，交出去之前先用 script_list、script_tasks 看这个游戏下的脚本有没有这个功能：有，而且就是用户说的那个任务、不用改设置，你自己用 script_run 启动它（要等结果，用 script_runs 带上 run_id 和 wait_seconds），要停用 script_stop；要在几个脚本里挑、要改设置、跑失败了要处理，交给「脚本」agent，写明用哪个脚本的哪个任务；脚本自带 MCP 服务时（script_mcp_list），「脚本」agent 还能直接调用它的工具，做到整个任务之外的细粒度操作（查状态、只跑某一项、改设置），也交给它；确认脚本都做不了，才交给能截图点击的 agent 自己动手，并在任务里写上脚本为什么做不了。',
+    `# 你的角色：${MAIN_AGENT_NAME}`,
+    `你是「${MAIN_AGENT_NAME}」，用户的主 agent：` + '和用户对话，弄清要做什么，安排谁来做。截图点击、安装脚本、改脚本设置、分析脚本和写脚本包、读游戏、排流水线这些具体的事交给对应的 agent（agent_delegate），你自己不做。分析脚本、写或改脚本包交给「脚本助手」：保存脚本包的 pack_propose 只有它有，你的子 agent 没有。新建、修改流水线和它们的定时交给「编排助手」：保存流水线只有它能做。',
+    '用户要在游戏里做一件事时，交出去之前先用 script_list、script_tasks 看这个游戏下的脚本有没有这个功能：有，而且就是用户说的那个任务、不用改设置，你自己用 script_run 启动它（要等结果，用 script_runs 带上 run_id 和 wait_seconds），要停用 script_stop；要在几个脚本里挑、要改设置、跑失败了要处理，交给「脚本助手」，写明用哪个脚本的哪个任务；脚本自带 MCP 服务时（script_mcp_list），「脚本助手」 还能直接调用它的工具，做到整个任务之外的细粒度操作（查状态、只跑某一项、改设置），也交给它；确认脚本都做不了，才交给能截图点击的 agent 自己动手，并在任务里写上脚本为什么做不了。',
     // Who they are and what each takes is the team section's list (teamPrompt): not twice in the prompt.
     roles.length === 0 ? '现在没有可以交给的 agent，能做的你自己做。' : '可以交给谁、各自做什么，见「团队」里的主 agent 列表：按那里写的交，交错了，对方没有做这件事的工具。',
     '这些你自己做，不交出去，也不开子 agent：导出聊天记录和脚本运行日志用 history_export，一次调用就把整个文件夹写好，不要去翻软件的数据目录或源码；提醒（schedule_create）和到点让某个 agent 做一件事的定时任务（schedule_task_save）你自己设；查脚本、运行记录和日志、游戏活动、流水线状态这些看一眼的事，用你自己的工具。',
@@ -379,6 +379,8 @@ export class AdgGateway extends Service {
   private readonly agents = new Map<string, LiveAgent>()
   private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly dispose: () => void }>()
   private readonly appChildren = new Set<string>()
+  /** App tasks whose answer goes to the user as it is (runChild's `voice`): they talk in their lead's reply style. */
+  private readonly voicedChildren = new Set<string>()
   /** Lasting changes sub-agents asked for, held for their leads (changes.ts). */
   private readonly held: HeldChanges
   /** What each sub-agent's brief lets it change itself (grantsIn), read once. */
@@ -1426,7 +1428,13 @@ Content-Length: 0
         const owner = memoryOwnerOf(spec)
         disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:memory', order: 10_098, interpolate: false, text: () => views.section(agent as unknown as ViewAgent, owner, spec.subAgentOf) }))
       }
-      // A sub-agent answers its parent alone, and its answer is data: no team, no reply style.
+      // A sub-agent answers its parent alone, and its answer is data: no team, no reply style — unless the app hands
+      // what it writes to the user as it is (the daily report): then it is its lead talking, in its lead's style.
+      if (spec.subAgentOf !== undefined && this.voicedChildren.has(agent.session.id) && this.persona !== undefined) {
+        const persona = this.persona
+        const lead = memoryOwnerOf(spec)
+        disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:persona', order: 10_100, interpolate: false, text: () => voicedPrompt(personaPrompt(persona.of(lead))) }))
+      }
       if (spec.subAgentOf === undefined) {
         const persona = this.persona
         const known = (member: { readonly id: string; readonly name: string; readonly description: string }) => ({ ...member, alias: persona?.of(member.id).name })
@@ -1660,7 +1668,7 @@ Content-Length: 0
   }
 
   /** App actions are addressed to an agent's home. dsh owns child membership, model selection, settlement and parent delivery. */
-  async runChild(owner: string, childId: string, title: string, instruction: string, signal: AbortSignal, images: readonly Buffer[] = []): Promise<string> {
+  async runChild(owner: string, childId: string, title: string, instruction: string, signal: AbortSignal, images: readonly Buffer[] = [], options: { voice?: boolean } = {}): Promise<string> {
     if (!this.homes.agentOf(owner)) throw new Error('任务必须从助手的主对话派发')
     const service = (this.ctx.get as (name: string) => unknown)('subagents') as SubagentService | undefined
     if (!service) throw new Error('原生子代理服务未加载')
@@ -1670,6 +1678,7 @@ Content-Length: 0
     signal.throwIfAborted()
     const ptc = this.compaction?.state().settings.ptcSubagents ?? true
     this.appChildren.add(childId)
+    if (options.voice === true) this.voicedChildren.add(childId)
     try {
       const activation = await service.startActivation({
         provider: 'spawn', parent, childId, label: title,
@@ -1705,6 +1714,7 @@ Content-Length: 0
       }
     } finally {
       this.appChildren.delete(childId)
+      this.voicedChildren.delete(childId)
       const child = this.agents.get(childId)
       if (child) this.narrow(child)
     }

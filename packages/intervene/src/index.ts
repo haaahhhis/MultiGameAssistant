@@ -98,9 +98,9 @@ export class AdgIntervene extends Service {
         const lead = own ?? ctx.get('agentDefaultModel')?.currentSelection()
         if (lead === undefined) return undefined
         const fix = '在「设置 → 模型」换成能看图的（例如 Claude、GPT-4o、Gemini、通义 VL）'
-        if (!(await sees(lead.provider, lead.model))) return `${own === undefined ? '默认模型' : '「干预」的模型'} ${lead.model} 不能看图片，agent 没法查看截图；${fix}`
+        if (!(await sees(lead.provider, lead.model))) return `${own === undefined ? '默认模型' : '「干预助手」的模型'} ${lead.model} 不能看图片，agent 没法查看截图；${fix}`
         const sub = gateway?.subAgentModel(INTERVENE_ROLE.id)
-        if (sub !== undefined && !(await sees(sub.provider, sub.model))) return `「干预」的子 agent 用的 ${sub.model} 不能看图片，没法截图看画面；${fix}`
+        if (sub !== undefined && !(await sees(sub.provider, sub.model))) return `「干预助手」的子 agent 用的 ${sub.model} 不能看图片，没法截图看画面；${fix}`
         return undefined
       },
       revealWindows: async runId => process.platform === 'win32' ? (await screens.reveal(await ownerOf(runId))).windows : [],

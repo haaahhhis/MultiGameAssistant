@@ -69,7 +69,7 @@ export type Config = z.input<typeof ConfigSchema>
 /** The role agent that reads games and writes the daily report: those sessions are listed under it. */
 export const GAME_ROLE: RoleSpec = {
   id: 'games',
-  name: '游戏',
+  name: '游戏助手',
   description: '读游戏活动和资讯、写日报、添加游戏',
   handles: '游戏本身的事交给它：查游戏的活动、资讯、卡池和进度（官网、公告，必要时进游戏看画面）并记进日历，写日报，添加游戏、找游戏的安装路径。不运行、不安装脚本。',
   order: 20,
@@ -81,7 +81,7 @@ export const GAME_ROLE: RoleSpec = {
   tools: ['game_*', 'screen_*', 'window_*', 'browser_*', 'emulator_status', 'emulator_start', 'script_list', 'script_tasks', 'script_runs', 'script_run_log', 'skill_hub_list', 'system_info', 'skill_focus', 'skill_save'],
   duty: [
     '# 你的角色：游戏',
-    '你是 MultiGameAssistant 的「游戏」agent：读游戏的活动、资讯和进度并记下来（game_record），写日报，添加游戏。',
+    '你是 MultiGameAssistant 的「游戏助手」agent：读游戏的活动、资讯和进度并记下来（game_record），写日报，添加游戏。',
     '不安装、运行或修脚本，不改流水线和定时；需要这些时交给对应的同事（agent_delegate），或者在回复里说清楚。',
   ].join('\n'),
 }
@@ -1631,7 +1631,8 @@ export class AdgGameIntel extends Service {
     const local = wallClock(now, Intl.DateTimeFormat().resolvedOptions().timeZone)
     const conversations = sessionConversations(sessions, () => this.ctx.get('adgGateway')?.workspaceDir(), undefined, () => this.ctx.get('adgGateway'))
     try {
-      const work = await conversations.prepareTask(GAME_ROLE.id, `日报：${local.month}月${local.day}日`)
+      // Sent as it is: written in 游戏's reply style (the gateway gives the task its persona).
+      const work = await conversations.prepareTask(GAME_ROLE.id, `日报：${local.month}月${local.day}日`, undefined, { voice: true })
       const prompt = [
         '把下面这些近期的游戏活动写成今天发到飞书的日报正文。只根据给出的内容写，不调用工具，不提问。',
         '要求：中文，按游戏分段（段首用【游戏名】），每个游戏一两句；先说日常、周常还差哪几项、什么时候重置（都做完了一句带过；周常快重置还没做完要提醒），再说快结束且没做完的活动（写清剩几天、还差什么），最后说刚开始和即将开始的；用户已做完的不用提醒；不用 Markdown 标题、加粗或表格；整篇不超过 12 行。语气、称呼和自称按你的「回复风格」来（没有设定就平实地写）：可以用一句符合风格的话开头，内容照上面的要求，不要客套的结束语。',

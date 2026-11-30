@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
+import { MAIN_AGENT_NAME } from '@adg/protocol'
 import { delegateTool, HANDED, MAX_OUT } from '../src/delegate.ts'
 import type { Conversations, HandOffInput } from '../src/notify.ts'
 import type { Reply } from '../src/reply.ts'
@@ -29,11 +30,11 @@ test("work handed on goes to the agent as 助手's, returns at once, and tells �
   assert.deepEqual(value, { agent: '游戏', id: 'call-7' }, 'before the work is done')
   const handed = fake.handed[0]!
   assert.deepEqual(handed.to, { id: 'games', name: '游戏' })
-  assert.equal(handed.by, '助手')
+  assert.equal(handed.by, MAIN_AGENT_NAME)
   assert.equal(handed.title, '读明日方舟今天的活动')
   assert.equal(handed.task, '读明日方舟今天的活动\n只看国服\n\n边界：只读不记\n完成标准：列出今天结束的活动，没有就说没有', 'the goal first, then its limits and when it is done')
   assert.equal(handed.expecting, '今天结束的活动')
-  assert.deepEqual(handed.from, { sessionId: 'main-1', callId: 'call-7', asker: '助手' })
+  assert.deepEqual(handed.from, { sessionId: 'main-1', callId: 'call-7', asker: MAIN_AGENT_NAME })
   assert.equal(handed.relay, true, 'its reply comes back as a message')
   assert.equal(handed.relayed, relayed, 'and to the chat person 助手 was answering')
   assert.deepEqual(tool.output!.render!({}, value as never), [{ type: 'text', text: HANDED('游戏') }])
@@ -82,13 +83,26 @@ test('the asker can let the doer make some lasting changes itself; other kinds w
 
 test('an agent cannot hand work to itself: its own work it does, or gives a sub-agent (11-30: 助手 → 助手)', async () => {
   const fake = fakeConversations()
-  const agents = [{ id: 'main', name: '助手' }, ...AGENTS]
+  const agents = [{ id: 'main', name: MAIN_AGENT_NAME }, ...AGENTS]
   const tool = delegateTool({ agents: () => agents, conversations: () => fake.conversations, agentOf: sessionId => (sessionId === 'scripts-1' ? AGENTS[1] : sessionId === 'main-1' ? agents[0] : undefined) })
-  await assert.rejects(tool.execute({ agent: '助手', task: '写一个文件', done_when: '写好' }, exec('main-1', 'c1')), /不能交给自己.*subagent/)
+  await assert.rejects(tool.execute({ agent: MAIN_AGENT_NAME, task: '写一个文件', done_when: '写好' }, exec('main-1', 'c1')), /不能交给自己.*subagent/)
+  await assert.rejects(tool.execute({ agent: '助手', task: '写一个文件', done_when: '写好' }, exec('main-1', 'c1b')), /不能交给自己/, 'by its former name too')
   await assert.rejects(tool.execute({ agent: 'scripts', task: '查脚本', done_when: '查完' }, exec('scripts-1', 'c2')), /不能交给自己（你就是「脚本」）/)
   await assert.rejects(tool.execute({ agent: '助手', task: 'x', done_when: 'y' }, exec('unknown', 'c3')), /不能交给自己/, 'a conversation of no role is 助手\'s')
   assert.equal(fake.handed.length, 0)
   await tool.execute({ agent: '助手', task: '帮我看看', done_when: '看完' }, exec('scripts-1', 'c4'))
   assert.equal(fake.handed[0]!.relay, true, 'to another role it goes as before')
+  fake.release()
+})
+
+test('agents are found by their name, their id, or what they were called before (助手 → MultiGameAssistant, 脚本 → 脚本助手)', async () => {
+  const fake = fakeConversations()
+  const renamed = [{ id: 'main', name: MAIN_AGENT_NAME }, { id: 'games', name: '游戏助手' }, { id: 'scripts', name: '脚本助手' }]
+  const tool = delegateTool({ agents: () => renamed, conversations: () => fake.conversations, agentOf: sessionId => (sessionId === 'games-1' ? renamed[1] : undefined) })
+  for (const [i, wanted] of ['脚本助手', 'scripts', '脚本'].entries()) {
+    assert.deepEqual(await tool.execute({ agent: wanted, task: '查脚本', done_when: '查完' }, exec('main-1', `s${i}`)), { agent: '脚本助手', id: `s${i}` })
+  }
+  assert.deepEqual(await tool.execute({ agent: '助手', task: '汇报', done_when: '说完' }, exec('games-1', 'g1')), { agent: MAIN_AGENT_NAME, id: 'g1' })
+  await assert.rejects(tool.execute({ agent: '编排', task: 'x', done_when: 'y' }, exec('main-1', 'x')), /没有叫「编排」的 agent。可以交给：MultiGameAssistant、游戏助手、脚本助手/)
   fake.release()
 })

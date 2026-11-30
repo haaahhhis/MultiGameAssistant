@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
-import type { HandOff, Role, SessionItem } from '@adg/protocol'
+import { MAIN_AGENT_NAME, type HandOff, type Role, type SessionItem } from '@adg/protocol'
 import type { IconName } from './components/Icons.tsx'
 import { useStore } from './hooks.ts'
 
@@ -34,7 +34,7 @@ export interface Agent {
 
 const ROLE_ICON: Readonly<Record<string, IconName>> = { intervene: 'alert', games: 'gamepad', scripts: 'package', pipelines: 'flow' }
 
-export const MAIN: Agent = { id: MAIN_AGENT, name: '助手', description: '和你对话、替你安排；飞书里的消息也到这里', icon: 'chat' }
+export const MAIN: Agent = { id: MAIN_AGENT, name: MAIN_AGENT_NAME, description: '和你对话、替你安排；飞书里的消息也到这里', icon: 'chat' }
 
 export function agentOf(role: Role): Agent {
   return { id: role.id, name: role.name, description: role.description, icon: ROLE_ICON[role.id] ?? 'sparkles' }

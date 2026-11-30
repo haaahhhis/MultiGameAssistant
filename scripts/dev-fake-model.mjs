@@ -27,10 +27,10 @@ const llm = await startFakeLlm({
     if (!Array.isArray(body.tools) || body.tools.length === 0) return { text: '模拟会话' } // title request
     if (last?.role === 'tool') {
       const called = messages.findLast(m => m.role === 'assistant')?.tool_calls?.[0]?.function?.name
-      if (called === 'agent_delegate') return { text: '（模拟模型）已经交给「游戏」去读明日方舟今天的活动，它读完会发回来。' }
+      if (called === 'agent_delegate') return { text: '（模拟模型）已经交给「游戏助手」去读明日方舟今天的活动，它读完会发回来。' }
       if (called === 'schedule_task_save') {
         const link = /"link":\s*"([^"]+)"/.exec(textOf(last.content))?.[1] ?? '#/schedule'
-        return { text: `（模拟模型）设好了：工作日每天 09:00 交给「游戏」看三天内结束的活动。[查看定时任务](${link})` }
+        return { text: `（模拟模型）设好了：工作日每天 09:00 交给「游戏助手」看三天内结束的活动。[查看定时任务](${link})` }
       }
       return { text: `命令已执行，输出：${textOf(last.content).trim() || '（无输出）'}` }
     }

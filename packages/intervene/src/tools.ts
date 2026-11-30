@@ -234,7 +234,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'intervention_done',
-      description: '处理脚本异常时最后调用（只在「干预」会话里）：resolved = 已经恢复，脚本继续；retry = 需要重新运行这个任务（例如更新了脚本、游戏重启了）；give-up = 处理不了，交给用户。summary 写清楚原因、做了什么、用户需要做什么。',
+      description: '处理脚本异常时最后调用（只在「干预助手」会话里）：resolved = 已经恢复，脚本继续；retry = 需要重新运行这个任务（例如更新了脚本、游戏重启了）；give-up = 处理不了，交给用户。summary 写清楚原因、做了什么、用户需要做什么。',
       properties: {
         result: { type: 'string', enum: ['resolved', 'retry', 'give-up'] },
         summary: { type: 'string', description: '一两句话的说明。' },
