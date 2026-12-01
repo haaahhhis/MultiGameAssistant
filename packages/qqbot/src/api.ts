@@ -17,6 +17,9 @@
  *   must be applied for; Identify fails without it). A reply carries the
  *   message's id and a sequence (several replies to one message); without
  *   them it is an active message, which a person may have turned off.
+ * - Stream: POST /v2/users/{openid}/stream_messages, a markdown message that
+ *   fills in as it is written (replace mode: each piece is the whole text so
+ *   far, starting with what is shown), as a reply to a message.
  */
 
 export type ConnectionState = 'idle' | 'connecting' | 'connected' | 'failed'
@@ -44,6 +47,18 @@ export interface QQOutgoing {
   readonly buttons?: readonly (readonly QQButton[])[]
 }
 
+/** A piece of a streamed message (see {@link QQApi.streamMessage}). */
+export interface QQStreamPiece {
+  readonly text: string
+  /** 0, 1, 2, … within the stream. */
+  readonly index: number
+  readonly done: boolean
+  readonly streamId?: string | undefined
+  readonly reply: { readonly msgId: string; readonly seq: number }
+  /** A reply to a message older than QQ takes replies to (is_wakeup). */
+  readonly wakeup?: boolean
+}
+
 export interface QQApi {
   /** @throws QQError when the AppID / AppSecret are wrong. */
   token(): Promise<string>
@@ -51,6 +66,12 @@ export interface QQApi {
   sendText(openId: string, text: string, reply?: { readonly msgId: string; readonly seq: number }): Promise<string>
   /** The same for any message: markdown, and buttons under it. @throws QQError when QQ does not take it (e.g. buttons the bot may not send). */
   sendMessage(openId: string, message: QQOutgoing, reply?: { readonly msgId: string; readonly seq: number }): Promise<string>
+  /**
+   * One piece of a streamed markdown message (stream_messages): the whole text so far, which must start
+   * with what the message already shows. The first piece (no `streamId`) makes the message and gives its
+   * id; `done` closes it. A stream is always a reply to a person's message. @returns the stream's id.
+   */
+  streamMessage(openId: string, piece: QQStreamPiece): Promise<string>
   /** Open the gateway; reconnects by itself after a drop. */
   connect(handlers: { message(event: QQMessage): void }, onState: (state: ConnectionState, error?: string) => void): Promise<void>
   connectionState(): ConnectionState
@@ -79,6 +100,8 @@ const HINTS: Readonly<Record<number, string>> = {
   40034005: '要回复的消息已经过期',
   22009: '消息发送太频繁，被限制了',
   40054005: '对方关闭了机器人的主动消息',
+  40007: '流式消息已经显示的开头不能改',
+  50002: '流式消息发得太频繁，被限制了',
 }
 
 /** The gateway's close codes after which connecting again cannot help. */
@@ -225,6 +248,14 @@ export function httpApi(options: HttpApiOptions): QQApi {
     token,
     sendText: (openId, text, reply) => sendMessage(openId, { text }, reply),
     sendMessage,
+    async streamMessage(openId, piece) {
+      const sent = await request<{ id?: string }>('发送流式消息', 'POST', `/v2/users/${encodeURIComponent(openId)}/stream_messages`, {
+        input_mode: 'replace', input_state: piece.done ? 10 : 1, index: piece.index, content_type: 'markdown', content_raw: piece.text,
+        msg_id: piece.reply.msgId, msg_seq: piece.reply.seq,
+        ...(piece.streamId === undefined ? {} : { stream_msg_id: piece.streamId }), ...(piece.wakeup === true ? { is_wakeup: true } : {}),
+      })
+      return sent.id ?? piece.streamId ?? ''
+    },
     async connect(handlers, onState) {
       closed = false
       await open(handlers, onState)

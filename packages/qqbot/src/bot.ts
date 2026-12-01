@@ -10,16 +10,24 @@
  * need the platform's approval) or markdown: then the message goes without
  * them, as text saying what to reply, and the bot remembers not to try again
  * until it reconnects.
+ *
+ * A person's message goes to 助手 at once, also while it works: into the turn
+ * going on, like a message typed in the app (插入当前轮次). What 助手 says while
+ * it works reaches them while it types it: each piece one streamed message
+ * that fills in (stream_messages) and closes when 助手 goes on; the last one
+ * closes as the round's summary. Where QQ takes no streams, each piece goes
+ * as a message once it is said. Everything to one person goes out in order,
+ * as replies to their latest message while QQ takes them (an hour, a few per
+ * message), else as active messages.
  */
 import type { ApprovalRequested, ChannelCheck, ChannelStatus, QQPending, QQSettings, QuestionItem, QuestionRequested } from '@adg/protocol'
-import { approvalText, questionText, replyMarkdown, replyPlain, type Actor, type Channel, type MirrorPost, type Notice, type Reply } from '@adg/notify'
+import { approvalText, finalKey, questionText, replyMarkdown, replyPlain, replyRest, type Actor, type Channel, type MirrorPost, type Notice, type Reply, type Said, type Typing } from '@adg/notify'
 import { QQError, type ConnectionState, type QQApi, type QQButton, type QQMessage } from './api.ts'
 
 /** What the bot needs from `@adg/notify`. */
 export interface NotifyPort {
-  inbound(message: { actor: Actor; text: string }): Promise<Reply>
-  /** The agent waits for this person's answer: their message goes at once, not after the one waiting for it. */
-  waiting?(actor: Actor): boolean
+  /** `onSay`: what the agent says while it works, as it says it; `onTyping`: its words while it types them. */
+  inbound(message: { actor: Actor; text: string; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply>
   /** The question the agent waits for this person to answer next: its choices go under the reply. */
   nextQuestion?(actor: Actor): QuestionItem | undefined
 }
@@ -51,6 +59,30 @@ export interface BotOptions {
   readonly ackAfterMs?: number
   /** Waits before trying again after a start that did not connect; the last repeats. @default [5s, 15s, 30s, 1min, 5min] */
   readonly retryDelaysMs?: readonly number[]
+  /** How often a message being typed is brought up to date, at most. @default 1000 */
+  readonly streamEveryMs?: number
+}
+
+/** A message 助手 is typing to one person, shown as QQ's streamed message (stream_messages). */
+interface Stream {
+  readonly openId: string
+  readonly reply: { readonly msgId: string; readonly seq: number }
+  readonly wakeup: boolean
+  /** QQ's id for it, once its first piece is in. */
+  id: string | undefined
+  /** The next piece's index. */
+  index: number
+  /** What it shows. */
+  shown: string
+  /** What it should show next. */
+  want: string
+  /** When a piece last went. */
+  last: number
+  timer: ReturnType<typeof setTimeout> | undefined
+  /** Closing (its words are said); then what to send instead if it cannot show them. */
+  closing: Outgoing | undefined
+  /** QQ refused a piece: what it shows stays as it is. */
+  broken: boolean
 }
 
 export const DEFAULT_QQ: QQSettings = { enabled: false, allowedUsers: [] }
@@ -59,6 +91,10 @@ const KEEP_PENDING = 20
 const RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 300_000]
 /** A reply to a person's message is a passive message for an hour; later it goes as an active one. */
 const PASSIVE_MS = 55 * 60_000
+/** QQ takes this many replies to one message. */
+const MAX_REPLIES = 5
+/** What of 助手's words each person got, at most (keys). */
+const KEEP_GOT = 200
 
 export class QQBot implements Channel {
   readonly id = 'qq'
@@ -70,11 +106,18 @@ export class QQBot implements Channel {
   #error: string | undefined
   #checks: ChannelCheck[] = []
   #secretConfigured = false
-  readonly #queues = new Map<string, Promise<void>>()
+  /** Each person's messages out, one after another: what 助手 says arrives in the order it said it. */
+  readonly #outbox = new Map<string, Promise<void>>()
+  /** Each person's latest message: what goes to them is a reply to it while QQ takes one. */
+  readonly #replyTo = new Map<string, { msgId: string; at: number; seq: number }>()
+  /** What of 助手's words each person got (reply.ts keys): answers to two messages following one turn, and the mirror, say each thing once. */
+  readonly #got = new Map<string, Set<string>>()
+  /** Messages being typed, by `openId:attempt`; once typed, by `openId:key` of the words they became. */
+  readonly #streams = new Map<string, Stream>()
   /** Approvals and questions asked of a person here: id → their user_openid. */
   readonly #asked = new Map<string, string>()
   /** What QQ took or refused since connecting (undefined: not tried yet). */
-  #formats: { markdown?: boolean; buttons?: boolean } = {}
+  #formats: { markdown?: boolean; buttons?: boolean; stream?: boolean } = {}
   #generation = 0
   #retryTimer: ReturnType<typeof setTimeout> | undefined
   #retries = 0
@@ -157,6 +200,8 @@ export class QQBot implements Channel {
     this.#api?.close()
     this.#api = undefined
     this.#connection = 'idle'
+    for (const stream of this.#streams.values()) clearTimeout(stream.timer)
+    this.#streams.clear()
   }
 
   // ── settings ──────────────────────────────────────────────────────────
@@ -245,14 +290,14 @@ export class QQBot implements Channel {
   // ── out ───────────────────────────────────────────────────────────────
 
   async send(notice: Notice): Promise<void> {
-    const api = this.#ready()
+    this.#ready()
     const people = this.#state.settings.allowedUsers
     if (people.length === 0) throw new Error('还没有允许任何 QQ 用户')
     const errors: string[] = []
     let delivered = 0
     for (const { openId } of people) {
       try {
-        await this.#deliver(api, openId, noticeMessage(notice))
+        await this.#post(openId, noticeMessage(notice))
         delivered++
       } catch (error) {
         errors.push(message(error))
@@ -263,23 +308,28 @@ export class QQBot implements Channel {
 
   async sendTo(openId: string, notice: Notice): Promise<void> {
     if (!this.#allowed(openId)) throw new Error('这个 QQ 用户没有被允许')
-    await this.#ready().sendText(openId, noticeText(notice))
+    this.#ready()
+    await this.#post(openId, noticeText(notice))
   }
 
-  /** 助手's conversation, to each allowed person but `except`. */
+  /** 助手's conversation, to each allowed person but `except`, and but whoever got these words already. */
   async mirror(post: MirrorPost, except: string | undefined): Promise<void> {
-    const api = this.#ready()
+    this.#ready()
+    const message: Outgoing = post.markdown === true ? { markdown: post.text, plain: plainText(post.text) } : { markdown: post.text, plain: post.text }
+    const sends: Promise<void>[] = []
     for (const { openId } of this.#state.settings.allowedUsers) {
-      if (openId === except) continue
-      await this.#deliver(api, openId, post.markdown === true ? { markdown: post.text, plain: plainText(post.text) } : { markdown: post.text, plain: post.text })
+      if (openId === except || !this.#first(openId, post.key)) continue
+      sends.push(this.#post(openId, message))
     }
+    await Promise.all(sends)
   }
 
   /** A conversation's approvals, to its person only, as text; other sessions' stay in the app. */
   readonly approvals = {
     active: (owner: string | undefined) => owner !== undefined && this.#connection === 'connected' && this.#allowed(owner),
     ask: async (request: ApprovalRequested, owner: string | undefined) => {
-      await this.#deliver(this.#ready(), owner!, approvalMessage(request))
+      this.#ready()
+      await this.#post(owner!, approvalMessage(request))
       this.#asked.set(request.approvalId, owner!)
     },
     resolved: async (approvalId: string, outcome: string) => this.#settled(approvalId, outcome === 'cancelled' ? 'agent 已取消这个操作' : outcome === 'unavailable' ? '这个确认已失效' : undefined),
@@ -289,7 +339,8 @@ export class QQBot implements Channel {
   readonly questions = {
     active: (owner: string | undefined) => this.approvals.active(owner),
     ask: async (request: QuestionRequested, owner: string | undefined) => {
-      await this.#deliver(this.#ready(), owner!, questionMessage(request))
+      this.#ready()
+      await this.#post(owner!, questionMessage(request))
       this.#asked.set(request.questionId, owner!)
     },
     resolved: async (questionId: string, outcome: string) => this.#settled(questionId, outcome === 'cancelled' ? 'agent 不再等这个回答了' : outcome === 'unavailable' ? '这个问题已失效' : undefined),
@@ -300,7 +351,172 @@ export class QQBot implements Channel {
     const owner = this.#asked.get(id)
     this.#asked.delete(id)
     if (owner === undefined || note === undefined || this.#api === undefined) return
-    await this.#api.sendText(owner, `（${note}）`).catch(() => {})
+    await this.#post(owner, `（${note}）`).catch(() => {})
+  }
+
+  /**
+   * To one person, after what is already on its way to them: as a reply to their latest message while QQ
+   * takes one, else (or when QQ refuses the reply) as an active message.
+   */
+  #post(openId: string, message: Outgoing | string): Promise<void> {
+    return this.#enqueue(openId, () => this.#sendNow(openId, message))
+  }
+
+  /** Run `job` for this person after what is already on its way to them. */
+  #enqueue(openId: string, job: () => Promise<void>): Promise<void> {
+    const next = (this.#outbox.get(openId) ?? Promise.resolve()).catch(() => {}).then(job)
+    this.#outbox.set(openId, next)
+    void next.catch(() => {}).then(() => { if (this.#outbox.get(openId) === next) this.#outbox.delete(openId) })
+    return next
+  }
+
+  async #sendNow(openId: string, message: Outgoing | string): Promise<void> {
+    const api = this.#ready()
+    const send = async (reply?: { msgId: string; seq: number }) => {
+      if (typeof message === 'string') await api.sendText(openId, message, reply)
+      else await this.#deliver(api, openId, message, reply)
+    }
+    const reply = this.#nextReply(openId)
+    if (reply === undefined) return send()
+    try {
+      await send(reply)
+    } catch {
+      this.#replyTo.delete(openId)
+      await send()
+    }
+  }
+
+  // ── typing: QQ's streamed messages ────────────────────────────────────
+
+  /** 助手's words while it types them: one QQ message that fills in, kept up to date about once a second. */
+  #typing(openId: string, typing: Typing): void {
+    const at = `${openId}:${typing.id}`
+    const stream = this.#streams.get(at)
+    if (typing.kind !== 'typing') {
+      this.#streams.delete(at)
+      if (stream === undefined) return
+      if (typing.kind === 'committed' && !this.#got.get(openId)?.has(typing.key)) this.#streams.set(`${openId}:${typing.key}`, stream)
+      // Came to nothing (or its words already went as a message of their own): what it shows cannot be taken back, so it ends there.
+      else void this.#finish(stream, typing.kind === 'dropped' && stream.want !== '' ? `${stream.want}…` : stream.want, undefined).catch(() => {})
+      return
+    }
+    if (stream === undefined) {
+      if (this.#formats.stream === false || this.#formats.markdown === false) return
+      const reply = this.#streamReply(openId)
+      if (reply === undefined) return
+      const started: Stream = { openId, ...reply, id: undefined, index: 0, shown: '', want: typing.text, last: 0, timer: undefined, closing: undefined, broken: false }
+      this.#streams.set(at, started)
+      this.#schedule(started)
+      return
+    }
+    if (stream.closing !== undefined || stream.broken) return
+    stream.want = typing.text
+    this.#schedule(stream)
+  }
+
+  /**
+   * The typed message the words of `key` became, if one did: taken, to be closed with `text` (they, or
+   * the summary that starts with them). Not yet known to have become them (the stream's end was late),
+   * the one of this person's still being typed that `text` goes on from.
+   */
+  #typed(openId: string, key: string | undefined, text: string): Stream | undefined {
+    if (key === undefined) return undefined
+    const exact = this.#streams.get(`${openId}:${key}`)
+    if (exact !== undefined) {
+      this.#streams.delete(`${openId}:${key}`)
+      return exact
+    }
+    for (const [at, stream] of this.#streams) {
+      if (stream.openId !== openId || stream.closing !== undefined || stream.want === '' || !text.startsWith(stream.want)) continue
+      this.#streams.delete(at)
+      return stream
+    }
+    return undefined
+  }
+
+  /** A stream is a reply to the person's latest message: while QQ takes replies to it, else as a wake-up (is_wakeup). */
+  #streamReply(openId: string): { reply: { msgId: string; seq: number }; wakeup: boolean } | undefined {
+    const passive = this.#nextReply(openId)
+    if (passive !== undefined) return { reply: passive, wakeup: false }
+    const latest = this.#replyTo.get(openId)
+    return latest === undefined ? undefined : { reply: { msgId: latest.msgId, seq: ++latest.seq }, wakeup: true }
+  }
+
+  #schedule(stream: Stream): void {
+    if (stream.timer !== undefined) return
+    const wait = Math.max(0, stream.last + (this.#options.streamEveryMs ?? 1000) - Date.now())
+    stream.timer = setTimeout(() => {
+      stream.timer = undefined
+      void this.#enqueue(stream.openId, () => this.#piece(stream)).catch(() => {})
+    }, wait)
+    stream.timer.unref?.()
+  }
+
+  /**
+   * Close a typed message with `text` (what its words became). When QQ cannot show them there (the text
+   * no longer starts with what it shows, or QQ refuses), `instead` goes as a message of its own.
+   */
+  #finish(stream: Stream, text: string, instead: Outgoing | undefined): Promise<void> {
+    clearTimeout(stream.timer)
+    stream.timer = undefined
+    stream.want = text
+    stream.closing = instead ?? { markdown: '', plain: '' }
+    return this.#enqueue(stream.openId, () => this.#piece(stream))
+  }
+
+  /** Bring a typed message up to date, or close it; runs in the person's outbox. */
+  async #piece(stream: Stream): Promise<void> {
+    const closing = stream.closing
+    if (closing === undefined && (stream.broken || stream.want === stream.shown || !stream.want.startsWith(stream.shown))) return
+    if (closing !== undefined && stream.index < 0) return
+    const instead = closing !== undefined && closing.markdown !== '' ? closing : undefined
+    // Closing one that shows nothing yet with nothing to say, or one QQ stopped taking: the words, if any, as a message.
+    if (closing !== undefined && (stream.broken || stream.id === undefined && (instead === undefined || stream.want === ''))) {
+      stream.index = -1
+      if (instead !== undefined) await this.#sendNow(stream.openId, instead)
+      return
+    }
+    const fits = stream.want.startsWith(stream.shown)
+    const text = fits ? stream.want : stream.shown
+    const done = closing !== undefined
+    try {
+      const id = await this.#ready().streamMessage(stream.openId, { text, index: stream.index, done, streamId: stream.id, reply: stream.reply, wakeup: stream.wakeup })
+      stream.id ??= id
+      stream.index = done ? -1 : stream.index + 1
+      stream.shown = text
+      stream.last = Date.now()
+      this.#formats.stream = true
+      if (done && !fits && instead !== undefined) await this.#sendNow(stream.openId, instead)
+    } catch (error) {
+      const first = stream.id === undefined
+      stream.broken = true
+      if (first && !stream.wakeup && error instanceof QQError && this.#formats.stream !== true) {
+        this.#formats.stream = false
+        this.#options.log.info(`qq: streamed messages not accepted (${errorText(error)}), sending each part when it is said`)
+      }
+      if (done) {
+        stream.index = -1
+        if (instead !== undefined) await this.#sendNow(stream.openId, instead)
+      }
+    }
+  }
+
+  /** The next reply to this person's latest message, while QQ takes one. */
+  #nextReply(openId: string): { msgId: string; seq: number } | undefined {
+    const latest = this.#replyTo.get(openId)
+    if (latest === undefined || Date.now() - latest.at >= PASSIVE_MS || latest.seq >= MAX_REPLIES) return undefined
+    return { msgId: latest.msgId, seq: ++latest.seq }
+  }
+
+  /** @returns whether these words (a reply.ts key) are new to this person, noting that they now have them; no key: always new. */
+  #first(openId: string, key: string | undefined): boolean {
+    if (key === undefined) return true
+    let got = this.#got.get(openId)
+    if (got === undefined) this.#got.set(openId, got = new Set())
+    if (got.has(key)) return false
+    got.add(key)
+    if (got.size > KEEP_GOT) got.delete(got.values().next().value!)
+    return true
   }
 
   /**
@@ -345,45 +561,58 @@ export class QQBot implements Channel {
       void api.sendText(event.openId, `你还没有被允许使用这个机器人。\n你的 user_openid：${event.openId}\n请在 MultiGameAssistant 的「设置 → 远程连接 → QQ 机器人」里允许你自己。`, { msgId: event.id, seq: 1 }).catch(() => {})
       return
     }
+    this.#replyTo.set(event.openId, { msgId: event.id, at: Date.now(), seq: 0 })
     if (event.text === '') {
-      void api.sendText(event.openId, '目前只看得懂文字消息。', { msgId: event.id, seq: 1 }).catch(() => {})
+      void this.#post(event.openId, '目前只看得懂文字消息。').catch(() => {})
       return
     }
-    // One person's messages are handled in order. An answer the agent waits for goes at once: the message before it is waiting for it.
-    if (this.#options.notify()?.waiting?.(this.#actor(event)) === true) {
-      void this.#answer(api, event).catch(error => this.#options.log.warn(`qq reply failed: ${message(error)}`))
-      return
-    }
-    const previous = this.#queues.get(event.openId) ?? Promise.resolve()
-    const next = previous.then(() => this.#answer(api, event)).catch(error => this.#options.log.warn(`qq reply failed: ${message(error)}`))
-    this.#queues.set(event.openId, next)
-    void next.then(() => { if (this.#queues.get(event.openId) === next) this.#queues.delete(event.openId) })
+    // At once, also while 助手 works: into the turn going on (dsh takes it in at the next step), or as the answer the agent waits for.
+    void this.#answer(event).catch(error => this.#options.log.warn(`qq reply failed: ${message(error)}`))
   }
 
-  async #answer(api: QQApi, event: QQMessage): Promise<void> {
+  async #answer(event: QQMessage): Promise<void> {
+    const { openId } = event
     const notify = this.#options.notify()
-    const started = Date.now()
-    let seq = 0
-    // A reply to the message while QQ still takes it as one; after that, an active message.
-    const passive = () => (Date.now() - started < PASSIVE_MS ? { msgId: event.id, seq: ++seq } : undefined)
-    const reply = (text: string) => api.sendText(event.openId, text, passive())
     if (notify === undefined) {
-      await reply('消息服务没有加载。')
+      await this.#post(openId, '消息服务没有加载。')
       return
     }
-    let answered = false
-    const ack = setTimeout(() => { if (!answered) void reply('收到，正在处理…').catch(() => {}) }, this.#options.ackAfterMs ?? 4000)
+    let heard = false
+    const ack = setTimeout(() => { if (!heard) void this.#post(openId, '收到，正在处理…').catch(() => {}) }, this.#options.ackAfterMs ?? 4000)
+    const failed = (error: unknown) => this.#options.log.warn(`qq message failed: ${message(error)}`)
+    const onTyping = (typing: Typing) => {
+      heard = true
+      this.#typing(openId, typing)
+    }
+    const onSay = (said: Said) => {
+      heard = true
+      if (!this.#first(openId, said.key)) return
+      const out: Outgoing = { markdown: said.text, plain: plainText(said.text) }
+      const typed = this.#typed(openId, said.key, said.text)
+      void (typed === undefined ? this.#post(openId, out) : this.#finish(typed, said.text, out)).catch(failed)
+    }
     try {
       const actor = this.#actor(event)
-      const answer = await notify.inbound({ actor, text: event.text })
-      answered = true
+      const answer = await notify.inbound({ actor, text: event.text, onSay, onTyping })
+      heard = true
+      const key = finalKey(answer)
+      if (!this.#first(openId, key)) {
+        // Its last words reached this person already (said, then only steps taken; or a message of theirs joined the same turn): only why it stopped early, if it did.
+        const rest = replyRest(answer)
+        if (rest !== '' && this.#first(openId, `${key}|rest`)) await this.#post(openId, rest)
+        return
+      }
       // Still a question waiting for this person (one of several): its choices go under the reply.
       const next = notify.nextQuestion?.(actor)
       const out: Outgoing = { markdown: replyMarkdown(answer), plain: plainText(replyPlain(answer)), ...(next === undefined ? {} : { buttons: choiceButtons(next) }) }
-      await this.#deliver(api, event.openId, out, passive()).catch(() => this.#deliver(api, event.openId, out))
+      const typed = this.#typed(openId, key, out.markdown)
+      if (typed === undefined) return await this.#post(openId, out)
+      // The words were typed into a message: it fills in the rest of the summary; choices, which a streamed message cannot carry, under it.
+      await this.#finish(typed, out.markdown, { ...out, buttons: [] })
+      if (out.buttons !== undefined) await this.#post(openId, { markdown: replyHint(out.buttons), plain: replyHint(out.buttons), buttons: out.buttons })
     } catch (error) {
-      answered = true
-      await reply(`出错了：${message(error)}`).catch(() => {})
+      heard = true
+      await this.#post(openId, `出错了：${message(error)}`).catch(() => {})
     } finally {
       clearTimeout(ack)
     }

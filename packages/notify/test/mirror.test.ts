@@ -97,3 +97,18 @@ function setupWithHome() {
   mirror.start()
   return { mirror, posts, ready: new Promise(resolve => setImmediate(resolve)) }
 }
+
+test("what 助手 says while a person's turn goes on reaches the chat apps as it is said, its last words once; a reminder's turn only as its summary", () => {
+  const { mirror, posts } = setup()
+  const says = (text: string, seq: number) => ({ ...answer(text), seq }) as unknown as ConversationEvent
+  // Its last words went out as it said them (only steps came after): not again.
+  for (const event of [said('看看日常跑了没'), says('我先看一下', 1), call('c1'), result('c1'), says('还差一项，我去补跑', 2), call('c2'), result('c2'), end]) mirror.event(event)
+  for (const event of [said('[SCHEDULE REMINDER]\nreminder_prompt_json: "看活动"', false), says('我查一下', 3), call('c3'), result('c3'), says('没有新活动', 4), end]) mirror.event(event)
+  assert.deepEqual(posts.map(p => p.text), [
+    '你（软件）：看看日常跑了没',
+    '我先看一下',
+    '还差一项，我去补跑',
+    '定时提醒：看活动',
+    '没有新活动\n\n（执行了 1 个步骤；完整过程在软件的对话记录里）',
+  ])
+})

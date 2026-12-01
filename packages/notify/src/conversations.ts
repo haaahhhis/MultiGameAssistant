@@ -1,10 +1,10 @@
 /** Messages address a role's home. App tasks execute in native children of that home. */
 import type { SessionController, SessionFollowFrame, SessionRequestId, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
-import { convertRecord, type AdgGateway } from '@adg/gateway'
-import { summarizeToolArgs, type HandOff } from '@adg/protocol'
+import { convertLiveFrame, convertRecord, type AdgGateway } from '@adg/gateway'
+import { isQuiet, summarizeToolArgs, type HandOff, type LiveFrame } from '@adg/protocol'
 import { createHandOffDesk, type DeliveryOptions, type HandOffDesk } from './handoff.ts'
 import type { Conversations } from './notify.ts'
-import { finalText, type Reply, type ReplyBlock, type ReplyStep } from './reply.ts'
+import { finalText, saidKey, type Reply, type ReplyBlock, type ReplyStep, type Said, type Typing } from './reply.ts'
 
 type Sessions = Pick<SessionController, 'list' | 'follow' | 'prompt' | 'projections'> & Partial<Pick<SessionController, 'cancel' | 'updateQueue'>>
 type SessionId = SessionSummary['sessionId']
@@ -81,7 +81,7 @@ export function sessionConversations(sessions: Sessions, _cwd: () => string | un
       signal.throwIfAborted()
       options.onAccepted?.()
       const settled = app?.()?.settled
-      return await workReply(iterator, requestId, text, turn, settled === undefined ? undefined : () => settled.call(app!(), sessionId, observing), options.onWorkerReport)
+      return await workReply(iterator, requestId, text, turn, settled === undefined ? undefined : () => settled.call(app!(), sessionId, observing), options.onWorkerReport, options.onSay === undefined && options.onTyping === undefined ? undefined : { say: options.onSay ?? (() => {}), ...(options.onTyping === undefined ? {} : { typing: options.onTyping }) })
     } finally {
       controller.abort()
       if (signal.aborted && iterator !== undefined) await cancel().catch(() => {})
@@ -183,7 +183,7 @@ export class TurnReply {
     const steps = (i: number) => (blocks[i] as { kind: 'steps'; steps: ReplyStep[] }).steps
     if (event.type === 'assistant/message') {
       const said = event.content.map(p => (p.type === 'text' ? p.text : '')).join('').trim()
-      if (said !== '') blocks.push({ kind: 'text', text: said })
+      if (said !== '') blocks.push({ kind: 'text', text: said, seq: event.seq })
     } else if (event.type === 'tool/call') {
       if (blocks.at(-1)?.kind !== 'steps') blocks.push({ kind: 'steps', steps: [] })
       const block = blocks.length - 1
@@ -210,6 +210,91 @@ export class TurnReply {
   }
 }
 
+/** Where the agent's words go while its turn goes on (see {@link LiveWords}). */
+export interface WordsSink {
+  /** Words said, once the agent went on: not the words the work ends on (they are the reply). */
+  say(said: Said): void
+  /** Words while they are typed (from dsh's assistant stream), and what became of them. */
+  typing?(typing: Typing): void
+}
+
+/** Events kept to match a typed attempt with the words it became, at most. */
+const KEEP_TYPED = 32
+
+/**
+ * The agent's words while its turn goes on, for the people of 远程连接 to read
+ * as they are said. Each is passed on once the agent goes on — a step, more
+ * words — so the words a turn ends on stay for its reply, the round's summary.
+ * With the assistant stream (`frame`), also while they are typed: the text
+ * so far of each model step, then which said words it became (by key) or
+ * that it came to nothing (a retried or failed step, words that say nothing).
+ */
+export class LiveWords {
+  readonly #sink: WordsSink
+  #held: Said | undefined
+  /** Text typed per attempt, by content block. */
+  readonly #typed = new Map<string, string[]>()
+  /** Attempts committed before their event was seen: event seq → attempt. */
+  readonly #committed = new Map<number, string>()
+  /** Events seen before their attempt's end: seq → the words' key (null: no words to show). */
+  readonly #events = new Map<number, string | null>()
+
+  constructor(sink: WordsSink | ((said: Said) => void)) {
+    this.#sink = typeof sink === 'function' ? { say: sink } : sink
+  }
+
+  add(event: ConversationEvent): void {
+    if (event.type !== 'assistant/message' && event.type !== 'tool/call') return
+    if (this.#held !== undefined) this.#sink.say(this.#held)
+    this.#held = undefined
+    if (event.type !== 'assistant/message') return
+    const text = event.content.map(p => (p.type === 'text' ? p.text : '')).join('').trim()
+    const shown = text !== '' && !isQuiet(text)
+    if (shown) this.#held = { text, key: saidKey(event.seq, text) }
+    if (this.#sink.typing === undefined) return
+    const key = shown ? saidKey(event.seq, text) : null
+    const attempt = this.#committed.get(event.seq)
+    if (attempt === undefined) keep(this.#events, event.seq, key)
+    else {
+      this.#committed.delete(event.seq)
+      this.#settle(attempt, key)
+    }
+  }
+
+  /** A frame of dsh's assistant stream (the step being typed). */
+  frame(frame: LiveFrame): void {
+    const typing = this.#sink.typing
+    if (typing === undefined) return
+    if (frame.type === 'start') this.#typed.set(frame.attemptId, [])
+    else if (frame.type === 'delta') {
+      if (frame.kind !== 'text') return
+      let parts = this.#typed.get(frame.attemptId)
+      if (parts === undefined) this.#typed.set(frame.attemptId, parts = [])
+      parts[frame.index] = (parts[frame.index] ?? '') + frame.text
+      const text = parts.join('').trim()
+      if (text !== '') typing({ kind: 'typing', id: frame.attemptId, text })
+    } else {
+      this.#typed.delete(frame.attemptId)
+      if (frame.outcome !== 'committed' || frame.seq === undefined) return typing({ kind: 'dropped', id: frame.attemptId })
+      const key = this.#events.get(frame.seq)
+      if (key === undefined) keep(this.#committed, frame.seq, frame.attemptId)
+      else {
+        this.#events.delete(frame.seq)
+        this.#settle(frame.attemptId, key)
+      }
+    }
+  }
+
+  #settle(attempt: string, key: string | null): void {
+    this.#sink.typing?.(key === null ? { kind: 'dropped', id: attempt } : { kind: 'committed', id: attempt, key })
+  }
+}
+
+function keep<V>(map: Map<number, V>, seq: number, value: V): void {
+  map.set(seq, value)
+  while (map.size > KEEP_TYPED) map.delete(map.keys().next().value!)
+}
+
 /**
  * Read events until the work our message started is over (see {@link TurnReply}):
  * the end of its turn, or, when that turn opened sub-agents, the end of the
@@ -218,7 +303,8 @@ export class TurnReply {
  * taking a turn in between is that turn's, not this work's. A turn whose
  * model failed and was switched to a fallback model goes on in the next turn.
  */
-export async function workReply(iterator: AsyncIterator<SessionFollowFrame>, requestId: string, text: string, turn: { started: boolean }, settled: (() => Promise<void>) | undefined, onWorkerReport?: (text: string) => void): Promise<Reply> {
+export async function workReply(iterator: AsyncIterator<SessionFollowFrame>, requestId: string, text: string, turn: { started: boolean }, settled: (() => Promise<void>) | undefined, onWorkerReport?: (text: string) => void, words?: WordsSink | ((said: Said) => void)): Promise<Reply> {
+  const live = words === undefined ? undefined : new LiveWords(words)
   const inbox: Record<string, (string | undefined)[]> = {}
   let cancelled = false
   let mine = false
@@ -230,6 +316,12 @@ export async function workReply(iterator: AsyncIterator<SessionFollowFrame>, req
   /** The event before was a model switch: the gateway's 备用模型 records it just before the failed turn's end (model-fallback.ts). */
   let switched = false
   const take = (frame: SessionFollowFrame): boolean => {
+    if (frame.type === 'assistant-stream') {
+      // The step being typed: ours once our message is in, and not someone else's turn.
+      const typed = mine && !other && live !== undefined ? convertLiveFrame(frame.frame) : null
+      if (typed !== null) live!.frame(typed)
+      return false
+    }
     if (frame.type !== 'event') return false
     if (!mine) {
       const record = frame.event as { type?: string; data?: { target?: string; start?: number; removedCount?: number; inserted?: { source?: { rpcId?: string } }[]; outcome?: string } }
@@ -262,6 +354,7 @@ export async function workReply(iterator: AsyncIterator<SessionFollowFrame>, req
       if (event.type === 'turn/end') other = false
       return false
     }
+    live?.add(event)
     if (event.type === 'tool/call' && SUB_AGENT_TOOLS.has(event.name)) opened = true
     if (event.type === 'turn/end' && event.reason.kind === 'error' && afterSwitch) {
       // The model failed and the agent goes on with a fallback model: the turn the card opens is this work's too.

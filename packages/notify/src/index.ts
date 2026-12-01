@@ -20,7 +20,7 @@ import { delegateTool, messageTool, threadsTool } from './delegate.ts'
 import { MAIN } from './handoff.ts'
 import { HomeMirror } from './mirror.ts'
 import type { Reply } from './reply.ts'
-import { Notify, noticesNote, type ActionHandler, type KeptNotice, type Actor, type Channel, type Notice, type NoticePatch } from './notify.ts'
+import { Notify, noticesNote, type ActionHandler, type KeptNotice, type Channel, type Notice, type NoticePatch } from './notify.ts'
 import { writeFileAtomic } from '@adg/protocol/node'
 
 export { approvalText, describeQuestion, questionText, Notify, personWords, type ActionHandler, type Actor, type Channel, type Conversations, type HandOffInput, type MirrorPost, type Notice, type NoticeAction, type NoticePatch, type NotifyOptions, type QuestionProgress } from './notify.ts'
@@ -28,7 +28,7 @@ export { HomeMirror, type MirrorDeps } from './mirror.ts'
 export { NOTICES_SOURCE, noticeActTool } from './notices.ts'
 export { sessionConversations } from './conversations.ts'
 export { MAIN } from './handoff.ts'
-export { finalText, replyMarkdown, replyPlain, textReply, type Reply, type ReplyBlock, type ReplyStep } from './reply.ts'
+export { finalKey, finalText, replyMarkdown, replyPlain, replyRest, textReply, type Reply, type ReplyBlock, type ReplyStep, type Said, type Typing } from './reply.ts'
 
 /** The part of dsh's agent/pre-step the notices note reads. */
 interface NoticeStep {
@@ -204,7 +204,7 @@ export class AdgNotify extends Service {
     return this.notify.sendToSession(sessionId, notice)
   }
 
-  async inbound(message: { actor: Actor; text: string; replyTo?: string | undefined; signal?: AbortSignal }): Promise<Reply> {
+  async inbound(message: Parameters<Notify['inbound']>[0]): Promise<Reply> {
     await this.ready
     return this.notify.inbound(message)
   }

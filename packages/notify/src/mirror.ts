@@ -8,6 +8,9 @@
  * - work handed to 助手 (定时任务 → 助手：…), and a reminder it set coming due (定时提醒：…);
  * - each message between 助手 and another agent, as one line
  *   (助手 → 游戏：…, 游戏 → 助手：…（交回了）) — the words stay in the app;
+ * - in a turn someone started by writing (in the app or a chat app), what
+ *   助手 says as it goes, each part as it is said (LiveWords), so the people
+ *   far away follow the work while it runs;
  * - each of 助手's replies, as the round's summary (reply.ts) — what the
  *   person who wrote gets as the answer. A reply saying there is nothing to
  *   tell (QUIET) is not sent.
@@ -17,9 +20,9 @@
 import type { SessionController, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
 import { convertRecord } from '@adg/gateway'
 import { BY_YOU, isQuiet, MAIN_AGENT_NAME, parseRelay, parseTask, parseThreadNote, reminderLine, reminderPrompts, type HandOff } from '@adg/protocol'
-import { TurnReply, type ConversationEvent } from './conversations.ts'
+import { LiveWords, TurnReply, type ConversationEvent } from './conversations.ts'
 import { personWords, type Actor, type MirrorPost } from './notify.ts'
-import { finalText, replyMarkdown, type Reply } from './reply.ts'
+import { finalKey, finalText, replyMarkdown, replyRest, type Reply } from './reply.ts'
 
 type SessionId = SessionSummary['sessionId']
 
@@ -39,6 +42,14 @@ export interface MirrorDeps {
   readonly retryMs?: number
 }
 
+/** The turn going on: who wrote first in it, its reply, and what of it went out as it was said (a person's turn only). */
+interface Turn {
+  origin: Actor | undefined
+  readonly reply: TurnReply
+  live: LiveWords | undefined
+  readonly said: Set<string>
+}
+
 /** 助手, as people call it. */
 const MAIN_NAME = MAIN_AGENT_NAME
 /** Hand-offs whose last state was mirrored, at most. */
@@ -48,7 +59,7 @@ export class HomeMirror {
   readonly #deps: MirrorDeps
   readonly #controller = new AbortController()
   #home: string | undefined
-  #turn: { origin: Actor | undefined; reply: TurnReply } | undefined
+  #turn: Turn | undefined
   readonly #seen = new Map<string, HandOff['state']>()
 
   constructor(deps: MirrorDeps) {
@@ -96,21 +107,27 @@ export class HomeMirror {
       // What dsh and the app put in for the model (the time, a reminder 助手 set, a summary) is not shown as a
       // message, here or in the app — but the turn it starts is 助手's like any other, and its reply goes out.
       const text = event.content.map(p => (p.type === 'text' ? p.text : '')).join('')
-      const origin = event.origin.human ? this.#message(text) : undefined
+      const { origin, person } = event.origin.human ? this.#message(text) : { origin: undefined, person: false }
       // A reminder coming due shows as a line in the app; the same line here.
       const reminder = event.origin.human ? undefined : reminderPrompts(text)
       if (reminder !== undefined) this.#deps.post({ text: reminderLine(reminder) })
       // A message while the turn runs (steering) joins it; the turn's reply goes to whoever wrote first in it.
-      this.#turn ??= { origin: undefined, reply: new TurnReply() }
-      this.#turn.origin ??= origin
+      const turn = this.#turn ??= this.#newTurn()
+      turn.origin ??= origin
+      // What a person started goes out as it is said; a reminder's or a task's only as its summary, which may be that there is nothing to tell.
+      if (person && turn.live === undefined) turn.live = new LiveWords(said => { turn.said.add(said.key); this.#deps.post({ text: said.text, markdown: true, key: said.key }, turn.origin) })
       return
     }
     // A turn already going when the mirror started following: its reply goes out all the same.
-    this.#turn ??= { origin: undefined, reply: new TurnReply() }
-    if (!this.#turn.reply.add(event)) return
-    const { origin, reply } = this.#turn
+    const turn = this.#turn ??= this.#newTurn()
+    turn.live?.add(event)
+    if (!turn.reply.add(event)) return
     this.#turn = undefined
-    this.#reply(reply.reply, origin)
+    this.#reply(turn.reply.reply, turn.origin, turn.said)
+  }
+
+  #newTurn(): Turn {
+    return { origin: undefined, reply: new TurnReply(), live: undefined, said: new Set() }
   }
 
   /** A hand-off (the gateway's); 助手's (from its conversation) become lines. */
@@ -124,32 +141,41 @@ export class HomeMirror {
     this.#deps.post({ text: item.state === 'running' ? `${item.by} → ${to}：${item.title}` : `${to} → ${item.by}：${item.title}（${item.state === 'done' ? '交回了' : '没有做完'}）` })
   }
 
-  /** @returns who wrote it from a chat app, if someone did. */
-  #message(text: string): Actor | undefined {
+  /** @returns who wrote it from a chat app, if someone did; `person`: someone wrote it (not an agent, a task or a reminder). */
+  #message(text: string): { origin: Actor | undefined; person: boolean } {
+    const none = { origin: undefined, person: false }
     // A reply coming back: its line went out with the hand-off.
-    if (parseRelay(text) !== undefined) return undefined
+    if (parseRelay(text) !== undefined) return none
     const said = parseThreadNote(text)
     if (said !== undefined) {
       this.#deps.post({ text: `${said.from} → ${MAIN_NAME}：${{ question: '问', answer: '答', update: '说' }[said.kind]}：${said.text}` })
-      return undefined
+      return none
     }
     const task = parseTask(text)
     if (task !== undefined) {
       this.#deps.post({ text: task.by === BY_YOU ? `你（软件）点了：${task.title}` : `${task.by} → ${MAIN_NAME}：${task.title}` })
-      return undefined
+      return none
     }
     const origin = this.#deps.originOf(text)
     const words = personWords(text)
-    if (words === '') return origin
+    if (words === '') return { origin, person: false }
     if (origin === undefined) this.#deps.post({ text: `你（软件）：${words}` })
     else this.#deps.post({ text: `${origin.name ?? '对方'}（${this.#deps.channelName(origin.channel)}）：${words}` }, origin)
-    return origin
+    return { origin, person: true }
   }
 
-  #reply(reply: Reply, origin: Actor | undefined): void {
+  /** @param said - what of it already went out as it was said. */
+  #reply(reply: Reply, origin: Actor | undefined, said: ReadonlySet<string>): void {
     const words = finalText(reply).trim()
     const stepped = reply.blocks.some(b => b.kind === 'steps')
     if ((words === '' && !stepped) || isQuiet(words)) return
-    this.#deps.post({ text: replyMarkdown(reply), markdown: true }, origin)
+    const key = finalKey(reply)
+    if (key !== undefined && said.has(key)) {
+      // Its last words went out already (it said them, then only took steps): only why it stopped early, if it did.
+      const rest = replyRest(reply)
+      if (rest !== '') this.#deps.post({ text: rest }, origin)
+      return
+    }
+    this.#deps.post({ text: replyMarkdown(reply), markdown: true, ...(key === undefined ? {} : { key }) }, origin)
   }
 }

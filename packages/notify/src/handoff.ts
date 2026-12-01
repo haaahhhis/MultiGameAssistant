@@ -22,7 +22,7 @@
 import { randomUUID } from 'node:crypto'
 import { isQuiet, relayMessage, taskMessage, threadMessage, threadReminder, threadsBetween, type HandOff, type ThreadMessage, type ThreadReader } from '@adg/protocol'
 import type { HandOffInput } from './notify.ts'
-import { finalText, type Reply } from './reply.ts'
+import { finalText, type Reply, type Said, type Typing } from './reply.ts'
 
 /** 助手's id among the agents (the gateway's MAIN_AGENT). */
 export const MAIN = 'main'
@@ -65,6 +65,10 @@ export interface DeliveryOptions {
   isolated?: boolean
   parentSessionId?: string | undefined
   onAccepted?: () => void
+  /** Each thing the agent says while the work goes on, but its last words (they are the reply). */
+  onSay?: (said: Said) => void
+  /** The agent's words while it types them. */
+  onTyping?: (typing: Typing) => void
 }
 
 export interface HandOffDeps {

@@ -23,6 +23,7 @@ async function setup(settings: Partial<QQSettings> = {}, options: { secret?: str
     changed: () => {},
     log,
     retryDelaysMs: [],
+    streamEveryMs: 20,
   })
   return { fake, bot, inbound, saved: () => saved }
 }
@@ -191,6 +192,101 @@ test("助手's question reaches the person whose conversation asks, as text; the
     fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '2' })
     await fake.waitForMessage(m => m.text === '收到，已经告诉 agent：明天')
     await fake.waitForMessage(m => m.text === '好的，明天提醒你')
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+test('a message while 助手 works goes in at once; what it says reaches the person as it is said, each thing once, as replies to their latest message', async () => {
+  const texts: string[] = []
+  let release!: () => void
+  const turnEnds = new Promise<void>(resolve => { release = resolve })
+  const notify: NotifyPort = {
+    inbound: async m => {
+      texts.push(m.text)
+      if (m.text === '看看日常') m.onSay?.({ text: '我先看一下日志', key: '1:我先看一下日志' })
+      await turnEnds
+      // Both messages follow the one turn: each hears the rest of it.
+      m.onSay?.({ text: '**还差一项**，不补了', key: '2:**还差一项**，不补了' })
+      return { blocks: [{ kind: 'text', text: '好的，没有补跑', seq: 3 }] }
+    },
+  }
+  const { fake, bot } = await setup({}, { notify })
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    const first = fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '看看日常' })
+    await fake.waitForMessage(m => m.text === '我先看一下日志')
+    const second = fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '先别补跑' })
+    await until('the second message went in while the first is going', () => texts.length === 2)
+    release()
+    await fake.waitForMessage(m => m.text === '好的，没有补跑')
+    await bot.mirror({ text: '**还差一项**，不补了', markdown: true, key: '2:**还差一项**，不补了' }, undefined)
+    await delay(100)
+    assert.deepEqual(fake.sent.map(m => [m.text, m.msgId, m.seq]), [
+      ['我先看一下日志', first, 1],
+      ['**还差一项**，不补了', second, 1],
+      ['好的，没有补跑', second, 2],
+    ])
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+/** 助手 typing two pieces: one it goes on from (said), and the words it ends on (the summary). */
+function typingNotify(): NotifyPort {
+  let round = 0
+  return {
+    inbound: async m => {
+      // Each round its own events.
+      const n = round++ * 10
+      m.onTyping?.({ kind: 'typing', id: `a${n + 1}`, text: '我先' })
+      await delay(80)
+      m.onTyping?.({ kind: 'typing', id: `a${n + 1}`, text: '我先看一下日志' })
+      m.onTyping?.({ kind: 'committed', id: `a${n + 1}`, key: `${n + 1}:我先看一下日志` })
+      await delay(80)
+      m.onSay?.({ text: '我先看一下日志', key: `${n + 1}:我先看一下日志` })
+      m.onTyping?.({ kind: 'typing', id: `a${n + 2}`, text: '好了' })
+      await delay(80)
+      m.onTyping?.({ kind: 'committed', id: `a${n + 2}`, key: `${n + 3}:好了` })
+      return { blocks: [{ kind: 'text', text: '我先看一下日志', seq: n + 1 }, { kind: 'steps', steps: [{ name: 'game_read', summary: '', status: 'ok' }] }, { kind: 'text', text: '好了', seq: n + 3 }] }
+    },
+  }
+}
+
+test("助手's words show in QQ while it types them: each piece one streamed message that fills in, the last closed with the round's summary", async () => {
+  const { fake, bot } = await setup({}, { notify: typingNotify() })
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    const id = fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '看看日常' })
+    await fake.waitForMessage(m => m.stream?.id === 'stream-2' && m.stream.done)
+    assert.deepEqual(fake.sent.map(m => [m.text, m.msgId, m.seq, m.stream?.pieces, m.stream?.done]), [
+      ['我先看一下日志', id, 1, ['我先', '我先看一下日志', '我先看一下日志'], true],
+      ['好了\n\n（执行了 1 个步骤；完整过程在软件的对话记录里）', id, 2, ['好了', '好了\n\n（执行了 1 个步骤；完整过程在软件的对话记录里）'], true],
+    ])
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+test('when QQ refuses streamed messages, each piece goes as a message once it is said, and streams are not tried again', async () => {
+  const { fake, bot } = await setup({}, { notify: typingNotify() })
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    fake.refuse.stream = true
+    fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '看看日常' })
+    await fake.waitForMessage(m => m.text.startsWith('好了'))
+    // QQ would take them now, but the bot does not try again until it reconnects.
+    fake.refuse.stream = false
+    fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '再看一次' })
+    await until('the second answer', () => fake.sent.length === 4)
+    const summary = '好了\n\n（执行了 1 个步骤；完整过程在软件的对话记录里）'
+    assert.deepEqual(fake.sent.map(m => [m.text, m.stream === undefined]), [['我先看一下日志', true], [summary, true], ['我先看一下日志', true], [summary, true]])
   } finally {
     bot.stop()
     await fake.close()

@@ -32,7 +32,7 @@
 import { randomUUID } from 'node:crypto'
 import { MAIN_AGENT_NAME, type ApprovalRequested, type ChannelStatus, type ChatNotice, type QuestionAnswerItem, type QuestionItem, type QuestionRequested } from '@adg/protocol'
 import { MAIN, type HandOffDesk } from './handoff.ts'
-import { textReply, type Reply } from './reply.ts'
+import { textReply, type Reply, type Said, type Typing } from './reply.ts'
 
 export interface NoticeAction {
   readonly id: string
@@ -73,6 +73,8 @@ export interface Actor {
 export interface MirrorPost {
   readonly text: string
   readonly markdown?: boolean
+  /** The agent's words of one event (reply.ts `saidKey`): a person who already got them, as the answer to their own message, does not get them again. */
+  readonly key?: string
 }
 
 /** @returns a short result for people, e.g. "已停止". */
@@ -130,7 +132,7 @@ export interface Conversations {
   ask(sessionId: string, text: string, signal: AbortSignal, images?: readonly Buffer[]): Promise<string>
   /** The same, resolving with the whole turn (what the agent said and did). Absent: the final answer only. */
   /** @param options.insert - into the turn going on, if one is, rather than after it. */
-  converse?(sessionId: string, text: string, signal: AbortSignal, images?: readonly Buffer[], options?: { insert?: boolean; isolated?: boolean; onWorkerReport?: (text: string) => void }): Promise<Reply>
+  converse?(sessionId: string, text: string, signal: AbortSignal, images?: readonly Buffer[], options?: { insert?: boolean; isolated?: boolean; onWorkerReport?: (text: string) => void; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply>
   /**
    * The agent's one conversation (the gateway's `home`; `main`: 助手's), made when it has none;
    * `focus`: what its next work is about, whose skills it sees (the gateway's skill scope).
@@ -391,7 +393,11 @@ export class Notify {
    * anything else is a conversation with the agent.
    * @returns the reply to send back, for the channel to render.
    */
-  async inbound(message_: { actor: Actor; text: string; replyTo?: string | undefined; signal?: AbortSignal }): Promise<Reply> {
+  /**
+   * @param message_.onSay - each thing the agent says while it works, as it says it; the reply then ends with its last words.
+   * @param message_.onTyping - the agent's words while it types them (all of them, the last words too).
+   */
+  async inbound(message_: { actor: Actor; text: string; replyTo?: string | undefined; signal?: AbortSignal; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply> {
     const text = message_.text.trim()
     // The agent is waiting for this person's answer: the message is it.
     const key = `${message_.actor.channel}:${message_.actor.userId}`
@@ -425,10 +431,11 @@ export class Notify {
     }
     const signal = message_.signal ?? AbortSignal.timeout(20 * 60_000)
     // Only the round's last message goes back (reply.ts): ask for it to be the summary.
-    prompt = `${channelNote(message_.actor.channel)}\n${prompt}`
+    const live = message_.onSay !== undefined && conversations.converse !== undefined
+    prompt = `${channelNote(message_.actor.channel, live)}\n${prompt}`
     this.#origins.set(prompt.trim(), message_.actor)
     while (this.#origins.size > KEEP_ORIGINS) this.#origins.delete(this.#origins.keys().next().value!)
-    return conversations.converse !== undefined ? await conversations.converse(sessionId, prompt, signal, [], { insert: true }) : textReply(await conversations.ask(sessionId, prompt, signal))
+    return conversations.converse !== undefined ? await conversations.converse(sessionId, prompt, signal, [], { insert: true, ...(live ? { onSay: message_.onSay! } : {}), ...(live && message_.onTyping !== undefined ? { onTyping: message_.onTyping } : {}) }) : textReply(await conversations.ask(sessionId, prompt, signal))
   }
 
   /** The agent waits for this person's answer (a question, an approval): their next message is it, not one to queue. */
@@ -658,7 +665,9 @@ export function noticesNote(items: readonly ChatNotice[], timeZone?: string): st
 }
 
 /** Put before each chat message to the agent: only its last message of the round reaches the person. */
-export function channelNote(channel: string): string {
+/** @param live - the person reads what the agent says as it says it (QQ), not only its last message. */
+export function channelNote(channel: string, live = false): string {
+  if (live) return `（这条消息来自${CHANNEL_NAMES[channel] ?? channel}。你说的每段话都会马上发给对方，步骤不会：要做一阵的事先说一句在做什么；最后用几句话总结这一轮——结论、做了什么、需要对方做什么。）`
   return `（这条消息来自${CHANNEL_NAMES[channel] ?? channel}。只有你这一轮的最后一条消息会发给对方，中间的话和步骤对方看不到：最后用几句话总结这一轮——结论、做了什么、需要对方做什么。）`
 }
 

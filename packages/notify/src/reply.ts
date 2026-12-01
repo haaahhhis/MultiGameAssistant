@@ -16,7 +16,8 @@ export interface ReplyStep {
 }
 
 export type ReplyBlock =
-  | { readonly kind: 'text'; readonly text: string }
+  /** `seq`: the conversation event the agent said it in (absent for text the app put there). */
+  | { readonly kind: 'text'; readonly text: string; readonly seq?: number }
   | { readonly kind: 'steps'; readonly steps: readonly ReplyStep[] }
 
 export interface Reply {
@@ -30,6 +31,39 @@ export interface Reply {
 
 export function textReply(text: string): Reply {
   return { blocks: [{ kind: 'text', text }] }
+}
+
+/** Something the agent said, passed on as it is said; `key` tells these words of this event from any other. */
+export interface Said {
+  readonly text: string
+  readonly key: string
+}
+
+/**
+ * The agent's words while it types them, by model step attempt (`id`): the text so far; then the said
+ * words (`key`) it became, or that it came to nothing (retried, failed, or words that say nothing).
+ */
+export type Typing =
+  | { readonly kind: 'typing'; readonly id: string; readonly text: string }
+  | { readonly kind: 'committed'; readonly id: string; readonly key: string }
+  | { readonly kind: 'dropped'; readonly id: string }
+
+export function saidKey(seq: number, text: string): string {
+  return `${seq}:${text}`
+}
+
+/** The key of the agent's last words (undefined: none, or text the app put there). */
+export function finalKey(reply: Reply): string | undefined {
+  for (let i = reply.blocks.length - 1; i >= 0; i--) {
+    const block = reply.blocks[i]!
+    if (block.kind === 'text' && block.text.trim() !== '') return block.seq === undefined ? undefined : saidKey(block.seq, block.text)
+  }
+  return undefined
+}
+
+/** What is left to say once the agent's last words already went out as they were said: why the turn stopped early, if it did. */
+export function replyRest(reply: Reply): string {
+  return [reply.note, reply.ended].filter(p => p !== undefined && p !== '').join('\n\n')
 }
 
 /** The agent's last words: what a pipeline step or an intervention takes as the answer, and a chat channel as the round's summary. */

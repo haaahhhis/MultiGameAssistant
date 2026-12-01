@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { workReply } from '../src/conversations.ts'
-import { finalText } from '../src/reply.ts'
+import { finalKey, finalText } from '../src/reply.ts'
 
 /** dsh's session records, as `follow` gives them. */
 const event = (type: string, data: Record<string, unknown>) => ({ type: 'event', event: { type, seq: 1, time: 0, data: { turn: 1, step: 1, ...data } } })
@@ -109,4 +109,39 @@ test('a failed turn with no switch before its end still ends the work', async ()
     says('不该读到这里'), ends(),
   ]), R, '查一下', { started: false }, undefined)
   assert.match(reply.ended ?? '', /没有完成/)
+})
+
+test('what the agent says while it works is passed on as it is said; the words it ends on stay for the reply', async () => {
+  let seq = 0
+  const numbered = (frame: ReturnType<typeof event>) => ({ ...frame, event: { ...frame.event, seq: ++seq } })
+  const said: string[] = []
+  const reply = await workReply(follow([user('看看日常', R), says('我先看一下日志'), uses('game_read'), says('还差一项'), says('我去补跑'), uses('run_script'), says('补完了'), ends()].map(numbered)), R, '看看日常', { started: false }, undefined, undefined, s => said.push(s.text))
+  assert.deepEqual(said, ['我先看一下日志', '还差一项', '我去补跑'])
+  assert.equal(finalText(reply), '补完了')
+  assert.equal(finalKey(reply), '7:补完了', 'the reply knows which event its last words are')
+})
+
+test('with the assistant stream, the words are passed on while they are typed, then matched with the words they became, or dropped', async () => {
+  const at = (frame: ReturnType<typeof event>, seq: number) => ({ ...frame, event: { ...frame.event, seq } })
+  const stream = (frame: Record<string, unknown>) => ({ type: 'assistant-stream', frame })
+  const start = (attemptId: string) => stream({ type: 'start', attemptId, turn: 1, step: 1, startedAfterSeq: 0 })
+  const delta = (attemptId: string, text: string) => stream({ type: 'chunk', attemptId, chunk: { type: 'text-delta', index: 0, text } })
+  const end = (attemptId: string, seq?: number) => stream({ type: 'end', attemptId, outcome: seq === undefined ? { kind: 'abandoned' } : { kind: 'committed', seq } })
+  const typed: string[] = []
+  const said: string[] = []
+  const reply = await workReply(follow([
+    // Before our message is in: someone else's turn being typed.
+    start('a0'), delta('a0', '别人的'), end('a0', 1),
+    at(user('看看日常', R), 2),
+    start('a1'), delta('a1', '我先'), delta('a1', '看一下'), end('a1', 3), at(says('我先看一下'), 3), at(uses('game_read'), 4),
+    // A model call that failed and was tried again; its event comes before its stream's end.
+    start('a2'), delta('a2', '补完'), end('a2'),
+    start('a3'), delta('a3', '补完了'), at(says('补完了'), 5), end('a3', 5), at(ends(), 6),
+  ]), R, '看看日常', { started: false }, undefined, undefined, {
+    say: s => said.push(s.text),
+    typing: t => typed.push(t.kind === 'typing' ? `${t.id} ${t.text}` : t.kind === 'committed' ? `${t.id} = ${t.key}` : `${t.id} dropped`),
+  })
+  assert.deepEqual(typed, ['a1 我先', 'a1 我先看一下', 'a1 = 3:我先看一下', 'a2 补完', 'a2 dropped', 'a3 补完了', 'a3 = 5:补完了'])
+  assert.deepEqual(said, ['我先看一下'])
+  assert.equal(finalKey(reply), '5:补完了')
 })

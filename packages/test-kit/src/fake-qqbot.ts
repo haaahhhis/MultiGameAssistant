@@ -2,8 +2,9 @@
  * A fake QQ bot open platform (API v2), enough for the QQ channel: the
  * access token, the gateway address, the WebSocket gateway (Hello, Identify,
  * READY, heartbeats, Resume) and direct messages both ways — text, or markdown
- * with a keyboard; `refuse` makes it turn down keyboards or markdown the way
- * QQ does for a bot not allowed them.
+ * with a keyboard, or streamed (stream_messages: one message that fills in);
+ * `refuse` makes it turn down keyboards, markdown or streams the way QQ does
+ * for a bot not allowed them.
  */
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -17,6 +18,8 @@ export interface FakeQQSent {
   readonly markdown?: boolean
   /** The keyboard's buttons by row: what each shows and sends. */
   readonly buttons?: readonly (readonly { label: string; data: string }[])[]
+  /** A streamed message: `text` is what it shows now; each piece's text in order; whether it is closed. */
+  readonly stream?: { readonly id: string; readonly pieces: readonly string[]; readonly done: boolean }
 }
 
 export async function startFakeQQ(options: { appId: string; secret: string; port?: number }) {
@@ -27,7 +30,8 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
   let socket: WebSocket | undefined
   let seq = 0
   let messages = 0
-  const refuse = { keyboard: false, markdown: false }
+  const refuse = { keyboard: false, markdown: false, stream: false }
+  const streams = new Map<string, { message: { text: string; stream: { id: string; pieces: string[]; done: boolean } } & FakeQQSent; index: number }>()
   const token = `tok-${options.appId}`
 
   const read = (req: IncomingMessage) => new Promise<string>(resolve => {
@@ -46,6 +50,33 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
     }
     if (req.headers.authorization !== `QQBot ${token}`) return reply(401, { err_code: 11243, message: 'token invalid' })
     if (url.pathname === '/gateway') return reply(200, { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/websocket` })
+    const streamTo = /^\/v2\/users\/([^/]+)\/stream_messages$/.exec(url.pathname)
+    if (streamTo !== null && req.method === 'POST') {
+      const body = JSON.parse(await read(req)) as { input_mode?: string; input_state?: number; index?: number; content_raw?: string; msg_id?: string; msg_seq?: number; stream_msg_id?: string; is_wakeup?: boolean }
+      const fail = (code: number, message: string) => reply(200, { code, err_code: code, message })
+      if (refuse.stream) return fail(11253, 'no permission')
+      if (body.msg_id === undefined) return fail(40034005, 'msg_id required')
+      let stream = body.stream_msg_id === undefined ? undefined : streams.get(body.stream_msg_id)
+      if (body.stream_msg_id !== undefined && stream === undefined) return fail(40004, 'no such stream')
+      if (stream === undefined) {
+        if (body.index !== 0) return fail(40004, 'the first piece is index 0')
+        const id = `stream-${streams.size + 1}`
+        const message = { openId: decodeURIComponent(streamTo[1]!), text: '', markdown: true, msgId: body.msg_id, ...(body.msg_seq === undefined ? {} : { seq: body.msg_seq }), stream: { id, pieces: [] as string[], done: false } }
+        stream = { message, index: -1 }
+        streams.set(id, stream)
+        sent.push(message)
+      }
+      const text = body.content_raw ?? ''
+      if (stream.message.stream.done) return fail(40004, 'stream closed')
+      if (body.index !== stream.index + 1) return fail(40004, 'index out of order')
+      if (!text.startsWith(stream.message.text)) return fail(40007, 'prefix changed')
+      stream.index++
+      stream.message.stream.pieces.push(text)
+      stream.message.text = text
+      stream.message.stream.done = body.input_state === 10
+      for (const waiter of [...waiters]) if (waiter.match(stream.message)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(stream.message) }
+      return reply(200, { id: stream.message.stream.id, timestamp: new Date().toISOString() })
+    }
     const to = /^\/v2\/users\/([^/]+)\/messages$/.exec(url.pathname)
     if (to !== null && req.method === 'POST') {
       const body = JSON.parse(await read(req)) as { content?: string; msg_type?: number; markdown?: { content?: string }; keyboard?: { content?: { rows?: { buttons?: { render_data?: { label?: string }; action?: { data?: string } }[] }[] } }; msg_id?: string; msg_seq?: number }
@@ -89,7 +120,7 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
     sent,
     identified,
     resumed,
-    /** Turn down messages with a keyboard, or any markdown. */
+    /** Turn down messages with a keyboard, any markdown, or streams. */
     refuse,
     connected: () => socket !== undefined && socket.readyState === socket.OPEN,
     /** A person's direct message to the bot; `repeat` sends the same message twice, as QQ may. @returns its id. */
