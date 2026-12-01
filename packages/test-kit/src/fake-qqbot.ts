@@ -30,7 +30,7 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
   let socket: WebSocket | undefined
   let seq = 0
   let messages = 0
-  const refuse = { keyboard: false, markdown: false, stream: false }
+  const refuse = { keyboard: false, markdown: false, stream: false, tooFast: 0 }
   const streams = new Map<string, { message: { text: string; stream: { id: string; pieces: string[]; done: boolean } } & FakeQQSent; index: number }>()
   const token = `tok-${options.appId}`
 
@@ -68,6 +68,7 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
       }
       const text = body.content_raw ?? ''
       if (stream.message.stream.done) return fail(40004, 'stream closed')
+      if (refuse.tooFast > 0 && body.index !== 0 && body.input_state !== 10) { refuse.tooFast--; return fail(50002, 'too fast') }
       if (body.index !== stream.index + 1) return fail(40004, 'index out of order')
       if (!text.startsWith(stream.message.text)) return fail(40007, 'prefix changed')
       stream.index++
@@ -120,7 +121,7 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
     sent,
     identified,
     resumed,
-    /** Turn down messages with a keyboard, any markdown, or streams. */
+    /** Turn down messages with a keyboard, any markdown, or streams; `tooFast`: this many next pieces of a stream, as too frequent. */
     refuse,
     connected: () => socket !== undefined && socket.readyState === socket.OPEN,
     /** A person's direct message to the bot; `repeat` sends the same message twice, as QQ may. @returns its id. */

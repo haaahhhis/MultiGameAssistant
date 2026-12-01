@@ -256,17 +256,78 @@ function typingNotify(): NotifyPort {
   }
 }
 
-test("助手's words show in QQ while it types them: each piece one streamed message that fills in, the last closed with the round's summary", async () => {
+test("助手's words show in QQ while it types them: each piece one streamed message that fills in and closes once said; the reply adds nothing", async () => {
   const { fake, bot } = await setup({}, { notify: typingNotify() })
   try {
     await bot.start()
     await until('ready', () => bot.status().state === 'ready')
     const id = fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '看看日常' })
     await fake.waitForMessage(m => m.stream?.id === 'stream-2' && m.stream.done)
+    await delay(150)
     assert.deepEqual(fake.sent.map(m => [m.text, m.msgId, m.seq, m.stream?.pieces, m.stream?.done]), [
-      ['我先看一下日志', id, 1, ['我先', '我先看一下日志', '我先看一下日志'], true],
-      ['好了\n\n（执行了 1 个步骤；完整过程在软件的对话记录里）', id, 2, ['好了', '好了\n\n（执行了 1 个步骤；完整过程在软件的对话记录里）'], true],
+      ['我先看一下日志', id, 1, ['我先', '我先看一下日志'], true],
+      ['好了', id, 2, ['好了', '好了'], true],
     ])
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+test('a streamed piece is closed before anything after it goes, and the same words coming again (the mirror, the reply) are not sent again', async () => {
+  let bot!: QQBot
+  const key = '3:子任务开出去了'
+  const notify: NotifyPort = {
+    inbound: async m => {
+      m.onTyping?.({ kind: 'typing', id: 'a1', text: '子任务' })
+      await delay(60)
+      m.onTyping?.({ kind: 'typing', id: 'a1', text: '子任务开出去了' })
+      m.onTyping?.({ kind: 'committed', id: 'a1', key })
+      // The conclusion comes in a turn of its own (a sub-agent back): the mirror has it for everyone, this person too.
+      await bot.mirror({ text: '子任务开出去了', markdown: true, key }, undefined)
+      await bot.mirror({ text: '张三（飞书）：在吗' }, undefined)
+      m.onSay?.({ text: '子任务开出去了', key })
+      return { blocks: [{ kind: 'text', text: '子任务开出去了', seq: 3 }, { kind: 'steps', steps: [{ name: 'subagent', summary: '', status: 'ok' }] }] }
+    },
+  }
+  const started = await setup({}, { notify })
+  const { fake } = started
+  bot = started.bot
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '测一下' })
+    await fake.waitForMessage(m => m.text === '张三（飞书）：在吗')
+    assert.equal(fake.sent[0]!.stream?.done, true, 'closed before the next message went')
+    await delay(150)
+    assert.deepEqual(fake.sent.map(m => m.text), ['子任务开出去了', '张三（飞书）：在吗'])
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+test('a piece QQ finds too soon after the last is skipped: the stream goes on and closes with all the words', async () => {
+  const notify: NotifyPort = {
+    inbound: async m => {
+      for (const text of ['一', '一二', '一二三']) {
+        m.onTyping?.({ kind: 'typing', id: 'a1', text })
+        await delay(60)
+      }
+      m.onTyping?.({ kind: 'committed', id: 'a1', key: '2:一二三' })
+      return { blocks: [{ kind: 'text', text: '一二三', seq: 2 }] }
+    },
+  }
+  const { fake, bot } = await setup({}, { notify })
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    fake.refuse.tooFast = 1
+    fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '数一下' })
+    await fake.waitForMessage(m => m.stream?.done === true)
+    await delay(150)
+    assert.equal(fake.refuse.tooFast, 0, 'one piece was refused')
+    assert.deepEqual(fake.sent.map(m => [m.text, m.stream?.done]), [['一二三', true]])
   } finally {
     bot.stop()
     await fake.close()

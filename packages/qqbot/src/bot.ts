@@ -14,8 +14,10 @@
  * A person's message goes to 助手 at once, also while it works: into the turn
  * going on, like a message typed in the app (插入当前轮次). What 助手 says while
  * it works reaches them while it types it: each piece one streamed message
- * that fills in (stream_messages) and closes when 助手 goes on; the last one
- * closes as the round's summary. Where QQ takes no streams, each piece goes
+ * that fills in (stream_messages) and closes as soon as the piece is said —
+ * QQ shows a streamed message closed after later messages once more, at the
+ * end; the round's last piece is then its summary, so the reply adds only why
+ * it stopped early, if it did. Where QQ takes no streams, each piece goes
  * as a message once it is said. Everything to one person goes out in order,
  * as replies to their latest message while QQ takes them (an hour, a few per
  * message), else as active messages.
@@ -59,7 +61,7 @@ export interface BotOptions {
   readonly ackAfterMs?: number
   /** Waits before trying again after a start that did not connect; the last repeats. @default [5s, 15s, 30s, 1min, 5min] */
   readonly retryDelaysMs?: readonly number[]
-  /** How often a message being typed is brought up to date, at most. @default 1000 */
+  /** How often a message being typed is brought up to date, at most. @default 400 */
   readonly streamEveryMs?: number
 }
 
@@ -93,6 +95,10 @@ const RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 300_000]
 const PASSIVE_MS = 55 * 60_000
 /** QQ takes this many replies to one message. */
 const MAX_REPLIES = 5
+/** A message being typed is brought up to date this often, at most: often enough to read as typing, well under QQ's limit. */
+const STREAM_EVERY_MS = 400
+/** QQ: pieces of a streamed message came too fast. */
+const STREAM_TOO_FAST = 50002
 /** What of 助手's words each person got, at most (keys). */
 const KEEP_GOT = 200
 
@@ -112,7 +118,7 @@ export class QQBot implements Channel {
   readonly #replyTo = new Map<string, { msgId: string; at: number; seq: number }>()
   /** What of 助手's words each person got (reply.ts keys): answers to two messages following one turn, and the mirror, say each thing once. */
   readonly #got = new Map<string, Set<string>>()
-  /** Messages being typed, by `openId:attempt`; once typed, by `openId:key` of the words they became. */
+  /** Messages being typed, by `openId:attempt`. */
   readonly #streams = new Map<string, Stream>()
   /** Approvals and questions asked of a person here: id → their user_openid. */
   readonly #asked = new Map<string, string>()
@@ -395,9 +401,15 @@ export class QQBot implements Channel {
     if (typing.kind !== 'typing') {
       this.#streams.delete(at)
       if (stream === undefined) return
-      if (typing.kind === 'committed' && !this.#got.get(openId)?.has(typing.key)) this.#streams.set(`${openId}:${typing.key}`, stream)
+      if (typing.kind === 'committed' && this.#first(openId, typing.key)) {
+        // Its words are said: it closes now, before anything else reaches this person — QQ shows a streamed message
+        // closed after later messages once more, at the end. They are this person's now: said again (a reply, the mirror), they do not go again.
+        const words = typing.key.slice(typing.key.indexOf(':') + 1)
+        void this.#finish(stream, words, { markdown: words, plain: plainText(words) }).catch(() => {})
+        return
+      }
       // Came to nothing (or its words already went as a message of their own): what it shows cannot be taken back, so it ends there.
-      else void this.#finish(stream, typing.kind === 'dropped' && stream.want !== '' ? `${stream.want}…` : stream.want, undefined).catch(() => {})
+      void this.#finish(stream, typing.kind === 'dropped' && stream.want !== '' ? `${stream.want}…` : stream.want, undefined).catch(() => {})
       return
     }
     if (stream === undefined) {
@@ -415,17 +427,11 @@ export class QQBot implements Channel {
   }
 
   /**
-   * The typed message the words of `key` became, if one did: taken, to be closed with `text` (they, or
-   * the summary that starts with them). Not yet known to have become them (the stream's end was late),
-   * the one of this person's still being typed that `text` goes on from.
+   * The message still being typed whose words `text` turned out to be (they, or the summary that starts
+   * with them): the words were said before the stream's end came. Taken, to be closed with `text`.
    */
   #typed(openId: string, key: string | undefined, text: string): Stream | undefined {
     if (key === undefined) return undefined
-    const exact = this.#streams.get(`${openId}:${key}`)
-    if (exact !== undefined) {
-      this.#streams.delete(`${openId}:${key}`)
-      return exact
-    }
     for (const [at, stream] of this.#streams) {
       if (stream.openId !== openId || stream.closing !== undefined || stream.want === '' || !text.startsWith(stream.want)) continue
       this.#streams.delete(at)
@@ -444,7 +450,7 @@ export class QQBot implements Channel {
 
   #schedule(stream: Stream): void {
     if (stream.timer !== undefined) return
-    const wait = Math.max(0, stream.last + (this.#options.streamEveryMs ?? 1000) - Date.now())
+    const wait = Math.max(0, stream.last + (this.#options.streamEveryMs ?? STREAM_EVERY_MS) - Date.now())
     stream.timer = setTimeout(() => {
       stream.timer = undefined
       void this.#enqueue(stream.openId, () => this.#piece(stream)).catch(() => {})
@@ -488,6 +494,12 @@ export class QQBot implements Channel {
       this.#formats.stream = true
       if (done && !fits && instead !== undefined) await this.#sendNow(stream.openId, instead)
     } catch (error) {
+      // Too fast: this piece is skipped, the next one brings it up to date.
+      if (!done && error instanceof QQError && error.code === STREAM_TOO_FAST) {
+        stream.last = Date.now()
+        this.#schedule(stream)
+        return
+      }
       const first = stream.id === undefined
       stream.broken = true
       if (first && !stream.wakeup && error instanceof QQError && this.#formats.stream !== true) {
