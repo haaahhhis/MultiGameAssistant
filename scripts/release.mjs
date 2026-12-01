@@ -1,14 +1,17 @@
 /**
  * Release a version: `pnpm release 1.0.0` (or `1.0.0-rc.4` for a pre-release).
  *
- * Checks that main is clean and the same as on GitHub, builds and tests,
- * drafts the release notes from the feat and fix commits since the previous
- * release and opens them in the editor, then tags the commit with the edited
+ * Checks that main is clean and the same as on GitHub, then drafts the
+ * release notes from the feat and fix commits since the previous release
+ * and opens them in the editor, then tags the commit with the edited
  * notes and pushes the tag. The push starts .github/workflows/release.yml,
  * which builds the installers and publishes them with these notes, and stages
  * the dsh plugin on npm, live there once approved on npmjs.com.
  *
- *   --skip-checks   no build, typecheck or tests (the workflow runs them anyway)
+ * The build, typecheck and tests run in the workflow, before any installer is
+ * made: a failure there publishes nothing. Locally they run only when asked.
+ *
+ *   --checks        build, typecheck and test here first (stops before tagging when they fail)
  *   --notes <file>  the notes from this file instead of a draft
  *   --no-edit       take the draft as it is
  *   --dry-run       show the notes, tag nothing
@@ -59,8 +62,8 @@ if (head !== remote) {
 }
 console.log(`  main 在 ${head.slice(0, 7)}，和 GitHub 一致；上一个版本 ${newest ?? '（没有）'}`)
 
-if (!flag('--skip-checks')) {
-  step('构建和测试（--skip-checks 跳过）')
+if (flag('--checks')) {
+  step('构建和测试')
   run('pnpm run build')
   run('pnpm run typecheck')
   run('pnpm test')
