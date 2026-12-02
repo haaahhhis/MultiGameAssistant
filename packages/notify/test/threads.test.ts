@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { parseRelay, parseTask, parseThreadNote, reminderPrompts, type HandOff } from '@adg/protocol'
 import { createHandOffDesk, MAX_CHAIN_MESSAGES, MAX_THREAD_MESSAGES, pastBetween, type HandOffDesk } from '../src/handoff.ts'
 import type { HandOffInput } from '../src/notify.ts'
-import type { Reply } from '../src/reply.ts'
+import { finalText, type Reply } from '../src/reply.ts'
 
 const text = (t: string): Reply => ({ blocks: [{ kind: 'text', text: t }] })
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)) }
@@ -194,25 +194,45 @@ test('a refused answer leaves the question open for a successful retry', { timeo
   assert.equal(o.last('h1').reply, '已完成')
 })
 
-test('simultaneous delegations to one role deliver to separate workers and return to their own callers', async () => {
-  const replies = new Map<string, string>()
+test("the app's simultaneous tasks for one role run in separate workers", async () => {
+  const kept: HandOff[] = []
   const desk = createHandOffDesk({
     home: async () => assert.fail('these tasks already have an owner and a worker'),
-    prepareWorker: async input => ({ owner: 'scripts', id: 'worker-' + input.title, run: async () => 'worker-' + input.title }),
+    prepareWorker: async input => ({ owner: 's-scripts', id: 'worker-' + input.title, run: async () => 'worker-' + input.title }),
+    converse: async () => assert.fail('a worker is not the role conversation'),
+    record: async item => { kept.push(item) },
+  })
+  // The monitor's: no conversation asked.
+  const app = (title: string): HandOffInput => ({ to: { id: 'scripts', name: '脚本' }, by: '监控', title, task: '看看 MAA 为什么报错', signal: new AbortController().signal })
+  const replies = await Promise.all(['A', 'B'].map(title => desk.handOff(app(title))))
+  assert.deepEqual(replies.map(finalText), ['worker-A', 'worker-B'])
+  assert.deepEqual(kept.filter(h => h.state === 'done').map(h => [h.toSession, h.isolated, h.ownerSession]).sort(), [['worker-A', true, 's-scripts'], ['worker-B', true, 's-scripts']])
+})
+
+test("simultaneous delegations from agents go into the role's own conversation, not workers, and return to their own callers", async () => {
+  const replies = new Map<string, string>()
+  const worked: string[] = []
+  const desk = createHandOffDesk({
+    home: async agent => `s-${agent}`,
+    prepareWorker: async () => assert.fail('agent_delegate goes to the agent itself, not to a sub-agent of it'),
     converse: async (session, message) => {
-      if (session.startsWith('worker-')) return text(session)
+      if (session === 's-scripts') {
+        worked.push(session)
+        return text(`结论：${message.includes('甲') ? '甲' : '乙'}`)
+      }
       replies.set(session, message)
       return text('已收到')
     },
     record: async () => {},
   })
-  await Promise.all(['A', 'B'].map(title => desk.handOff({
+  await Promise.all(['甲', '乙'].map(title => desk.handOff({
     ...handed(), title, relay: true,
     from: { sessionId: 'caller-' + title, callId: title, agent: 'main' },
   })))
   await tick()
-  assert.match(replies.get('caller-A') ?? '', /worker-A/)
-  assert.match(replies.get('caller-B') ?? '', /worker-B/)
+  assert.deepEqual(worked, ['s-scripts', 's-scripts'])
+  assert.equal(parseRelay(replies.get('caller-甲') ?? '')?.reply, '结论：甲')
+  assert.equal(parseRelay(replies.get('caller-乙') ?? '')?.reply, '结论：乙')
 })
 
 test('after the work is handed back the two can still talk on the thread', async () => {

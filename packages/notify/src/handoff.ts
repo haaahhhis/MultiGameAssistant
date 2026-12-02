@@ -18,6 +18,11 @@
  *
  * Handing on makes chains, so a chain does not come back on itself (ask in the
  * thread instead), goes only so deep, and has a budget for what is said along it.
+ *
+ * Work the app hands out itself (the monitor, a timed task: no conversation
+ * asked) runs in a native sub-agent of the agent's conversation (`prepareWorker`).
+ * Work an agent hands on (agent_delegate) goes into the other agent's
+ * conversation itself: that agent decides how to do it, sub-agents included.
  */
 import { randomUUID } from 'node:crypto'
 import { isQuiet, relayMessage, taskMessage, threadMessage, threadReminder, threadsBetween, type HandOff, type ThreadMessage, type ThreadReader } from '@adg/protocol'
@@ -72,6 +77,7 @@ export interface DeliveryOptions {
 }
 
 export interface HandOffDeps {
+  /** A native sub-agent of the agent's conversation, for work the app hands out itself (no `from`). */
   prepareWorker?(input: HandOffInput): Promise<import('./notify.ts').PreparedTask>
   /** The agent's one conversation (the gateway's \`home\`), its focus set. */
   home(agent: string, options?: { focus?: { scripts?: string[]; games?: string[] } }): Promise<string>
@@ -312,7 +318,8 @@ export function createHandOffDesk(deps: HandOffDeps): HandOffDesk {
       let toSession: string
       let fromSession: string
       try {
-        work = await deps.prepareWorker?.(input)
+        // An agent's hand-off goes to the other agent itself, not to a sub-agent of it.
+        work = input.from === undefined ? await deps.prepareWorker?.(input) : undefined
         toSession = work?.id ?? await deps.home(input.to.id, input.focus === undefined ? {} : { focus: input.focus })
         input.onWorker?.(toSession)
         fromSession = input.from?.sessionId ?? (relay ? await deps.home(MAIN) : '')
