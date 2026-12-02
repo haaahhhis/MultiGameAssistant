@@ -188,11 +188,12 @@ export class AdgIntervene extends Service {
   }
 
   /**
-   * The desktop for an incident of a run, with the run's windows brought in
-   * front first when one is out of sight (an error box behind another window).
+   * The screen for an incident of a run, with the run's windows brought in
+   * front first when one is out of sight (an error box behind another window):
+   * with several monitors, the one its window is on (`area` says which).
    * @throws Error off Windows or when the desktop cannot be captured.
    */
-  captureDesktop(runId: string): Promise<{ png: Buffer; raised: string[]; hidden: string[] }> {
+  captureDesktop(runId: string): Promise<{ png: Buffer; raised: string[]; hidden: string[]; area: string }> {
     return this.runOwner(runId).then(owner => this.screens.captureFor(owner))
   }
 

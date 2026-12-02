@@ -2,8 +2,13 @@
  * Screens the agent can look at and act on, behind one interface:
  *
  *   emulator   ADB on the emulator (`screencap`, `input`); does not take the mouse
- *   desktop    the whole Windows desktop (the helper)
- *   window     one window, found by title (captured even when covered)
+ *   desktop    the whole Windows desktop (the helper): every monitor side by side
+ *   monitor    one monitor: by its number (left to right), or the one a window is on
+ *   window     one window, found by title or by process (captured even when covered)
+ *
+ * A run's incident is captured on the monitor its window is on (its error box,
+ * if it has one in sight), not the whole desktop: as much detail with fewer
+ * pixels, and nothing of the other screen goes out with the notice.
  *
  * Every screenshot comes with a frame: where its pixel (0, 0) is on the
  * device and how much it was shrunk. Actions take coordinates in the latest
@@ -12,9 +17,42 @@
  */
 import { ownedBy, runWindows, toRaise, unseen, type RunOwner, type RunWindow } from './hidden.ts'
 import { fitPng } from './png.ts'
-import type { WinHelper, WinWindow } from './winhelper.ts'
+import type { WinHelper, WinMonitor, WinWindow } from './winhelper.ts'
 
-export type TargetKind = 'emulator' | 'desktop' | 'window'
+export type TargetKind = 'emulator' | 'desktop' | 'monitor' | 'window'
+
+interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
+/** How much of `a` lies in `b` (pixels). */
+function overlap(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  return w > 0 && h > 0 ? w * h : 0
+}
+
+/** Monitors numbered as people see them: left to right (then top to bottom), from 1. */
+export function numbered(monitors: readonly WinMonitor[]): WinMonitor[] {
+  return [...monitors].sort((a, b) => a.x - b.x || a.y - b.y)
+}
+
+/** The monitor most of `box` is on (1-based in `list`); undefined when it is on none. */
+export function monitorOf(box: Box, list: readonly WinMonitor[]): number | undefined {
+  let best: number | undefined
+  let most = 0
+  list.forEach((m, i) => { const area = overlap(box, m); if (area > most) { most = area; best = i + 1 } })
+  return best
+}
+
+export function monitorLabel(n: number, monitor: WinMonitor, count: number): string {
+  return `第 ${n} 块屏幕（共 ${count} 块，${monitor.width}×${monitor.height}${monitor.primary ? '，主屏' : ''}）`
+}
+
+/** A process's main window: shown, not a dialog or an overlay, the largest. */
+export function mainWindow(windows: readonly WinWindow[]): WinWindow | undefined {
+  const shown = windows.filter(w => !w.minimized && w.transparent !== true)
+  const area = (w: WinWindow) => w.width * w.height
+  return [...shown.filter(w => w.dialog !== true)].sort((a, b) => area(b) - area(a))[0] ?? shown[0]
+}
 
 export interface Frame {
   readonly target: TargetKind
@@ -29,6 +67,9 @@ export interface Frame {
   readonly height: number
   readonly address?: string
   readonly hwnd?: number
+  /** A window's size on the screen when it was captured (a click checks it has not changed). */
+  readonly deviceWidth?: number
+  readonly deviceHeight?: number
 }
 
 export interface Shot {
@@ -67,7 +108,7 @@ export class Screens {
     this.#maxEdge = options.maxEdge
   }
 
-  async capture(target: TargetKind, options: { address?: string | undefined; window?: string | undefined; signal: AbortSignal }): Promise<Shot> {
+  async capture(target: TargetKind, options: { address?: string | undefined; window?: string | undefined; pid?: number | undefined; monitor?: number | undefined; signal: AbortSignal }): Promise<Shot> {
     if (target === 'emulator') {
       const adb = this.#adb()
       const address = options.address ?? await adb?.expectedAddress?.()
@@ -75,16 +116,45 @@ export class Screens {
       const fitted = fitPng(await adb.screencap(address, options.signal), this.#maxEdge())
       return { png: fitted.png, frame: { target, label: `模拟器 ${address}`, lockKey: `adb:${address}`, originX: 0, originY: 0, scale: fitted.scale, width: fitted.width, height: fitted.height, address } }
     }
+    if (target === 'monitor') {
+      const list = numbered(await this.#win.monitors())
+      if (list.length === 0) throw new Error('没有找到显示器')
+      let n = options.monitor
+      if (n === undefined && (options.window !== undefined || options.pid !== undefined)) {
+        const found = options.pid !== undefined ? await this.windowOf(options.pid) : await this.findWindow(options.window!)
+        n = monitorOf(found, list)
+        if (n === undefined) throw new Error(`窗口「${found.title}」不在任何一块屏幕上（可能最小化了）`)
+      }
+      n ??= list.findIndex(m => m.primary) + 1 || 1
+      const monitor = list[n - 1]
+      if (monitor === undefined) throw new Error(`没有第 ${n} 块屏幕：一共 ${list.length} 块（从左到右数）`)
+      const fitted = fitPng(await this.#win.captureRect(monitor), this.#maxEdge())
+      return { png: fitted.png, frame: { target, label: monitorLabel(n, monitor, list.length), lockKey: 'desktop', originX: monitor.x, originY: monitor.y, scale: fitted.scale, width: fitted.width, height: fitted.height } }
+    }
     let hwnd = 0
     let label = '桌面'
     if (target === 'window') {
-      const found = await this.findWindow(options.window ?? '')
+      const found = options.pid !== undefined ? await this.windowOf(options.pid) : await this.findWindow(options.window ?? '')
       hwnd = found.hwnd
       label = `窗口「${found.title}」`
     }
     const raw = await this.#win.capture(hwnd)
     const fitted = fitPng(raw.png, this.#maxEdge())
-    return { png: fitted.png, frame: { target, label, lockKey: 'desktop', originX: raw.x, originY: raw.y, scale: fitted.scale, width: fitted.width, height: fitted.height, ...(hwnd === 0 ? {} : { hwnd }) } }
+    return { png: fitted.png, frame: { target, label, lockKey: 'desktop', originX: raw.x, originY: raw.y, scale: fitted.scale, width: fitted.width, height: fitted.height, ...(hwnd === 0 ? {} : { hwnd, deviceWidth: raw.width, deviceHeight: raw.height }) } }
+  }
+
+  /** The main window of a process or its children. @throws Error when it has none on the screen. */
+  async windowOf(pid: number): Promise<WinWindow> {
+    const pids = new Set(await this.#win.tree(pid).catch(() => [pid]))
+    const windows = (await this.#win.windows()).filter(w => pids.has(w.pid))
+    const found = mainWindow(windows)
+    if (found === undefined) throw new Error(`进程 ${pid}（和它的子进程）没有可见的窗口`)
+    return found
+  }
+
+  /** The monitors, numbered left to right from 1. */
+  async monitors(): Promise<WinMonitor[]> {
+    return numbered(await this.#win.monitors())
   }
 
   /** @throws Error when no visible window's title contains `title`, listing what there is. */
@@ -130,10 +200,22 @@ export class Screens {
     }
   }
 
-  /** The whole desktop (raw PNG) after `reveal`. */
-  async captureFor(owner: { pid: number | undefined; processes: readonly string[] }): Promise<{ png: Buffer; raised: string[]; hidden: string[] }> {
-    const { raised, hidden } = await this.reveal(owner)
-    return { png: (await this.#win.capture(0)).png, raised, hidden }
+  /**
+   * A run's screen (raw PNG) after `reveal`: with several monitors, the one its error box is on (one in
+   * sight), else its main window's; the whole desktop when it has no window on any.
+   * @returns also `area`: what was captured, in words.
+   */
+  async captureFor(owner: { pid: number | undefined; processes: readonly string[] }): Promise<{ png: Buffer; raised: string[]; hidden: string[]; area: string }> {
+    const { windows, raised, hidden } = await this.reveal(owner)
+    const list = numbered(await this.#win.monitors().catch(() => []))
+    const shown = windows.map(s => s.window).filter(w => !w.minimized)
+    const anchor = shown.find(w => w.dialog === true && w.transparent !== true) ?? mainWindow(shown)
+    const n = list.length > 1 && anchor !== undefined ? monitorOf(anchor, list) : undefined
+    if (n !== undefined) {
+      const monitor = list[n - 1]!
+      return { png: await this.#win.captureRect(monitor), raised, hidden, area: `${monitorLabel(n, monitor, list.length)}，「${anchor!.title}」在这块屏幕上` }
+    }
+    return { png: (await this.#win.capture(0)).png, raised, hidden, area: '桌面' }
   }
 
   async focus(title: string): Promise<WinWindow> {
@@ -149,7 +231,20 @@ export class Screens {
     if (keyboard && !focused) throw new Error(`没能把${frame.label}切到最前（按键会落到别的窗口上）；先点一下这个窗口再试`)
   }
 
+  /**
+   * A window's frame where the window is now: it may have moved since the screenshot (coordinates follow it).
+   * @throws Error when it closed, was minimized or changed size: the screenshot no longer matches.
+   */
+  async #now(frame: Frame): Promise<Frame> {
+    if (frame.target !== 'window' || frame.hwnd === undefined || frame.deviceWidth === undefined || frame.deviceHeight === undefined) return frame
+    const rect = await this.#win.rect(frame.hwnd)
+    if (rect === undefined) throw new Error(`${frame.label}已经关掉或最小化了：先用 screen_capture 重新截图`)
+    if (Math.abs(rect.width - frame.deviceWidth) > 2 || Math.abs(rect.height - frame.deviceHeight) > 2) throw new Error(`${frame.label}的大小变了（${frame.deviceWidth}×${frame.deviceHeight} → ${rect.width}×${rect.height}）：先用 screen_capture 重新截图`)
+    return rect.x === frame.originX && rect.y === frame.originY ? frame : { ...frame, originX: rect.x, originY: rect.y }
+  }
+
   async tap(frame: Frame, x: number, y: number, options: { button?: 'left' | 'right'; double?: boolean } = {}): Promise<void> {
+    frame = await this.#now(frame)
     const at = toDevice(frame, x, y)
     if (frame.target === 'emulator') {
       await this.#shell(frame, ['input', 'tap', String(at.x), String(at.y)])
@@ -161,6 +256,7 @@ export class Screens {
   }
 
   async swipe(frame: Frame, x1: number, y1: number, x2: number, y2: number, ms: number): Promise<void> {
+    frame = await this.#now(frame)
     const a = toDevice(frame, x1, y1)
     const b = toDevice(frame, x2, y2)
     const duration = Math.max(50, Math.min(5000, Math.round(ms)))
@@ -170,6 +266,7 @@ export class Screens {
   }
 
   async scroll(frame: Frame, x: number, y: number, notches: number): Promise<void> {
+    frame = await this.#now(frame)
     const at = toDevice(frame, x, y)
     if (frame.target === 'emulator') {
       // A scroll is a short swipe on a phone: down the page = finger moving up.

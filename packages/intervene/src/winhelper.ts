@@ -139,23 +139,75 @@ public static class AdgWin {
       bool responds = Responds(handle);
       if (IsIconic(handle)) { ShowWindowAsync(handle, 9); System.Threading.Thread.Sleep(300); }
       if (!responds) Raise(new long[] { hwnd });
+      // The visible frame (what is on the screen, and where clicks are mapped from) lies inside the window
+      // rectangle, which has invisible resize borders (7 px on Windows 10 and 11). PrintWindow draws the whole
+      // rectangle from its corner: drawn as it is into a frame-sized picture, everything sat 7 px off.
       var r = Bounds(handle);
+      RECT full;
+      if (!GetWindowRect(handle, out full)) full = r;
       x = r.Left; y = r.Top;
-      bmp = new Bitmap(Math.Max(1, r.Right - r.Left), Math.Max(1, r.Bottom - r.Top), PixelFormat.Format32bppArgb);
-      using (var g = Graphics.FromImage(bmp)) {
-        bool ok = false;
-        if (responds) {
-          IntPtr hdc = g.GetHdc();
-          ok = PrintWindow(handle, hdc, 2);
-          g.ReleaseHdc(hdc);
+      int width = Math.Max(1, r.Right - r.Left), height = Math.Max(1, r.Bottom - r.Top);
+      bool ok = false;
+      bmp = null;
+      if (responds) {
+        using (var whole = new Bitmap(Math.Max(1, full.Right - full.Left), Math.Max(1, full.Bottom - full.Top), PixelFormat.Format32bppArgb)) {
+          using (var g = Graphics.FromImage(whole)) {
+            IntPtr hdc = g.GetHdc();
+            ok = PrintWindow(handle, hdc, 2);
+            g.ReleaseHdc(hdc);
+          }
+          if (ok) {
+            var crop = Rectangle.Intersect(new Rectangle(r.Left - full.Left, r.Top - full.Top, width, height), new Rectangle(0, 0, whole.Width, whole.Height));
+            if (crop.Width > 0 && crop.Height > 0) { bmp = whole.Clone(crop, PixelFormat.Format32bppArgb); x = full.Left + crop.X; y = full.Top + crop.Y; }
+            else ok = false;
+          }
         }
-        if (!ok) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
+      }
+      if (!ok) {
+        bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
       }
     }
     bmp.Save(path, ImageFormat.Png);
     int[] result = new int[] { x, y, bmp.Width, bmp.Height };
     bmp.Dispose();
     return result;
+  }
+
+  /** What is on the screen in a rectangle (one monitor, say), in physical pixels. */
+  public static void CaptureRect(int x, int y, int width, int height, string path) {
+    using (var bmp = new Bitmap(Math.Max(1, width), Math.Max(1, height), PixelFormat.Format32bppArgb)) {
+      using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
+      bmp.Save(path, ImageFormat.Png);
+    }
+  }
+
+  [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+  delegate bool MonitorProc(IntPtr monitor, IntPtr hdc, ref RECT rect, IntPtr param);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorProc callback, IntPtr param);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr monitor, ref MONITORINFO info);
+
+  /** The monitors, each x, y, width, height and 1 when it is the primary one (physical pixels). */
+  public static int[][] Monitors() {
+    var list = new List<int[]>();
+    EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr m, IntPtr dc, ref RECT rect, IntPtr p) => {
+      var info = new MONITORINFO();
+      info.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+      bool primary = GetMonitorInfoW(m, ref info) && (info.dwFlags & 1) != 0;
+      list.Add(new int[] { rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, primary ? 1 : 0 });
+      return true;
+    }, IntPtr.Zero);
+    return list.ToArray();
+  }
+
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+
+  /** Where a window's visible frame is now (x, y, width, height); null when it is gone or minimized. */
+  public static int[] Rect(long hwnd) {
+    var handle = new IntPtr(hwnd);
+    if (!IsWindow(handle) || IsIconic(handle)) return null;
+    var r = Bounds(handle);
+    return new int[] { r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top };
   }
 
   /**
@@ -255,6 +307,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'tree' { @(Get-Tree ([int]$req.pid)) }
       'raise' { [AdgWin]::Raise([long[]]@($req.hwnds)); $true }
       'capture' { $r = [AdgWin]::Capture([long]$req.hwnd, [string]$req.path); @{ x = $r[0]; y = $r[1]; width = $r[2]; height = $r[3] } }
+      'captureRect' { [AdgWin]::CaptureRect([int]$req.x, [int]$req.y, [int]$req.width, [int]$req.height, [string]$req.path); $true }
+      'monitors' { @([AdgWin]::Monitors() | ForEach-Object { @{ x = $_[0]; y = $_[1]; width = $_[2]; height = $_[3]; primary = ($_[4] -eq 1) } }) }
+      'rect' { $r = [AdgWin]::Rect([long]$req.hwnd); if ($null -eq $r) { $null } else { @{ x = $r[0]; y = $r[1]; width = $r[2]; height = $r[3] } } }
       'focus' { [AdgWin]::Focus([long]$req.hwnd) }
       'click' { [AdgWin]::Click([int]$req.x, [int]$req.y, [string]$req.button, [bool]$req.double); $true }
       'drag' { [AdgWin]::Drag([int]$req.x1, [int]$req.y1, [int]$req.x2, [int]$req.y2, [int]$req.ms); $true }
@@ -288,6 +343,15 @@ export interface WinWindow {
   readonly topmost?: boolean
   /** Clicks pass through it (an overlay): it hides nothing that matters. */
   readonly transparent?: boolean
+}
+
+/** A monitor, in physical pixels. */
+export interface WinMonitor {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly primary: boolean
 }
 
 /** One PowerShell helper, started on first use and kept for the life of the plugin. */
@@ -331,6 +395,30 @@ export class WinHelper {
   /** @returns whether the window has the keyboard focus now. */
   focus(hwnd: number): Promise<boolean> {
     return this.call<boolean>('focus', { hwnd })
+  }
+
+  /** The monitors, in physical pixels (a screen left of the primary one starts at a negative x). */
+  monitors(): Promise<WinMonitor[]> {
+    return this.call<WinMonitor[] | WinMonitor | null>('monitors').then(r => (r === null ? [] : Array.isArray(r) ? r : [r]))
+  }
+
+  /** Where a window's visible frame is now; undefined when it is gone or minimized. */
+  rect(hwnd: number): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
+    return this.call<{ x: number; y: number; width: number; height: number } | null>('rect', { hwnd }).then(r => r ?? undefined)
+  }
+
+  /** A PNG of what is on the screen in a rectangle (one monitor). */
+  async captureRect(rect: { x: number; y: number; width: number; height: number }): Promise<Buffer> {
+    const dir = await this.#tmp()
+    const path = join(dir, `shot-${Date.now()}-${++this.#seq}.png`)
+    try {
+      await this.call('captureRect', { ...rect, path })
+      return await readFile(path)
+    } catch (error) {
+      throw new Error(explain(error))
+    } finally {
+      await rm(path, { force: true }).catch(() => {})
+    }
   }
 
   /** A PNG of the desktop (hwnd 0) or one window, with where it is on the screen. */

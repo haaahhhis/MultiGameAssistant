@@ -12,7 +12,7 @@ import { decodePng, encodePng, fitPng, pngSize, shrink } from '../src/png.ts'
 import { Screens, toDevice, type Frame } from '../src/screens.ts'
 import { screenTools } from '../src/tools.ts'
 import { ownedBy, runWindows, toRaise, unseen, type RunWindow } from '../src/hidden.ts'
-import type { WinHelper, WinWindow } from '../src/winhelper.ts'
+import type { WinHelper, WinMonitor, WinWindow } from '../src/winhelper.ts'
 
 /** A w×h PNG: red left half, blue right half. */
 function picture(w: number, h: number): Buffer {
@@ -42,15 +42,18 @@ test('coordinates in a shrunk window screenshot map back to the screen', () => {
   assert.throws(() => toDevice(frame, 961, 10), /不在截图里/)
 })
 
-function fakeWin(options: { windows?: () => WinWindow[]; focused?: boolean; tree?: number[]; onRaise?: (hwnds: readonly number[]) => void } = {}) {
+function fakeWin(options: { windows?: () => WinWindow[]; focused?: boolean; tree?: number[]; onRaise?: (hwnds: readonly number[]) => void; monitors?: WinMonitor[]; rect?: (hwnd: number) => { x: number; y: number; width: number; height: number } | undefined } = {}) {
   const calls: Record<string, unknown>[] = []
   const win = {
+    monitors: async () => options.monitors ?? [{ x: 0, y: 0, width: 2560, height: 1440, primary: true }],
+    rect: async (hwnd: number) => options.rect !== undefined ? options.rect(hwnd) : { x: 100, y: 50, width: 1280, height: 720 },
+    captureRect: async (rect: { x: number; y: number; width: number; height: number }) => { calls.push({ op: 'captureRect', ...rect }); return picture(rect.width, rect.height) },
     call: async (op: string, args: Record<string, unknown> = {}) => { calls.push({ op, ...args }); return true },
     focus: async (hwnd: number) => { calls.push({ op: 'focus', hwnd }); return options.focused ?? true },
     tree: async (pid: number) => options.tree ?? [pid],
     raise: async (hwnds: readonly number[]) => { calls.push({ op: 'raise', hwnds: [...hwnds] }); options.onRaise?.(hwnds) },
     windows: async () => options.windows?.() ?? [{ hwnd: 42, title: '终末地', pid: 7, process: 'Endfield', x: 100, y: 50, width: 1280, height: 720, minimized: false }],
-    capture: async (hwnd = 0) => ({ png: picture(hwnd === 0 ? 2560 : 1280, hwnd === 0 ? 1440 : 720), x: hwnd === 0 ? 0 : 100, y: hwnd === 0 ? 0 : 50, width: 1, height: 1 }),
+    capture: async (hwnd = 0) => { calls.push({ op: 'capture', hwnd }); return { png: picture(hwnd === 0 ? 2560 : 1280, hwnd === 0 ? 1440 : 720), x: hwnd === 0 ? 0 : 100, y: hwnd === 0 ? 0 : 50, width: hwnd === 0 ? 2560 : 1280, height: hwnd === 0 ? 1440 : 720 } },
   }
   return { win: win as unknown as WinHelper, calls }
 }
@@ -359,6 +362,66 @@ test("screens: the run's hidden windows are brought forward before the desktop s
   const calm = fakeWin({ windows: () => [w(3, '错误', 71, 'maa', 800, 500, 300, 150, { dialog: true })], tree: [71] })
   await new Screens({ adb: () => undefined, win: calm.win, maxEdge: () => 1280 }).captureFor({ pid: 71, processes: [] })
   assert.equal(calm.calls.filter(c => c['op'] === 'raise').length, 0)
+})
+
+// Two screens as on a desk: a 1080p one left of the 1440p primary.
+const TWO_SCREENS: WinMonitor[] = [{ x: 0, y: 0, width: 2560, height: 1440, primary: true }, { x: -1920, y: 0, width: 1920, height: 1080, primary: false }]
+
+test('screens: one monitor of two, by its number (left to right), by a window on it, or the primary; taps map to that screen', async () => {
+  const windows = [w(42, '鸣潮', 7, 'Client-Win64-Shipping', -1700, 100, 1280, 720), w(43, 'OK-WW', 8, 'pythonw', 300, 300, 900, 600)]
+  const { win, calls } = fakeWin({ monitors: TWO_SCREENS, windows: () => windows, tree: [5, 7] })
+  const screens = new Screens({ adb: () => undefined, win, maxEdge: () => 2560 })
+  const signal = AbortSignal.timeout(5000)
+  assert.deepEqual((await screens.monitors()).map(m => m.x), [-1920, 0], 'numbered left to right')
+
+  const left = await screens.capture('monitor', { monitor: 1, signal })
+  assert.equal(left.frame.label, '第 1 块屏幕（共 2 块，1920×1080）')
+  assert.deepEqual(calls.at(-1), { op: 'captureRect', x: -1920, y: 0, width: 1920, height: 1080, primary: false })
+  await screens.tap(left.frame, 100, 200)
+  assert.deepEqual(calls.at(-1), { op: 'click', x: -1820, y: 200, button: 'left', double: false }, 'a point on the left screen')
+
+  assert.equal((await screens.capture('monitor', { window: '鸣潮', signal })).frame.label, '第 1 块屏幕（共 2 块，1920×1080）', "the game's screen")
+  assert.equal((await screens.capture('monitor', { pid: 5, signal })).frame.label, '第 1 块屏幕（共 2 块，1920×1080）', 'by process: its child is the game')
+  assert.equal((await screens.capture('monitor', { signal })).frame.label, '第 2 块屏幕（共 2 块，2560×1440，主屏）', 'nothing said: the primary')
+  await assert.rejects(screens.capture('monitor', { monitor: 3, signal }), /没有第 3 块屏幕：一共 2 块/)
+
+  const byPid = await screens.capture('window', { pid: 5, signal })
+  assert.equal(byPid.frame.label, '窗口「鸣潮」', "a process's window: its own or its children's")
+  const lone = new Screens({ adb: () => undefined, win: fakeWin({ windows: () => windows, tree: [99] }).win, maxEdge: () => 2560 })
+  await assert.rejects(lone.windowOf(99), /进程 99（和它的子进程）没有可见的窗口/)
+})
+
+test("screens: an incident on two screens is captured on the screen with the run's error box, else its window; one screen, the desktop", async () => {
+  const windows = [w(3, '错误', 71, 'maa', -1500, 400, 400, 200, { dialog: true }), w(4, 'MAA', 70, 'maa', 200, 100, 1280, 720)]
+  const { win, calls } = fakeWin({ monitors: TWO_SCREENS, windows: () => windows, tree: [70, 71] })
+  const screens = new Screens({ adb: () => undefined, win, maxEdge: () => 1280 })
+  const shot = await screens.captureFor({ pid: 70, processes: [] })
+  assert.equal(shot.area, '第 1 块屏幕（共 2 块，1920×1080），「错误」在这块屏幕上')
+  assert.deepEqual(pngSize(shot.png), { width: 1920, height: 1080 }, 'that screen, not shrunk')
+  assert.equal(calls.filter(c => c['op'] === 'capture').length, 0, 'not the whole desktop')
+
+  const noBox = fakeWin({ monitors: TWO_SCREENS, windows: () => [w(4, 'MAA', 70, 'maa', 200, 100, 1280, 720)], tree: [70] })
+  assert.match((await new Screens({ adb: () => undefined, win: noBox.win, maxEdge: () => 1280 }).captureFor({ pid: 70, processes: [] })).area, /^第 2 块屏幕.*「MAA」在这块屏幕上/)
+
+  const single = fakeWin({ windows: () => windows, tree: [70, 71] })
+  const one = await new Screens({ adb: () => undefined, win: single.win, maxEdge: () => 1280 }).captureFor({ pid: 70, processes: [] })
+  assert.equal(one.area, '桌面')
+  const none = fakeWin({ monitors: TWO_SCREENS, windows: () => [], tree: [70] })
+  assert.equal((await new Screens({ adb: () => undefined, win: none.win, maxEdge: () => 1280 }).captureFor({ pid: 70, processes: [] })).area, '桌面', 'no window of the run: the desktop')
+})
+
+test('screens: a click follows a window that moved since its screenshot; one closed or resized asks for a new screenshot', async () => {
+  let rect: { x: number; y: number; width: number; height: number } | undefined = { x: 100, y: 50, width: 1280, height: 720 }
+  const { win, calls } = fakeWin({ rect: () => rect })
+  const screens = new Screens({ adb: () => undefined, win, maxEdge: () => 1280 })
+  const shot = await screens.capture('window', { window: '终末地', signal: AbortSignal.timeout(5000) })
+  rect = { x: 400, y: 300, width: 1280, height: 720 }
+  await screens.tap(shot.frame, 10, 10)
+  assert.deepEqual(calls.at(-1), { op: 'click', x: 410, y: 310, button: 'left', double: false }, 'where the window is now')
+  rect = { x: 400, y: 300, width: 1600, height: 900 }
+  await assert.rejects(screens.tap(shot.frame, 10, 10), /窗口「终末地」的大小变了（1280×720 → 1600×900）：先用 screen_capture 重新截图/)
+  rect = undefined
+  await assert.rejects(screens.swipe(shot.frame, 10, 10, 20, 20, 300), /已经关掉或最小化了/)
 })
 
 test('screens: keys and text into a window that would not take the focus are refused; a tap still goes', async () => {

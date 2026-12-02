@@ -13,7 +13,7 @@ import type { Holder } from '@adg/runner'
 import { z } from 'zod'
 import { coveredShare } from './hidden.ts'
 import type { Interventions } from './interventions.ts'
-import type { Frame, Screens, TargetKind } from './screens.ts'
+import { monitorOf, type Frame, type Screens, type TargetKind } from './screens.ts'
 
 export interface ScreenToolDeps {
   readonly screens: Screens
@@ -35,8 +35,8 @@ function parse<T>(schema: z.ZodType<T>, args: unknown): T {
   return parsed.data
 }
 
-const TARGET: JsonSchemaNode = { type: 'string', enum: ['emulator', 'desktop', 'window'], description: 'emulator：模拟器（ADB，不占用鼠标）；desktop：整个桌面；window：某个窗口（要先用 screen_capture 指定 window 标题）。' }
-const Target = z.enum(['emulator', 'desktop', 'window'])
+const TARGET: JsonSchemaNode = { type: 'string', enum: ['emulator', 'desktop', 'monitor', 'window'], description: 'emulator：模拟器（ADB，不占用鼠标）；desktop：整个桌面（所有屏幕拼在一起）；monitor：一块屏幕；window：某个窗口（要先用 screen_capture 截过这个目标）。' }
+const Target = z.enum(['emulator', 'desktop', 'monitor', 'window'])
 
 export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
   /** session → target → the latest screenshot's frame. */
@@ -95,19 +95,21 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
   return [
     tool({
       name: 'screen_capture',
-      description: '截图看看屏幕：模拟器画面（ADB）、整个桌面、或某个窗口（就算被挡住也能截）。日志、配置、进程或命令能确认的事不用截图；只有画面上才看得到时再用。返回图片和它的像素大小；之后的点击、滑动都用这张图的坐标。用户说「截个图看看」时，send_to_user 设为 true，图片会直接发给他（例如在飞书里）。',
+      description: '截图看看屏幕：模拟器画面（ADB）、某个窗口（就算被挡住也能截）、一块屏幕、或整个桌面。看游戏或脚本时优先截它的窗口（window，按标题或 pid），其次它所在的那块屏幕（monitor），整个桌面最后：多屏时整个桌面很宽，细节看不清。日志、配置、进程或命令能确认的事不用截图；只有画面上才看得到时再用。返回图片和它的像素大小；之后的点击、滑动都用这张图的坐标。用户说「截个图看看」时，send_to_user 设为 true，图片会直接发给他（例如在飞书里）。',
       properties: {
         target: TARGET,
-        window: { type: 'string', description: 'target=window 时：窗口标题里的一段文字（window_list 可查）。' },
+        window: { type: 'string', description: 'target=window：窗口标题里的一段文字（window_list 可查）；target=monitor：截这个窗口所在的那块屏幕。' },
+        pid: { type: 'integer', description: '按进程号找窗口（它和子进程里最大的那个可见窗口），代替 window 标题；target=window 或 monitor 时可用。' },
+        monitor: { type: 'integer', description: 'target=monitor：第几块屏幕（从左往右数，从 1 开始；window_list 里有）。不填且没给 window / pid 时截主屏。' },
         send_to_user: { type: 'boolean', description: '把截图也发给用户。' },
       },
       required: ['target'],
       readOnly: true,
-      title: a => `截图：${String(a['target'] ?? '')}${typeof a['window'] === 'string' ? `「${a['window']}」` : ''}`,
+      title: a => `截图：${String(a['target'] ?? '')}${typeof a['window'] === 'string' ? `「${a['window']}」` : ''}${typeof a['pid'] === 'number' ? ` 进程 ${a['pid']}` : ''}${typeof a['monitor'] === 'number' ? ` 第 ${a['monitor']} 块屏幕` : ''}`,
       execute: async (args, exec) => {
-        const a = parse(z.object({ target: Target, window: z.string().nullish(), send_to_user: z.boolean().nullish() }), args)
+        const a = parse(z.object({ target: Target, window: z.string().nullish(), pid: z.number().int().positive().nullish(), monitor: z.number().int().min(1).max(16).nullish(), send_to_user: z.boolean().nullish() }), args)
         await deps.checkVision(exec)
-        const shot = await deps.screens.capture(a.target, { window: a.window ?? undefined, signal: exec.signal })
+        const shot = await deps.screens.capture(a.target, { window: a.window ?? undefined, pid: a.pid ?? undefined, monitor: a.monitor ?? undefined, signal: exec.signal })
         const sessionId = sessionOf(exec) ?? ''
         let byTarget = frames.get(sessionId)
         if (byTarget === undefined) frames.set(sessionId, byTarget = new Map())
@@ -200,7 +202,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'window_list',
-      description: '列出桌面上可见的窗口（从最上面的开始：标题、进程、位置大小、是不是对话框、有没有被挡住），用来找游戏或脚本的窗口和被挡住的报错框。',
+      description: '列出桌面上可见的窗口（从最上面的开始：标题、进程和进程号、位置大小、在第几块屏幕、是不是对话框、有没有被挡住）和各块屏幕，用来找游戏或脚本的窗口和被挡住的报错框。',
       properties: { filter: { type: 'string', description: '只看标题或进程名里含这段文字的。' } },
       readOnly: true,
       title: () => '查看窗口',
@@ -208,10 +210,11 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
         const a = parse(z.object({ filter: z.string().nullish() }), args)
         const want = (a.filter ?? '').toLowerCase()
         const all = await deps.screens.windows()
+        const monitors = await deps.screens.monitors().catch(() => [])
         const listed = all.flatMap((w, i) => want === '' || w.title.toLowerCase().includes(want) || (w.process ?? '').toLowerCase().includes(want)
-          ? [{ title: w.title, process: w.process, x: w.x, y: w.y, width: w.width, height: w.height, minimized: w.minimized, dialog: w.dialog === true, covered: !w.minimized && coveredShare(w, all.slice(0, i)) >= 0.25 }]
+          ? [{ title: w.title, process: w.process, pid: w.pid, x: w.x, y: w.y, width: w.width, height: w.height, ...(monitors.length > 1 && !w.minimized ? { monitor: monitorOf(w, monitors) } : {}), minimized: w.minimized, dialog: w.dialog === true, covered: !w.minimized && coveredShare(w, all.slice(0, i)) >= 0.25 }]
           : [])
-        return { windows: listed.slice(0, 40) }
+        return { windows: listed.slice(0, 40), monitors: monitors.map((m, i) => ({ monitor: i + 1, x: m.x, y: m.y, width: m.width, height: m.height, primary: m.primary })) }
       },
     }),
     tool({

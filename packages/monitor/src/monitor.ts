@@ -58,7 +58,8 @@ export interface InterventionPort {
    * was out of sight (an error box behind another window, or minimized).
    * `raised`: titles brought into sight; `hidden`: still out of sight.
    */
-  captureDesktop?(runId: string): Promise<{ png: Buffer; raised: readonly string[]; hidden: readonly string[] }>
+  /** `area`: what was captured, in words (the whole desktop, or the monitor the run's window is on). */
+  captureDesktop?(runId: string): Promise<{ png: Buffer; raised: readonly string[]; hidden: readonly string[]; area?: string }>
   /**
    * How long an intervention has held the run paused so far (`ms`, the stretch going on included), and whether
    * it is paused now. A paused script can neither write a log line nor finish: that time is not its own.
@@ -665,7 +666,7 @@ export class Monitor {
       } else {
         const desktop = await this.#desktop(incident.runId)
         png = desktop.png
-        detail = `已截取桌面${desktop.note}`
+        detail = `已截取${desktop.area}${desktop.note}`
       }
       await this.#deps.store.saveScreenshot(incident.id, png)
       incident.screenshot = true
@@ -678,7 +679,7 @@ export class Monitor {
   }
 
   /** The desktop, with the run's covered windows brought forward when the intervene plugin can; else as it is. */
-  async #desktop(runId: string): Promise<{ png: Buffer; note: string }> {
+  async #desktop(runId: string): Promise<{ png: Buffer; area: string; note: string }> {
     const port = this.#deps.intervene?.()
     if (port?.captureDesktop !== undefined) {
       try {
@@ -688,12 +689,12 @@ export class Monitor {
           ...(shot.raised.length > 0 ? [`先把被挡住的${titles(shot.raised)}提到了最前`] : []),
           ...(shot.hidden.length > 0 ? [`${titles(shot.hidden)}还被挡着（可能在置顶窗口下面，或以管理员身份运行）`] : []),
         ]
-        return { png: shot.png, note: notes.length > 0 ? `（${notes.join('；')}）` : '' }
+        return { png: shot.png, area: shot.area ?? '桌面', note: notes.length > 0 ? `（${notes.join('；')}）` : '' }
       } catch (error) {
         this.#deps.log.warn(`capturing the run's windows failed, taking the desktop as it is: ${message(error)}`)
       }
     }
-    return { png: await this.#deps.desktopScreenshot(), note: '' }
+    return { png: await this.#deps.desktopScreenshot(), area: '桌面', note: '' }
   }
 
   #step(incident: Incident, step: Omit<IncidentStep, 'at'>): void {
