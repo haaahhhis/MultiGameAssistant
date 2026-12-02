@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { parseManifest } from '@adg/pack-schema'
 import type { RunLogLine, ScriptInfo } from '@adg/protocol'
-import { KEEP_DAYS, PACK_AFTER_MS, packLog, readRunLog, tidyRuns } from '../src/retention.ts'
+import { clipLine, KEEP_DAYS, LINE_MAX, PACK_AFTER_MS, packLog, readRunLog, tidyRuns } from '../src/retention.ts'
 import { Runner } from '../src/runs.ts'
 
 const CLI = fileURLToPath(new URL('../../test-kit/src/fake-script-cli.ts', import.meta.url))
@@ -143,6 +143,36 @@ test('a run writes one log file; past the live limit it starts over and keeps th
   await assert.rejects(again.readLog(run.id), /日志已按保留规则清理/)
   assert.ok((await again.readLog(second.id)).total > 0, 'the newest run keeps its log')
   await again.dispose()
+})
+
+test("a script's very long line is kept to its head and tail; the pack's rules still see all of it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adg-run-'))
+  writeFileSync(join(dir, 'tool.exe'), 'MZ')
+  // MaaFramework's debug log: recognition results as one JSON line, the telling part at its end.
+  const long = `[DBG] analyze [all_results_=[${'{"box":[1,2,3,4],"score":0.99,"text":"x"},'.repeat(1500)}]] TaskFailed`
+  writeFileSync(join(dir, 'long.json'), JSON.stringify({ steps: [{ log: long }, { log: 'short line' }, { exit: 0 }] }))
+  const manifest = parseManifest('id: tool\nname: Tool\nlaunch:\n  exe: tool.exe\ntasks:\n  - id: cli\n    title: 命令行任务\n    args: [long.json]\nlogs:\n  sources:\n    - stdout: true\n  rules:\n    - match: "TaskFailed$"\n      level: error\n')
+  const dataDir = mkdtempSync(join(tmpdir(), 'adg-run-data-'))
+  const runner = new Runner({
+    library: { get: id => ({ id, name: id, source: { kind: 'local', path: dir }, dir, versions: [], addedAt: 0 }) as ScriptInfo, packOf: () => ({ manifest }) },
+    dataDir,
+    onState: () => {},
+    onLog: () => {},
+    command: (_exe, args) => ({ file: process.execPath, args: [CLI, ...args] }),
+    log: { info() {}, warn() {} },
+  })
+  try {
+    const run = await runner.finished((await runner.start('tool', 'cli')).id)
+    const { lines } = await runner.readLog(run.id, { limit: 100 })
+    const kept = lines.find(l => l.text.startsWith('[DBG] analyze'))!
+    assert.ok(long.length > 60_000)
+    assert.equal(kept.text, clipLine(long))
+    assert.ok(kept.text.length < LINE_MAX + 30 && kept.text.endsWith('TaskFailed') && /省略 \d+ 字/.test(kept.text), kept.text.slice(0, 80))
+    assert.equal(kept.level, 'error', 'the rule matched the end of the whole line')
+    assert.ok(lines.some(l => l.text === 'short line'), 'short lines as they are')
+  } finally {
+    await runner.dispose()
+  }
 })
 
 test('a packed log cut off part way still gives the lines before the cut, not "unexpected end of file"', async () => {

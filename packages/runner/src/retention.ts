@@ -4,6 +4,9 @@
  * becomes `asst.bak.log`, one backup — and deletes old debug screenshots
  * outright, keeping only the newest few). A run here:
  *
+ * - keeps each line of a script's output to {@link LINE_MAX} characters, its
+ *   head and tail (MaaFramework's debug log writes recognition results as
+ *   one JSON line of tens of thousands of characters);
  * - logs to one file, `log.jsonl` (no second copy as text). Past
  *   {@link LIVE_LOG_MAX} while it runs, the file starts over and the part
  *   before is kept as `log.prev.jsonl`, as MAA keeps `asst.bak.log`;
@@ -41,6 +44,17 @@ export const SCRIPT_LOG_BUDGET = 64 * MiB
 export const PACK_AFTER_MS = 10 * 60_000
 /** Run folders are kept this long. */
 export const KEEP_DAYS = 30
+/** A line of a script's output is kept to this many characters. */
+export const LINE_MAX = 1000
+/** Of a line past {@link LINE_MAX}: its end, kept after what was left out. */
+const LINE_TAIL = 200
+
+/** A line as the log keeps it: past {@link LINE_MAX}, its head and tail with how much was left out between. */
+export function clipLine(text: string): string {
+  if (text.length <= LINE_MAX) return text
+  const head = LINE_MAX - LINE_TAIL
+  return `${text.slice(0, head)} …（省略 ${text.length - LINE_MAX} 字）… ${text.slice(-LINE_TAIL)}`
+}
 
 const gunzipAsync = promisify(gunzip)
 

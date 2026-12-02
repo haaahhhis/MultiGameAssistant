@@ -22,7 +22,7 @@ import { ConfigProfiles, type ProfileEntry, type ProfileSource } from './profile
 import { lineSplitter, LogTail } from './tail.ts'
 import { sweepTree } from './sweep.ts'
 import { gameKeywords, locateGame, type GameCandidate } from './locate.ts'
-import { KEEP_DAYS, LIVE_LOG_MAX, LOG_FILE, PREV_LOG_FILE, readRunLog, runLogFile, SCRIPT_LOG_BUDGET, tidyRuns, type TidyResult } from './retention.ts'
+import { clipLine, KEEP_DAYS, LIVE_LOG_MAX, LOG_FILE, PREV_LOG_FILE, readRunLog, runLogFile, SCRIPT_LOG_BUDGET, tidyRuns, type TidyResult } from './retention.ts'
 
 /** What the runner needs from the script library. */
 export interface LibraryView {
@@ -935,8 +935,10 @@ export class Runner {
   }
 
   #scriptLine(run: ActiveRun, source: string, text: string, rules: readonly { rule: LogRule; pattern: RegExp }[], manifest: ScriptManifest): void {
+    // The pack's rules see the whole line; the log keeps its head and tail.
     const hit = rules.find(r => r.pattern.test(text))
     const tag = hit === undefined ? undefined : hit.rule.tag ?? hit.rule.level
+    text = clipLine(text)
     this.#push(run, { at: this.#now(), source, text, ...(hit === undefined ? {} : { level: hit.rule.level, tag }) })
     if (hit === undefined || tag === undefined) return
     if (!run.info.tags.includes(tag)) {

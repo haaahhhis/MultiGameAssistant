@@ -22,7 +22,7 @@ export { applyPatches, editText, setIn } from './patch.ts'
 export { ConfigProfiles, declaredFiles, type Injection, type ProfileStatus } from './profiles.ts'
 export { BusyError, ResourceLocks, describe as describeResource, type Holder } from './locks.ts'
 export { LogTail } from './tail.ts'
-export { KEEP_DAYS, LIVE_LOG_MAX, PACK_AFTER_MS, SCRIPT_LOG_BUDGET, readRunLog, tidyRuns, type TidyResult } from './retention.ts'
+export { clipLine, KEEP_DAYS, LINE_MAX, LIVE_LOG_MAX, PACK_AFTER_MS, SCRIPT_LOG_BUDGET, readRunLog, tidyRuns, type TidyResult } from './retention.ts'
 export { PARAMS_SCHEMA, parseValue, runnerTools, taskParams, TOOL_NAMES } from './tools.ts'
 
 declare module '@deepseek-ai/cordis' {
