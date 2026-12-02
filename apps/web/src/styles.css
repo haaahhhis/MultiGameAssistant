@@ -246,14 +246,13 @@ button.rail-switch:hover .rail-switch-peek { transform: scale(1.12); }
 .rail-preview { overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 400; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 /* Marks on the icon's corner, narrow or wide alike. */
 .rail-unread { position: absolute; top: 7px; left: 38px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-fill); box-shadow: 0 0 0 2px var(--bg); }
-/* An agent's work: a turning ring round its avatar while it goes, a check in the corner once it has finished (agentActivity.ts). */
-.agent-spin { position: absolute; inset: -4px; border: 2px solid color-mix(in srgb, var(--accent) 16%, transparent); border-top-color: var(--accent); border-right-color: var(--accent); border-radius: 50%; pointer-events: none; animation: spin 1.1s linear infinite; }
-.agent-done { position: absolute; right: -3px; bottom: -3px; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--ok); color: var(--panel); box-shadow: 0 0 0 2px var(--bg); animation: done-pop .28s var(--ease); }
-.rail-avatar .agent-done .ui-icon { width: 11px; height: 11px; stroke-width: 3; }
-@keyframes done-pop { from { opacity: 0; transform: scale(.4); } }
-@media (prefers-reduced-motion: reduce) { .agent-spin { animation-duration: 3s; } .agent-done { animation: none; } }
-.rail-preview.running { color: var(--accent); }
-.rail-state.done { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); font-size: 11px; font-weight: 600; line-height: 16px; vertical-align: 1px; }
+/* An agent's work, on its avatar's corner: gray and blinking while it goes, blue and steady once it has finished (agentActivity.ts). */
+.agent-dot { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.agent-dot.running { background: var(--muted); animation: dot-blink 1.2s ease-in-out infinite; }
+.agent-dot.done { background: #3b82f6; }
+@keyframes dot-blink { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
+/* Reduced motion stops every animation (below); this one only fades, nothing moves, and it is how 进行中 shows: it stays, slower. */
+@media (prefers-reduced-motion: reduce) { .rail .agent-dot.running { animation: dot-blink 2s ease-in-out infinite !important; } }
 .rail-badge { position: absolute; top: 3px; left: 33px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--warn); color: var(--panel); font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; }
 button.rail-item:disabled { opacity: .5; }
 .rail-connection { display: flex; align-items: center; justify-content: center; height: 24px; }

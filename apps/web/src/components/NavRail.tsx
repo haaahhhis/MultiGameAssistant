@@ -172,25 +172,19 @@ function AgentItem({ state, wide, reply, active, onClick }: { state: AgentState;
 }
 
 /**
- * On the avatar: a turning ring while the agent's work is still going (its
- * turn, its sub-agents, work it handed on); a check in its corner once all of
- * that has finished with something you have not looked at; nothing when idle.
+ * A dot on the avatar's corner: gray and blinking while the agent's work is
+ * still going (its turn, its sub-agents, work it handed on); blue and steady
+ * once all of that has finished with something you have not looked at;
+ * nothing when idle.
  */
 function ActivityMark({ state }: { state: AgentState }) {
-  if (state.activity === 'running') return <span className="agent-spin" role="img" aria-label={activityLabel(state.facts)} />
-  if (state.activity === 'done') return <span className="agent-done" role="img" aria-label={activityLabel(state.facts)}><Icon name="check" /></span>
-  return null
+  if (state.activity === 'idle') return null
+  return <span className={`agent-dot ${state.activity}`} role="img" aria-label={activityLabel(state.facts)} />
 }
 
-/** Wide, under the name: what it is doing while it goes; 「完成」 before its last reply once it has finished. */
+/** Wide, under the name: what it is doing while it goes, else the start of its last reply. */
 function ActivityPreview({ state, line }: { state: AgentState; line: string }) {
-  if (state.activity === 'running') return <span className="rail-preview running">{activityLine(state.facts)}</span>
-  return (
-    <span className="rail-preview">
-      {state.activity === 'done' && <span className="rail-state done">完成</span>}
-      {line}
-    </span>
-  )
+  return <span className="rail-preview">{state.activity === 'running' ? activityLine(state.facts) : line}</span>
 }
 
 /**
