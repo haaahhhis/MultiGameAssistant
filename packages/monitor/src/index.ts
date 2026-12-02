@@ -67,6 +67,10 @@ export class AdgMonitor extends Service {
 
     // Buttons and "停止 / 重试 / 忽略" replies from chat channels.
     ctx.inject(['adgNotify'], scoped => {
+      // 助手's chat_send_image takes its desktop screenshots the same way.
+      const notify = scoped.adgNotify.notify
+      notify.desktopCapture = desktopScreenshot
+      scoped.effect(() => () => { if (notify.desktopCapture === desktopScreenshot) notify.desktopCapture = undefined }, 'adg-monitor desktop capture')
       scoped.effect(() => scoped.adgNotify.onAction('monitor', async (noticeId, actionId, actor) => {
         await this.ready
         if (actionId !== 'stop' && actionId !== 'retry' && actionId !== 'resolve' && actionId !== 'resume') throw new Error(`未知操作 ${actionId}`)

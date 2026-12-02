@@ -263,7 +263,7 @@ const MAIN_AGENT: RoleSpec = {
   description: '',
   order: 0,
   tools: [
-    'agent_delegate', 'notice_act', 'system_info', 'skill_focus', 'skill_save', 'skill_hub_list',
+    'agent_delegate', 'notice_act', 'chat_send_image', 'system_info', 'skill_focus', 'skill_save', 'skill_hub_list',
     'script_list', 'script_runs', 'script_run_log', 'script_help', 'script_search', 'script_tasks', 'script_mcp_list',
     'game_list', 'game_activities', 'game_report',
     // Where pipelines stand, and starting one; making and timing them is 编排's (no draft tool here either).

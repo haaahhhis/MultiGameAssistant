@@ -69,7 +69,7 @@ export function sessionConversations(sessions: Sessions, _cwd: () => string | un
       if (first.done === true) throw new Error('会话没有打开')
       const prompt = {
         requestId: requestId as SessionRequestId,
-        content: [{ type: 'text' as const, text }, ...images.map(png => ({ type: 'image' as const, mediaType: 'image/png' as const, data: png.toString('base64') }))],
+        content: [{ type: 'text' as const, text }, ...images.map(image => ({ type: 'image' as const, mediaType: imageType(image), data: image.toString('base64') }))],
         clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }
       if (parent !== undefined) {
@@ -401,4 +401,12 @@ function joined(turns: readonly Reply[], unfinished: TurnReply): Reply {
   const outcome = all.at(-1)?.outcome
   const ended = all.at(-1)?.ended
   return { blocks: all.flatMap(r => r.blocks), ...(outcome === undefined ? {} : { outcome }), ...(ended === undefined ? {} : { ended }) }
+}
+
+/** A picture's media type from its first bytes (a screenshot is PNG; a photo from a phone often JPEG). */
+export function imageType(image: Buffer): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' {
+  if (image[0] === 0xff && image[1] === 0xd8) return 'image/jpeg'
+  if (image.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
+  if (image.subarray(0, 4).toString('latin1') === 'RIFF' && image.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+  return 'image/png'
 }

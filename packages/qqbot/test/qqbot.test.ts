@@ -10,7 +10,7 @@ import { DEFAULT_QQ, noticeText, plainText, QQBot, type NotifyPort, type QQState
 const APP_ID = '102000001'
 const log = { info() {}, warn() {} }
 
-async function setup(settings: Partial<QQSettings> = {}, options: { secret?: string; notify?: NotifyPort } = {}) {
+async function setup(settings: Partial<QQSettings> = {}, options: { secret?: string; notify?: NotifyPort; download?: (url: string) => Promise<Buffer> } = {}) {
   const fake = await startFakeQQ({ appId: APP_ID, secret: 'secret-ok' })
   let saved: QQState | undefined
   const inbound: { text: string; userId: string; name: string | undefined }[] = []
@@ -24,6 +24,7 @@ async function setup(settings: Partial<QQSettings> = {}, options: { secret?: str
     log,
     retryDelaysMs: [],
     streamEveryMs: 20,
+    ...(options.download === undefined ? {} : { download: options.download }),
   })
   return { fake, bot, inbound, saved: () => saved }
 }
@@ -153,7 +154,7 @@ test('a wrong AppSecret is reported, not thrown', async () => {
 })
 
 test('text for QQ: notices list what to reply; markdown loses its marks but keeps link addresses', () => {
-  assert.equal(noticeText({ id: 'n', scope: 's', title: '日报', text: '没有新活动', severity: 'info', image: Buffer.from('x') }), '【日报】\n没有新活动\n（截图在软件里）')
+  assert.equal(noticeText({ id: 'n', scope: 's', title: '日报', text: '没有新活动', severity: 'info', image: Buffer.from('x') }), '【日报】\n没有新活动', 'the picture goes as a picture of its own')
   assert.equal(plainText('## 结论\n**MAA** 已更新，见 [日志](https://x.y/log) 和 [编排页](#/p/pipelines)，`v5.1`'), '结论\nMAA 已更新，见 日志（https://x.y/log） 和 编排页，v5.1')
 })
 
@@ -301,6 +302,71 @@ test('a streamed piece is closed before anything after it goes, and the same wor
     assert.equal(fake.sent[0]!.stream?.done, true, 'closed before the next message went')
     await delay(150)
     assert.deepEqual(fake.sent.map(m => m.text), ['子任务开出去了', '张三（飞书）：在吗'])
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+const JPEG = Buffer.from('ffd8ffe000104a464946', 'hex')
+
+test("a notice's screenshot goes as a picture after its text, uploaded and sent in one request; if QQ refuses it, the text says where to see it", async () => {
+  const { fake, bot } = await setup()
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    await bot.send({ id: 'inc-1', scope: 'monitor', title: 'MAA · 日常：卡住了', text: '已经 4 分钟没有新的日志', severity: 'error', image: PNG })
+    await fake.waitForMessage(m => m.image !== undefined)
+    assert.deepEqual(fake.sent.map(m => [m.text.split('\n')[0], m.image?.bytes.equals(PNG) ?? false, /\.png$/.test(m.image?.name ?? '')]), [['**MAA · 日常：卡住了**', false, false], ['', true, true]])
+    assert.ok(!fake.sent[0]!.text.includes('截图在软件里'))
+
+    fake.refuse.image = true
+    await bot.send({ id: 'inc-2', scope: 'monitor', title: '又卡住了', text: '…', severity: 'error', image: PNG })
+    await fake.waitForMessage(m => m.text.startsWith('（截图没发出去'))
+    assert.match(fake.sent.at(-1)!.text, /富媒体信息转存失败.*在软件里能看到/)
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+test('chat_send_image reaches each allowed person on QQ: the caption, then the picture', async () => {
+  const { fake, bot } = await setup({ allowedUsers: [{ openId: 'AAAA1111BBBB2222', addedAt: 0 }, { openId: 'CCCC3333DDDD4444', addedAt: 0 }] })
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    await bot.sendImage(JPEG, '当前桌面')
+    assert.deepEqual(fake.sent.map(m => [m.openId, m.text, m.image === undefined ? undefined : /\.jpg$/.test(m.image.name)]),
+      [['AAAA1111BBBB2222', '当前桌面', undefined], ['AAAA1111BBBB2222', '', true], ['CCCC3333DDDD4444', '当前桌面', undefined], ['CCCC3333DDDD4444', '', true]])
+    fake.refuse.image = true
+    await assert.rejects(bot.sendImage(PNG, undefined), /富媒体信息转存失败/)
+  } finally {
+    bot.stop()
+    await fake.close()
+  }
+})
+
+test("pictures a person sends go to 助手 with their message (an address without https:// too); one that cannot be downloaded is said", async () => {
+  const got: { text: string; images: number }[] = []
+  const fetched: string[] = []
+  const notify: NotifyPort = { inbound: async m => { got.push({ text: m.text, images: m.images?.length ?? 0 }); return textReply('看到了') } }
+  const download = async (url: string) => {
+    fetched.push(url)
+    if (url.includes('broken')) throw new Error('HTTP 404')
+    return JPEG
+  }
+  const { fake, bot } = await setup({}, { notify, download })
+  try {
+    await bot.start()
+    await until('ready', () => bot.status().state === 'ready')
+    fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '', images: [{ url: 'multimedia.nt.qq.com.cn/download?id=1' }] })
+    await until('the answer', () => got.length === 1)
+    fake.sendMessage({ openId: 'AAAA1111BBBB2222', text: '这两张', images: [{ url: 'https://multimedia.nt.qq.com.cn/download?id=2' }, { url: 'https://x/broken' }] })
+    await until('the second answer', () => got.length === 2)
+    assert.deepEqual(fetched, ['https://multimedia.nt.qq.com.cn/download?id=1', 'https://multimedia.nt.qq.com.cn/download?id=2', 'https://x/broken'])
+    assert.deepEqual(got, [{ text: '', images: 1 }, { text: '这两张\n（还有 1 张图片没能下载下来）', images: 1 }])
+    assert.ok(!fake.sent.some(m => m.text.includes('只看得懂')))
   } finally {
     bot.stop()
     await fake.close()

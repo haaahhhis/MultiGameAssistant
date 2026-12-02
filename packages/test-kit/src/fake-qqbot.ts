@@ -2,7 +2,8 @@
  * A fake QQ bot open platform (API v2), enough for the QQ channel: the
  * access token, the gateway address, the WebSocket gateway (Hello, Identify,
  * READY, heartbeats, Resume) and direct messages both ways — text, or markdown
- * with a keyboard, or streamed (stream_messages: one message that fills in);
+ * with a keyboard, or streamed (stream_messages: one message that fills in),
+ * and pictures (uploaded and sent in one request; a person's come as attachments);
  * `refuse` makes it turn down keyboards, markdown or streams the way QQ does
  * for a bot not allowed them.
  */
@@ -20,6 +21,8 @@ export interface FakeQQSent {
   readonly buttons?: readonly (readonly { label: string; data: string }[])[]
   /** A streamed message: `text` is what it shows now; each piece's text in order; whether it is closed. */
   readonly stream?: { readonly id: string; readonly pieces: readonly string[]; readonly done: boolean }
+  /** A picture: its file name and bytes. */
+  readonly image?: { readonly name: string; readonly bytes: Buffer }
 }
 
 export async function startFakeQQ(options: { appId: string; secret: string; port?: number }) {
@@ -30,7 +33,7 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
   let socket: WebSocket | undefined
   let seq = 0
   let messages = 0
-  const refuse = { keyboard: false, markdown: false, stream: false, tooFast: 0 }
+  const refuse = { keyboard: false, markdown: false, stream: false, tooFast: 0, image: false }
   const streams = new Map<string, { message: { text: string; stream: { id: string; pieces: string[]; done: boolean } } & FakeQQSent; index: number }>()
   const token = `tok-${options.appId}`
 
@@ -78,6 +81,20 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
       for (const waiter of [...waiters]) if (waiter.match(stream.message)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(stream.message) }
       return reply(200, { id: stream.message.stream.id, timestamp: new Date().toISOString() })
     }
+    const files = /^\/v2\/users\/([^/]+)\/files$/.exec(url.pathname)
+    if (files !== null && req.method === 'POST') {
+      const body = JSON.parse(await read(req)) as { file_type?: number; file_name?: string; file_data?: string; url?: string; srv_send_msg?: boolean }
+      const fail = (code: number, message: string) => reply(400, { code, err_code: code, message })
+      if (body.file_type !== 1) return fail(40034001, 'file_type')
+      // As QQ: a data: URL is not base64.
+      if (body.file_data === undefined || body.file_data === '' || body.file_data.startsWith('data:')) return fail(40011007, '请求协议解析失败')
+      if (refuse.image) return fail(40034004, '富媒体信息转存失败，请重试')
+      if (body.srv_send_msg !== true) return reply(200, { file_uuid: 'uuid', file_info: 'info', ttl: 86400 })
+      const message: FakeQQSent = { openId: decodeURIComponent(files[1]!), text: '', image: { name: body.file_name ?? '', bytes: Buffer.from(body.file_data, 'base64') } }
+      sent.push(message)
+      for (const waiter of [...waiters]) if (waiter.match(message)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(message) }
+      return reply(200, { id: `ROBOT1.0_img_${sent.length}`, file_uuid: 'uuid', file_info: 'info', ttl: 86400 })
+    }
     const to = /^\/v2\/users\/([^/]+)\/messages$/.exec(url.pathname)
     if (to !== null && req.method === 'POST') {
       const body = JSON.parse(await read(req)) as { content?: string; msg_type?: number; markdown?: { content?: string }; keyboard?: { content?: { rows?: { buttons?: { render_data?: { label?: string }; action?: { data?: string } }[] }[] } }; msg_id?: string; msg_seq?: number }
@@ -124,10 +141,11 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
     /** Turn down messages with a keyboard, any markdown, or streams; `tooFast`: this many next pieces of a stream, as too frequent. */
     refuse,
     connected: () => socket !== undefined && socket.readyState === socket.OPEN,
-    /** A person's direct message to the bot; `repeat` sends the same message twice, as QQ may. @returns its id. */
-    sendMessage(input: { openId: string; text: string; repeat?: boolean }): string {
+    /** A person's direct message to the bot; `repeat` sends the same message twice, as QQ may; `images`: pictures with it (their addresses). @returns its id. */
+    sendMessage(input: { openId: string; text: string; repeat?: boolean; images?: { url: string; contentType?: string }[] }): string {
       const id = `ROBOT1.0_in_${++messages}`
-      const frame = JSON.stringify({ op: 0, s: ++seq, t: 'C2C_MESSAGE_CREATE', id: `C2C_MESSAGE_CREATE:${id}`, d: { id, content: input.text, author: { id: input.openId, user_openid: input.openId }, timestamp: new Date().toISOString() } })
+      const attachments = input.images?.map(i => ({ content_type: i.contentType ?? 'image/jpeg', filename: 'photo.jpg', url: i.url }))
+      const frame = JSON.stringify({ op: 0, s: ++seq, t: 'C2C_MESSAGE_CREATE', id: `C2C_MESSAGE_CREATE:${id}`, d: { id, content: input.text, author: { id: input.openId, user_openid: input.openId }, timestamp: new Date().toISOString(), ...(attachments === undefined ? {} : { attachments }) } })
       socket?.send(frame)
       if (input.repeat === true) socket?.send(frame)
       return id

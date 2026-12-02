@@ -20,6 +20,13 @@
  * - Stream: POST /v2/users/{openid}/stream_messages, a markdown message that
  *   fills in as it is written (replace mode: each piece is the whole text so
  *   far, starting with what is shown), as a reply to a message.
+ * - Image: POST /v2/users/{openid}/files with the picture itself (file_data,
+ *   plain base64) and srv_send_msg, which uploads and sends it in one request
+ *   as an active message. Uploading first and sending its file_info as a
+ *   media message (msg_type 7) is refused by QQ for some bots (40034004
+ *   富媒体信息转存失败), so it is not used.
+ * - In: a person's pictures come as the message's attachments, each with a
+ *   download address (sometimes without its https://).
  */
 
 export type ConnectionState = 'idle' | 'connecting' | 'connected' | 'failed'
@@ -31,6 +38,8 @@ export interface QQMessage {
   readonly openId: string
   readonly name?: string
   readonly text: string
+  /** Pictures sent with it: where to download each. */
+  readonly images?: readonly { readonly url: string; readonly contentType?: string }[]
 }
 
 /** A button under a message: pressing it sends `send` as the person's message. */
@@ -72,6 +81,8 @@ export interface QQApi {
    * id; `done` closes it. A stream is always a reply to a person's message. @returns the stream's id.
    */
   streamMessage(openId: string, piece: QQStreamPiece): Promise<string>
+  /** A picture (PNG or JPEG), uploaded and sent in one request (an active message). @returns the sent message's id. */
+  sendImage(openId: string, image: Buffer, name: string): Promise<string>
   /** Open the gateway; reconnects by itself after a drop. */
   connect(handlers: { message(event: QQMessage): void }, onState: (state: ConnectionState, error?: string) => void): Promise<void>
   connectionState(): ConnectionState
@@ -200,14 +211,17 @@ export function httpApi(options: HttpApiOptions): QQApi {
         attempts = 0
         setState('connected', undefined, onState)
       } else if (payload.op === 0 && payload.t === 'C2C_MESSAGE_CREATE') {
-        const d = payload.d as { id?: string; content?: string; author?: { user_openid?: string; id?: string; username?: string } }
+        const d = payload.d as { id?: string; content?: string; author?: { user_openid?: string; id?: string; username?: string }; attachments?: { content_type?: string; url?: string }[] }
         const id = String(d.id ?? '')
         const openId = d.author?.user_openid ?? d.author?.id ?? ''
         // The same message may come twice (and again after a resume).
         if (id === '' || openId === '' || seen.has(id)) return
         seen.add(id)
         if (seen.size > SEEN_KEPT) seen.delete(seen.values().next().value!)
-        handlers.message({ id, openId, text: (d.content ?? '').trim(), ...(d.author?.username ? { name: d.author.username } : {}) })
+        const images = (d.attachments ?? [])
+          .filter(a => typeof a.url === 'string' && a.url !== '' && (a.content_type === undefined || a.content_type.startsWith('image/')))
+          .map(a => ({ url: /^https?:\/\//i.test(a.url!) ? a.url! : `https://${a.url!.replace(/^\/+/, '')}`, ...(a.content_type === undefined ? {} : { contentType: a.content_type }) }))
+        handlers.message({ id, openId, text: (d.content ?? '').trim(), ...(d.author?.username ? { name: d.author.username } : {}), ...(images.length === 0 ? {} : { images }) })
       } else if (payload.op === 7) {
         ws.close(4009)
       } else if (payload.op === 9) {
@@ -255,6 +269,12 @@ export function httpApi(options: HttpApiOptions): QQApi {
         ...(piece.streamId === undefined ? {} : { stream_msg_id: piece.streamId }), ...(piece.wakeup === true ? { is_wakeup: true } : {}),
       })
       return sent.id ?? piece.streamId ?? ''
+    },
+    async sendImage(openId, image, name) {
+      const sent = await request<{ id?: string }>('发送图片', 'POST', `/v2/users/${encodeURIComponent(openId)}/files`, {
+        file_type: 1, file_name: name, file_data: image.toString('base64'), srv_send_msg: true,
+      })
+      return sent.id ?? ''
     },
     async connect(handlers, onState) {
       closed = false

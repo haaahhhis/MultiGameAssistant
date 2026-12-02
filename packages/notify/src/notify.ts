@@ -91,6 +91,8 @@ export interface Channel {
   sendTo?(userId: string, notice: Notice): Promise<void>
   /** 助手's conversation as it goes, to every person this channel talks to but `except` (whose own message or answer it is). */
   mirror?(post: MirrorPost, except: string | undefined): Promise<void>
+  /** A picture (PNG or JPEG) to every person this channel talks to, `caption` said with it. @throws Error when it could not. */
+  sendImage?(image: Buffer, caption: string | undefined): Promise<void>
   /**
    * Approval cards, when the channel and its settings allow them. `owner`: the
    * person on this channel whose conversation asks (send to them only);
@@ -397,8 +399,9 @@ export class Notify {
    * @param message_.onSay - each thing the agent says while it works, as it says it; the reply then ends with its last words.
    * @param message_.onTyping - the agent's words while it types them (all of them, the last words too).
    */
-  async inbound(message_: { actor: Actor; text: string; replyTo?: string | undefined; signal?: AbortSignal; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply> {
-    const text = message_.text.trim()
+  async inbound(message_: { actor: Actor; text: string; images?: readonly Buffer[]; replyTo?: string | undefined; signal?: AbortSignal; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply> {
+    const images = message_.images ?? []
+    const text = message_.text.trim() !== '' || images.length === 0 ? message_.text.trim() : `（发来了 ${images.length} 张图片）`
     // The agent is waiting for this person's answer: the message is it.
     const key = `${message_.actor.channel}:${message_.actor.userId}`
     const waiting = [...this.#questions.entries()].find(([, q]) => q.key === key)
@@ -435,7 +438,7 @@ export class Notify {
     prompt = `${channelNote(message_.actor.channel, live)}\n${prompt}`
     this.#origins.set(prompt.trim(), message_.actor)
     while (this.#origins.size > KEEP_ORIGINS) this.#origins.delete(this.#origins.keys().next().value!)
-    return conversations.converse !== undefined ? await conversations.converse(sessionId, prompt, signal, [], { insert: true, ...(live ? { onSay: message_.onSay! } : {}), ...(live && message_.onTyping !== undefined ? { onTyping: message_.onTyping } : {}) }) : textReply(await conversations.ask(sessionId, prompt, signal))
+    return conversations.converse !== undefined ? await conversations.converse(sessionId, prompt, signal, images, { insert: true, ...(live ? { onSay: message_.onSay! } : {}), ...(live && message_.onTyping !== undefined ? { onTyping: message_.onTyping } : {}) }) : textReply(await conversations.ask(sessionId, prompt, signal, images))
   }
 
   /** The agent waits for this person's answer (a question, an approval): their next message is it, not one to queue. */
@@ -470,6 +473,30 @@ export class Notify {
       void channel.mirror(post, except?.channel === channel.id ? except.userId : undefined)
         .catch(error => this.#options.log.warn(`mirroring via ${channel.id} failed: ${message(error)}`))
     }
+  }
+
+  /** Takes a screenshot of the whole desktop (the monitor plugin's), for {@link sendImage} callers that want one. */
+  desktopCapture: (() => Promise<Buffer>) | undefined
+
+  /**
+   * A picture to the people of every ready channel that takes pictures (QQ, 飞书).
+   * @returns the channels it reached, by name. @throws Error when none did.
+   */
+  async sendImage(image: Buffer, caption?: string): Promise<string[]> {
+    const reached: string[] = []
+    const failed: string[] = []
+    for (const channel of this.#channels.values()) {
+      if (channel.sendImage === undefined || channel.status().state !== 'ready') continue
+      try {
+        await channel.sendImage(image, caption)
+        reached.push(channel.name)
+      } catch (error) {
+        failed.push(`${channel.name}：${message(error)}`)
+      }
+    }
+    if (reached.length === 0) throw new Error(failed.length > 0 ? `没有发出去（${failed.join('；')}）` : '没有能发图片的远程连接（QQ、飞书都没有连上）')
+    if (failed.length > 0) this.#options.log.warn(`image not sent via ${failed.join('; ')}`)
+    return reached
   }
 
   /** The notice a short reply like "停止" means, if it means one. */

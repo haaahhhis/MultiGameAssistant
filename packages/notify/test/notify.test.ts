@@ -1,8 +1,12 @@
 import { strict as assert } from 'node:assert'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { ApprovalRequested, ChannelStatus } from '@adg/protocol'
 import { approvalText, channelNote, noticesNote, Notify, type Channel, type Conversations, type Notice } from '../src/notify.ts'
 import { noticeActTool } from '../src/notices.ts'
+import { sendImageTool } from '../src/send-image.ts'
 import { replyMarkdown, replyPlain, type Reply } from '../src/reply.ts'
 
 function fakeChannel(state: ChannelStatus['state'] = 'ready', options: { id?: string; others?: boolean } = {}) {
@@ -369,4 +373,38 @@ test("everyone shares 助手's conversation: its question goes to the person who
   await notify.inbound({ actor: feishu, text: '再问一次' })
   notify.askQuestion({ ...question, questionId: 'q2' } as never)
   assert.deepEqual(asked.at(-1), 'feishu:ou_1')
+})
+
+test('chat_send_image: a file or the desktop goes as a picture to every ready channel that takes pictures; the agent never sees the bot', async () => {
+  const { notify } = setup()
+  const pictures: { channel: string; bytes: number; caption: string | undefined }[] = []
+  const withPictures = (id: string, name: string, state: ChannelStatus['state']): Channel => ({
+    id, name,
+    status: () => ({ id, name, state, recipients: 1, checks: [] }),
+    send: async () => {},
+    sendImage: async (image, caption) => { pictures.push({ channel: id, bytes: image.length, caption }) },
+  })
+  notify.registerChannel(withPictures('qq', 'QQ', 'ready'))
+  notify.registerChannel(withPictures('feishu', '飞书', 'off'))
+  notify.registerChannel(fakeChannel().channel)
+  const tool = sendImageTool(notify)
+  const run = (args: unknown) => tool.execute(args as never, {} as never) as Promise<{ result: string }>
+  const dir = mkdtempSync(join(tmpdir(), 'adg-pic-'))
+  const file = join(dir, 'shot.png')
+  writeFileSync(file, Buffer.alloc(2048, 1))
+
+  assert.match((await run({ path: file, caption: '当前桌面' })).result, /已把.*shot\.png（2 KB）发到了QQ/)
+  assert.deepEqual(pictures, [{ channel: 'qq', bytes: 2048, caption: '当前桌面' }], 'only the ready channel that takes pictures')
+
+  await assert.rejects(run({ desktop: true }), /截不了桌面/)
+  notify.desktopCapture = async () => Buffer.alloc(4096, 2)
+  assert.match((await run({ desktop: true })).result, /桌面截图（4 KB）/)
+  await assert.rejects(run({ path: file, desktop: true }), /二选一/)
+  await assert.rejects(run({ path: 'shot.png' }), /绝对路径/)
+  await assert.rejects(run({ path: join(dir, 'notes.txt') }), /PNG 或 JPG/)
+  await assert.rejects(run({ path: join(dir, 'gone.png') }), /没有这个文件/)
+
+  const big = join(dir, 'big.png')
+  writeFileSync(big, Buffer.alloc(11 * 1024 * 1024))
+  await assert.rejects(run({ path: big }), /图片太大/)
 })

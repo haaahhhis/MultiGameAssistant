@@ -21,6 +21,10 @@
  * as a message once it is said. Everything to one person goes out in order,
  * as replies to their latest message while QQ takes them (an hour, a few per
  * message), else as active messages.
+ *
+ * Pictures go both ways: a notice's screenshot and what 助手 sends with
+ * chat_send_image go as pictures (uploaded and sent in one request); pictures a
+ * person sends come to 助手 with their message.
  */
 import type { ApprovalRequested, ChannelCheck, ChannelStatus, QQPending, QQSettings, QuestionItem, QuestionRequested } from '@adg/protocol'
 import { approvalText, finalKey, questionText, replyMarkdown, replyPlain, replyRest, type Actor, type Channel, type MirrorPost, type Notice, type Reply, type Said, type Typing } from '@adg/notify'
@@ -29,7 +33,7 @@ import { QQError, type ConnectionState, type QQApi, type QQButton, type QQMessag
 /** What the bot needs from `@adg/notify`. */
 export interface NotifyPort {
   /** `onSay`: what the agent says while it works, as it says it; `onTyping`: its words while it types them. */
-  inbound(message: { actor: Actor; text: string; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply>
+  inbound(message: { actor: Actor; text: string; images?: readonly Buffer[]; onSay?: (said: Said) => void; onTyping?: (typing: Typing) => void }): Promise<Reply>
   /** The question the agent waits for this person to answer next: its choices go under the reply. */
   nextQuestion?(actor: Actor): QuestionItem | undefined
 }
@@ -63,6 +67,8 @@ export interface BotOptions {
   readonly retryDelaysMs?: readonly number[]
   /** How often a message being typed is brought up to date, at most. @default 400 */
   readonly streamEveryMs?: number
+  /** Downloads a picture a person sent. @default fetch */
+  readonly download?: (url: string) => Promise<Buffer>
 }
 
 /** A message 助手 is typing to one person, shown as QQ's streamed message (stream_messages). */
@@ -99,6 +105,8 @@ const MAX_REPLIES = 5
 const STREAM_EVERY_MS = 400
 /** QQ: pieces of a streamed message came too fast. */
 const STREAM_TOO_FAST = 50002
+/** A picture sent to the bot is taken up to this size. */
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 /** What of 助手's words each person got, at most (keys). */
 const KEEP_GOT = 200
 
@@ -307,15 +315,41 @@ export class QQBot implements Channel {
         delivered++
       } catch (error) {
         errors.push(message(error))
+        continue
       }
+      if (notice.image !== undefined) await this.#picture(openId, notice.image).catch(error => this.#post(openId, `（截图没发出去：${message(error)}；在软件里能看到）`).catch(() => {}))
     }
     if (delivered === 0) throw new Error(errors[0] ?? '没有发出去')
+  }
+
+  /** A picture to every allowed person, `caption` first. */
+  async sendImage(image: Buffer, caption: string | undefined): Promise<void> {
+    this.#ready()
+    const people = this.#state.settings.allowedUsers
+    if (people.length === 0) throw new Error('还没有允许任何 QQ 用户')
+    const errors: string[] = []
+    for (const { openId } of people) {
+      try {
+        if (caption !== undefined && caption !== '') await this.#post(openId, caption)
+        await this.#picture(openId, image)
+      } catch (error) {
+        errors.push(message(error))
+      }
+    }
+    if (errors.length === people.length) throw new Error(errors[0]!)
+  }
+
+  /** A picture to one person, after what is already on its way to them. */
+  #picture(openId: string, image: Buffer): Promise<void> {
+    const name = `${new Date().toISOString().replace(/[:.]/g, '-')}.${image[0] === 0xff && image[1] === 0xd8 ? 'jpg' : 'png'}`
+    return this.#enqueue(openId, async () => { await this.#ready().sendImage(openId, image, name) })
   }
 
   async sendTo(openId: string, notice: Notice): Promise<void> {
     if (!this.#allowed(openId)) throw new Error('这个 QQ 用户没有被允许')
     this.#ready()
     await this.#post(openId, noticeText(notice))
+    if (notice.image !== undefined) await this.#picture(openId, notice.image).catch(error => this.#post(openId, `（截图没发出去：${message(error)}；在软件里能看到）`).catch(() => {}))
   }
 
   /** 助手's conversation, to each allowed person but `except`, and but whoever got these words already. */
@@ -574,8 +608,8 @@ export class QQBot implements Channel {
       return
     }
     this.#replyTo.set(event.openId, { msgId: event.id, at: Date.now(), seq: 0 })
-    if (event.text === '') {
-      void this.#post(event.openId, '目前只看得懂文字消息。').catch(() => {})
+    if (event.text === '' && (event.images ?? []).length === 0) {
+      void this.#post(event.openId, '目前只看得懂文字和图片。').catch(() => {})
       return
     }
     // At once, also while 助手 works: into the turn going on (dsh takes it in at the next step), or as the answer the agent waits for.
@@ -605,7 +639,9 @@ export class QQBot implements Channel {
     }
     try {
       const actor = this.#actor(event)
-      const answer = await notify.inbound({ actor, text: event.text, onSay, onTyping })
+      const { images, missed } = await this.#pictures(event)
+      const text = missed === 0 ? event.text : `${event.text}${event.text === '' ? '' : '\n'}（还有 ${missed} 张图片没能下载下来）`
+      const answer = await notify.inbound({ actor, text, ...(images.length === 0 ? {} : { images }), onSay, onTyping })
       heard = true
       const key = finalKey(answer)
       if (!this.#first(openId, key)) {
@@ -630,6 +666,28 @@ export class QQBot implements Channel {
     }
   }
 
+  /** The pictures a person sent with a message, downloaded; those that could not be, counted. */
+  async #pictures(event: QQMessage): Promise<{ images: Buffer[]; missed: number }> {
+    const images: Buffer[] = []
+    let missed = 0
+    const download = this.#options.download ?? (async (url: string) => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return Buffer.from(await response.arrayBuffer())
+    })
+    for (const { url } of event.images ?? []) {
+      try {
+        const image = await download(url)
+        if (image.length === 0 || image.length > MAX_IMAGE_BYTES) throw new Error(`${image.length} bytes`)
+        images.push(image)
+      } catch (error) {
+        missed++
+        this.#options.log.warn(`qq: a picture from ${event.openId} not downloaded: ${message(error)}`)
+      }
+    }
+    return { images, missed }
+  }
+
   #actor(event: QQMessage): Actor {
     const shown = this.#state.settings.allowedUsers.find(u => u.openId === event.openId)?.name ?? event.name
     return { channel: this.id, userId: event.openId, ...(shown === undefined ? {} : { name: shown }) }
@@ -647,7 +705,7 @@ export class QQBot implements Channel {
 export function noticeMessage(notice: Notice): Outgoing {
   const actions = notice.actions ?? []
   return {
-    markdown: [`**${notice.title}**`, notice.text, ...(notice.image === undefined ? [] : ['（截图在软件里）'])].join('\n'),
+    markdown: [`**${notice.title}**`, notice.text].join('\n'),
     plain: noticeText({ ...notice, actions: [] }),
     ...(actions.length === 0 ? {} : { buttons: [actions.map(a => ({ label: a.label, send: a.label, primary: a.style === 'primary' }))] }),
   }
@@ -697,7 +755,6 @@ export function noticeText(notice: Notice): string {
   return [
     `【${notice.title}】`,
     notice.text,
-    ...(notice.image === undefined ? [] : ['（截图在软件里）']),
     ...(actions.length === 0 ? [] : [`回复「${actions.map(a => a.label).join('」「')}」处理`]),
   ].join('\n')
 }

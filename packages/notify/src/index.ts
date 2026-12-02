@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@adg/gateway'
 import { MAIN_AGENT_NAME, NOTIFY_CAPABILITY, type RequestParams } from '@adg/protocol'
 import { noticeActTool, noticesMessage } from './notices.ts'
+import { sendImageTool } from './send-image.ts'
 import { z } from 'zod'
 import { sessionConversations } from './conversations.ts'
 import { delegateTool, messageTool, threadsTool } from './delegate.ts'
@@ -26,6 +27,7 @@ import { writeFileAtomic } from '@adg/protocol/node'
 export { approvalText, describeQuestion, questionText, Notify, personWords, type ActionHandler, type Actor, type Channel, type Conversations, type HandOffInput, type MirrorPost, type Notice, type NoticeAction, type NoticePatch, type NotifyOptions, type QuestionProgress } from './notify.ts'
 export { HomeMirror, type MirrorDeps } from './mirror.ts'
 export { NOTICES_SOURCE, noticeActTool } from './notices.ts'
+export { sendImageTool } from './send-image.ts'
 export { sessionConversations } from './conversations.ts'
 export { MAIN } from './handoff.ts'
 export { finalKey, finalText, replyMarkdown, replyPlain, replyRest, textReply, type Reply, type ReplyBlock, type ReplyStep, type Said, type Typing } from './reply.ts'
@@ -126,6 +128,7 @@ export class AdgNotify extends Service {
       scoped.adgGateway.agentPart('adg-notify agent_threads', agent => agent.tools.register(threadsTool({ list: () => scoped.adgGateway.handOffs.all(), name: agentName })))
       // The notices sent since 助手's last turn, told when its next one starts (notices.ts); notice_act answers them for the person.
       scoped.adgGateway.agentPart('adg-notify notice_act', agent => agent.tools.register(noticeActTool(notify, gateway.roles.list().find(r => r.id === MAIN)?.name ?? MAIN_AGENT_NAME)))
+      scoped.adgGateway.agentPart('adg-notify chat_send_image', agent => agent.tools.register(sendImageTool(notify)))
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
       scoped.adgGateway.agentPart('adg-notify notices note', agent => agent.on('agent/pre-step' as never, (async (payload: NoticeStep, next: () => Promise<NoticeDecision>) => {
         const decision = await next()

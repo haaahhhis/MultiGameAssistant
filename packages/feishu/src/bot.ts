@@ -303,6 +303,18 @@ export class FeishuBot implements Channel {
     this.#byMessage.set(messageId, notice.id)
   }
 
+  /** A picture 助手 sends (chat_send_image), as a card with it, to each allowed person. */
+  async sendImage(image: Buffer, caption: string | undefined): Promise<void> {
+    const api = this.#ready()
+    const targets = this.#state.settings.allowedUsers.map(u => ({ openId: u.openId }))
+    if (targets.length === 0) throw new Error('还没有允许任何飞书用户')
+    const imageKey = await api.uploadImage(image)
+    const card = noticeCard({ id: `image-${Date.now()}`, scope: 'chat', title: caption === undefined || caption === '' ? '图片' : caption, text: '', severity: 'info' }, { imageKey })
+    const errors: string[] = []
+    for (const target of targets) await api.sendCard(target, card).catch(error => { errors.push(message(error)) })
+    if (errors.length === targets.length) throw new Error(errors[0]!)
+  }
+
   /** 助手's conversation, to each allowed person but `except` (not the group: it is a person's conversation). */
   async mirror(post: MirrorPost, except: string | undefined): Promise<void> {
     const api = this.#ready()
