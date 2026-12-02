@@ -4,6 +4,7 @@ import { MAIN_AGENT, useLastReplies } from '../agents.ts'
 import { useStore } from '../hooks.ts'
 import type { PageContribution } from '../plugins.ts'
 import { Icon, type IconName } from './Icons.tsx'
+import { activityLabel, activityLine } from './agentActivity.ts'
 import { useAgentStates, type AgentState } from './SessionList.tsx'
 import { openUpdateNotes, UpdateNotesHost, useAppUpdate } from './Updates.tsx'
 
@@ -150,25 +151,45 @@ function RailResizer({ width, onWidth }: { width: number; onWidth: (width: numbe
 }
 
 function AgentItem({ state, wide, reply, active, onClick }: { state: AgentState; wide: boolean; reply: string | undefined; active: boolean; onClick: () => void }) {
-  const { agent, running, unread, waiting } = state
+  const { agent, activity, unread, waiting } = state
   const line = reply?.replace(/\s+/g, ' ').trim()
   return (
-    <button className={`rail-item rail-agent ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick}
-      title={`${agent.name}：${agent.description}${running > 0 ? `（进行中${running > 1 ? ` ${running}` : ''}）` : ''}`}>
+    <button className={`rail-item rail-agent ${activity} ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick}
+      title={`${agent.name}：${agent.description}${activity === 'idle' ? '' : `（${activityLabel(state.facts)}）`}`}>
       <span className={`agent-avatar rail-avatar agent-${agent.id}`}>
         <Icon name={agent.icon} />
-        {running > 0 && <span className="agent-busy" role="img" aria-label={`${running} 个正在运行`} />}
+        <ActivityMark state={state} />
       </span>
       {wide ? (
         <span className="rail-text">
           <span className={`rail-label ${unread ? 'unread' : ''}`}>{agent.name}</span>
-          <span className="rail-preview">{running > 0 ? '正在处理…' : line !== undefined && line !== '' ? line : agent.description}</span>
+          <ActivityPreview state={state} line={line !== undefined && line !== '' ? line : agent.description} />
         </span>
       ) : <span className={`rail-label ${unread ? 'unread' : ''}`}>{agent.name}</span>}
-      {waiting > 0
-        ? <span className="rail-badge" aria-label={`${waiting} 个等你处理`}>{waiting}</span>
-        : unread && <span className="rail-unread" role="img" aria-label="有新结果" />}
+      {waiting > 0 && <span className="rail-badge" aria-label={`${waiting} 个等你处理`}>{waiting}</span>}
     </button>
+  )
+}
+
+/**
+ * On the avatar: a turning ring while the agent's work is still going (its
+ * turn, its sub-agents, work it handed on); a check in its corner once all of
+ * that has finished with something you have not looked at; nothing when idle.
+ */
+function ActivityMark({ state }: { state: AgentState }) {
+  if (state.activity === 'running') return <span className="agent-spin" role="img" aria-label={activityLabel(state.facts)} />
+  if (state.activity === 'done') return <span className="agent-done" role="img" aria-label={activityLabel(state.facts)}><Icon name="check" /></span>
+  return null
+}
+
+/** Wide, under the name: what it is doing while it goes; 「完成」 before its last reply once it has finished. */
+function ActivityPreview({ state, line }: { state: AgentState; line: string }) {
+  if (state.activity === 'running') return <span className="rail-preview running">{activityLine(state.facts)}</span>
+  return (
+    <span className="rail-preview">
+      {state.activity === 'done' && <span className="rail-state done">完成</span>}
+      {line}
+    </span>
   )
 }
 
@@ -189,29 +210,28 @@ function HomeSwitch({ state, page, wide, reply, showingPage, active, onClick }: 
   active: boolean
   onClick: () => void
 }) {
-  const { agent, running, unread, waiting } = state
-  const shown = showingPage ? { name: page.title, icon: page.icon, className: `page-${page.id}` } : { name: agent.name, icon: agent.icon, className: `agent-${agent.id}` }
+  const { agent, activity, unread, waiting } = state
+  const shown =showingPage ? { name: page.title, icon: page.icon, className: `page-${page.id}` } : { name: agent.name, icon: agent.icon, className: `agent-${agent.id}` }
   const other = showingPage ? { name: agent.name, icon: agent.icon, className: `agent-${agent.id}` } : { name: page.title, icon: page.icon, className: `page-${page.id}` }
-  const line = showingPage ? '各个游戏的活动和日程' : running > 0 ? '正在处理…' : reply?.replace(/\s+/g, ' ').trim() || agent.description
-  const title = active ? `${shown.name}：点一下切换到${other.name}` : `${shown.name}：${agent.description}（打开后再点一下切换到${other.name}）`
+  const line = showingPage ? '各个游戏的活动和日程' : reply?.replace(/\s+/g, ' ').trim() || agent.description
+  const now = activity === 'idle' ? '' : `（${agent.name}${activityLabel(state.facts)}）`
+  const title = active ? `${shown.name}：点一下切换到${other.name}${now}` : `${shown.name}：${agent.description}（打开后再点一下切换到${other.name}）${now}`
   return (
-    <button className={`rail-item rail-agent rail-switch ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick} title={title}>
+    <button className={`rail-item rail-agent rail-switch ${activity} ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick} title={title}>
       <span className="rail-switch-stack">
         <span className={`agent-avatar rail-switch-peek ${other.className}`} aria-hidden="true"><Icon name={other.icon} /></span>
         <span key={shown.className} className={`agent-avatar rail-avatar rail-switch-face ${shown.className}`}>
           <Icon name={shown.icon} />
-          {!showingPage && running > 0 && <span className="agent-busy" role="img" aria-label={`${running} 个正在运行`} />}
+          <ActivityMark state={state} />
         </span>
       </span>
       {wide ? (
         <span className="rail-text">
           <span className={`rail-label ${unread && !showingPage ? 'unread' : ''}`}>{shown.name}<span className="rail-switch-next" aria-hidden="true"><Icon name="swap" />{other.name}</span></span>
-          <span className="rail-preview">{line}</span>
+          {showingPage ? <span className="rail-preview">{line}</span> : <ActivityPreview state={state} line={line} />}
         </span>
       ) : <span className="rail-label">{shown.name}</span>}
-      {waiting > 0
-        ? <span className="rail-badge" aria-label={`助手有 ${waiting} 个等你处理`}>{waiting}</span>
-        : unread && <span className="rail-unread" role="img" aria-label="助手有新结果" />}
+      {waiting > 0 && <span className="rail-badge" aria-label={`${agent.name}有 ${waiting} 个等你处理`}>{waiting}</span>}
     </button>
   )
 }

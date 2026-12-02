@@ -4,7 +4,7 @@
  * agents the plugins register (干预, 游戏, …). Their sessions carry `role`;
  * the main agent's carry none.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
 import { MAIN_AGENT_NAME, type HandOff, type Role, type SessionItem } from '@adg/protocol'
 import type { IconName } from './components/Icons.tsx'
@@ -152,4 +152,31 @@ export function useHandOffs(client: AdgClient, sessionId: string): readonly Hand
     setItems(prev => [...prev.filter(h => h.id !== item.id), item])
   }), [client, sessionId])
   return items
+}
+
+/**
+ * Work handed from any of these conversations (`handoffs/list`), and every
+ * hand-off that changes after, kept current: the rail tells from it which
+ * agents still wait for another agent's work.
+ */
+export function useHandOffsFrom(client: AdgClient, sessionIds: readonly string[]): readonly HandOff[] {
+  const status = useStore(client.connection.status)
+  const capabilities = useStore(client.capabilities)
+  const [items, setItems] = useState<ReadonlyMap<string, HandOff>>(new Map())
+  const key = [...sessionIds].sort().join(',')
+  useEffect(() => {
+    if (status.state !== 'open' || !capabilities.has('agents') || key === '') return
+    let live = true
+    Promise.all(key.split(',').map(sessionId => client.connection.call('handoffs/list', { sessionId }).then(r => r.items, () => [] as HandOff[]))).then(lists => {
+      if (!live) return
+      setItems(prev => {
+        const next = new Map(prev)
+        for (const item of lists.flat()) next.set(item.id, item)
+        return next
+      })
+    })
+    return () => { live = false }
+  }, [client, key, status.state, capabilities])
+  useEffect(() => client.connection.on('handoffs/changed', ({ item }) => setItems(prev => new Map(prev).set(item.id, item))), [client])
+  return useMemo(() => [...items.values()], [items])
 }
