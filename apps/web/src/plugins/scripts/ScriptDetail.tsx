@@ -101,13 +101,6 @@ export function ScriptDetail({ client, script, skillUpdates = [], job, setup, on
                   <span className="version-name">{v.version}</span>
                   {v.current && <span className="badge ok">当前</span>}
                   <span className="muted small">{v.asset?.name ?? ''} · {relativeTime(v.installedAt, now)}</span>
-                  <span className="spacer" />
-                  {!v.current && (
-                    <button className="small-button" disabled={running || busy !== null} onClick={() => void act('rollback', async () => {
-                      await client.connection.call('scripts/rollback', { id: script.id, version: v.version })
-                      return `已切换到 ${v.version}`
-                    })}>切换到此版本</button>
-                  )}
                 </li>
               ))}
             </ul>

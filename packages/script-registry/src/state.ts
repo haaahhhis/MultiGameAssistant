@@ -97,7 +97,6 @@ export const DEFAULT_SETTINGS: InstallSettings = {
   downloadMirror: '',
   mirrorFallback: true,
   tokenRef: 'GITHUB_TOKEN',
-  keepVersions: 3,
   includePrereleases: false,
   cdkRef: 'MIRRORCHYAN_CDK',
   autoUpdate: 'ask',

@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -77,7 +77,7 @@ test('versions read from a folder: a pack\'s spec, interface.json, version files
   assert.deepEqual(await detectVersion(dir, { spec: { file: 'missing.txt' } }), { version: '3.1.0', from: 'interface.json' }, 'the usual places when the spec finds nothing')
 })
 
-test('a local import updates where it is from GitHub: files backed up, settings and user data left, undo puts it back', async () => {
+test('a local import updates where it is from GitHub: settings and user data left, no backup kept afterwards', async () => {
   const root = mkdtempSync(join(tmpdir(), 'adg-local-'))
   const github = await startFakeGitHub({ repos: { 'Owner/Tool': [{ tag: 'v1.2.0', assets: [{ name: 'Tool-v1.2.0-win-x64.zip', content: makeZip({
     'Tool/': '', 'Tool/tool.exe': 'MZ 1.2.0', 'Tool/version.txt': 'v1.2.0', 'Tool/new.dll': 'MZ', 'Tool/settings.ini': 'default=1',
@@ -104,19 +104,10 @@ test('a local import updates where it is from GitHub: files backed up, settings 
     assert.ok(existsSync(join(dir, 'old.txt')) && existsSync(join(dir, 'notes.txt')), 'a full package deletes nothing')
     info = library.get('tool')
     assert.deepEqual(info.localVersion, { version: '1.2.0', from: '更新' })
-    assert.deepEqual(info.undo && { from: info.undo.from, to: info.undo.to }, { from: '1.0.0', to: '1.2.0' })
+    assert.ok(!existsSync(join(root, 'tools', 'tool', '.local-backup')) || readdirSync(join(root, 'tools', 'tool', '.local-backup')).length === 0, 'the replaced files are not kept')
     assert.equal(info.current, 'local', 'still one folder, used in place')
     assert.ok(!existsSync(join(root, 'tools', 'tool', '.staging')) && !existsSync(join(root, 'tools', 'tool', '.downloads', 'Tool-v1.2.0-win-x64.zip')))
     assert.deepEqual(await library.checkUpdate('tool'), { current: '1.2.0', latest: '1.2.0', available: false })
-
-    info = await library.restore('tool')
-    assert.equal(readFileSync(join(dir, 'tool.exe'), 'utf8'), 'MZ 1.0.0')
-    assert.equal(readFileSync(join(dir, 'version.txt'), 'utf8'), 'v1.0.0\n')
-    assert.ok(!existsSync(join(dir, 'new.dll')) && !existsSync(join(dir, 'lib', 'a.dll')) && !existsSync(join(dir, 'config', 'extra.json')), 'what the update added is gone')
-    assert.equal(readFileSync(join(dir, 'notes.txt'), 'utf8'), 'the user\'s own file')
-    assert.deepEqual(info.localVersion, { version: '1.0.0', from: 'version.txt' })
-    assert.equal(info.undo, undefined)
-    await assert.rejects(library.restore('tool'), /没有可以撤销的更新/)
   } finally {
     library.dispose()
     await github.close()
@@ -144,9 +135,6 @@ test('with a CDK a local import gets Mirror酱\'s incremental package from the v
     assert.ok(existsSync(join(dir, 'settings.ini')), 'but never the pack\'s config files')
     assert.ok(!existsSync(join(dir, 'changes.json')))
     assert.equal(github.requests.length, 0)
-    await library.restore('tool')
-    assert.equal(readFileSync(join(dir, 'old.txt'), 'utf8'), 'old', 'a deleted file comes back')
-    assert.ok(!existsSync(join(dir, 'added.dll')))
 
     // A file that cannot be written (a folder in its place): tool.exe, written before it, goes back.
     await library.remove('tool')
@@ -162,7 +150,7 @@ test('with a CDK a local import gets Mirror酱\'s incremental package from the v
     assert.equal(readFileSync(join(blocked, 'tool.exe'), 'utf8'), 'MZ 1.0.0', 'the file written before the failure is back')
     assert.ok(!existsSync(join(blocked, 'added.dll')), 'nothing added stays')
     assert.ok(existsSync(join(blocked, 'old.txt')))
-    assert.equal(library.get('tool').undo, undefined, 'nothing to undo')
+    assert.ok(!existsSync(join(root, 'tools', 'tool', '.local-backup')) || readdirSync(join(root, 'tools', 'tool', '.local-backup')).length === 0, 'its backup went once the files were back')
   } finally {
     library.dispose()
     await mirror.close()
@@ -220,14 +208,15 @@ test('a local import without a pack: no channel until the user names its reposit
     const done = update.upToDate ? undefined : await update.done
     assert.equal(done?.phase, 'done', done?.error)
     assert.equal(readFileSync(join(dir, 'other.exe'), 'utf8'), 'MZ 2')
-    assert.equal(library.get(info.id).undo?.from, undefined)
     info = await library.setUpdateSource(info.id, { repo: null })
     assert.deepEqual(info.channels, {})
     await assert.rejects(library.checkUpdate(info.id), /还没有更新渠道/)
 
-    // The agent: the source and the in-place update are both asked; a refusal changes nothing.
-    await library.restore(info.id)
-    assert.equal(library.get(info.id).localVersion, undefined, 'back to not knowing')
+    // The agent: the source and the in-place update are both asked; a refusal changes nothing. (Imported afresh, at 1.)
+    await library.remove(info.id)
+    writeFileSync(join(dir, 'other.exe'), 'MZ 1')
+    info = await library.import({ path: dir })
+    assert.equal(library.get(info.id).localVersion, undefined, 'its version not known')
     const exec = { signal: new AbortController().signal } as never
     const refusing = scriptTools(library, async () => { throw new Error('用户拒绝了这个操作') })
     await assert.rejects(refusing.find(t => t.name === TOOL_NAMES.update)!.execute({ id: info.id, repo: 'Someone/Other' }, exec), /用户拒绝/)
@@ -238,10 +227,9 @@ test('a local import without a pack: no channel until the user names its reposit
     assert.equal(result.ok, true)
     assert.equal(asked.length, 2)
     assert.match(asked[0]!, /GitHub 更新渠道.*Someone\/Other.*不在官方脚本包里/)
-    assert.match(asked[1]!, /更新到 2\.0\.0.*先备份/)
+    assert.match(asked[1]!, /更新到 2\.0\.0.*不能撤销/)
     assert.equal(readFileSync(join(dir, 'other.exe'), 'utf8'), 'MZ 2')
-    await tools.find(t => t.name === TOOL_NAMES.rollback)!.execute({ id: info.id }, exec)
-    assert.equal(readFileSync(join(dir, 'other.exe'), 'utf8'), 'MZ 1', 'script_rollback undoes the in-place update')
+    assert.equal(tools.some(t => t.name === 'script_rollback'), false, 'no rollback any more')
   } finally {
     library.dispose()
     await github.close()

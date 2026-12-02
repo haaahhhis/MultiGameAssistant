@@ -2,8 +2,9 @@
  * The script library: what is installed or imported, where, in which
  * versions, and whether its runtime requirements are met.
  *
- * Layout: `<toolsDir>/<id>/<version>/` per installed version (side by side,
- * so rollback is switching `current`); downloads land in
+ * Layout: `<toolsDir>/<id>/<version>/`, the installed version (a new one is
+ * unpacked beside it, takes its config files, and replaces it: no earlier
+ * versions are kept); downloads land in
  * `<toolsDir>/<id>/.downloads/` and are removed after unpacking; shared
  * helpers such as platform-tools live in `<toolsDir>/_shared/`. Imported
  * directories stay where they are and are never moved or deleted.
@@ -139,6 +140,32 @@ export class ScriptLibrary {
     }
     await this.reloadPacks()
     for (const script of this.#state.scripts) await this.#recognize(script)
+    await this.#dropKept()
+  }
+
+  /**
+   * Earlier versions and in-place update backups that versions before this one kept (for rolling back):
+   * forgotten now, their folders deleted in the background.
+   */
+  async #dropKept(): Promise<void> {
+    const folders: string[] = []
+    for (const script of this.#state.scripts) {
+      const old = script.versions.filter(v => v.version !== script.current)
+      if (script.current !== undefined && old.length > 0) {
+        folders.push(...old.filter(v => this.#ownsDir(v.dir)).map(v => v.dir))
+        script.versions = script.versions.filter(v => v.version === script.current)
+      }
+      if (script.backups !== undefined) {
+        folders.push(...script.backups.map(b => b.dir))
+        delete script.backups
+      }
+    }
+    if (folders.length === 0) return
+    await this.#save()
+    void (async () => {
+      for (const dir of folders) await rm(dir, { recursive: true, force: true }).catch(error => this.#options.log.warn(`${dir} not deleted: ${errorText(error)}`))
+      this.#options.log.info(`deleted ${folders.length} earlier script version(s) and update backup(s)`)
+    })()
   }
 
   dispose(): void {
@@ -523,8 +550,9 @@ export class ScriptLibrary {
 
   /**
    * Update to the latest release over its channels. An installed script gets
-   * it beside the current version; a local import is updated in its own
-   * directory, with what it replaces backed up first (see {@link restore}).
+   * it beside the current version, which it then replaces; a local import is
+   * updated in its own directory, what it replaces backed up only while the
+   * update runs (put back if it fails part way). No earlier version is kept.
    */
   async update(id: string, signal?: AbortSignal, options: { byAgent?: boolean } = {}): Promise<{ upToDate: true } | { upToDate: false; job: ScriptJob; done: Promise<ScriptJob> }> {
     const script = this.#script(id)
@@ -929,10 +957,8 @@ export class ScriptLibrary {
           : `更新 ${doing} 时出错：${errorText(error)}；${back}`)
       }
 
-      script.backups = [...(script.backups ?? []), backup]
-      const keepBackups = this.#state.settings.keepVersions
-      for (const old of script.backups.slice(0, -keepBackups)) await rm(old.dir, { recursive: true, force: true })
-      script.backups = script.backups.slice(-keepBackups)
+      // The backup only guarded the update itself: earlier versions are not kept.
+      await rm(dir, { recursive: true, force: true }).catch(error => this.#options.log.warn(`${dir} not deleted: ${errorText(error)}`))
       script.localVersion = { version, from: '更新' }
       delete script.update
       script.probe = await probeProject(target)
@@ -944,31 +970,6 @@ export class ScriptLibrary {
       await rm(staging, { recursive: true, force: true })
       await rm(archive, { force: true })
     }
-  }
-
-  /** Undo a local import's last in-place update: the files it replaced or removed back, the ones it added deleted. */
-  async restore(id: string): Promise<ScriptInfo> {
-    const script = this.#script(id)
-    if (script.source.kind !== 'local') throw new Error('安装的脚本请用回滚切换版本')
-    if (this.#jobs.active(id) !== undefined) throw new Error(`${id} 有任务正在进行，请稍后再撤销`)
-    const backup = script.backups?.at(-1)
-    if (backup === undefined) throw new Error('没有可以撤销的更新')
-    if (!(await exists(join(backup.dir, 'manifest.json')))) throw new Error(`备份已不存在：${backup.dir}`)
-    try {
-      await putBack(script.source.path, backup)
-    } catch (error) {
-      throw new Error(`撤销失败（${errorText(error)}）：可能有文件正被占用，请先关闭脚本再试`)
-    }
-    await rm(backup.dir, { recursive: true, force: true })
-    script.backups = script.backups!.slice(0, -1)
-    const found = await this.#detectVersion(script)
-    if (found !== undefined) script.localVersion = found
-    else if (backup.from !== undefined) script.localVersion = { version: backup.from, from: '撤销更新' }
-    else delete script.localVersion
-    delete script.update
-    await this.#save()
-    this.#options.onChanged(id)
-    return this.#info(script)
   }
 
   /**
@@ -1267,32 +1268,12 @@ export class ScriptLibrary {
     }
   }
 
-  /** Keep the newest `keepVersions` versions, always including the current one. */
+  /** Keep the current version only: the one it replaced is deleted. */
   async #prune(script: StoredScript): Promise<void> {
-    const keep = this.#state.settings.keepVersions
-    const ordered = [...script.versions].sort((a, b) => b.installedAt - a.installedAt)
-    const kept = new Set(ordered.slice(0, keep).map(v => v.version))
-    if (script.current !== undefined) kept.add(script.current)
-    for (const version of ordered.filter(v => !kept.has(v.version))) {
-      if (this.#ownsDir(version.dir)) await rm(version.dir, { recursive: true, force: true })
+    for (const version of script.versions.filter(v => v.version !== script.current)) {
+      if (this.#ownsDir(version.dir) && !samePath(version.dir, currentVersion(script)?.dir ?? '')) await rm(version.dir, { recursive: true, force: true })
     }
-    script.versions = script.versions.filter(v => kept.has(v.version))
-  }
-
-  async rollback(id: string, version?: string): Promise<ScriptInfo> {
-    const script = this.#script(id)
-    if (script.source.kind === 'local') throw new Error('本地导入的脚本只有一个目录，无法回滚；在这里更新过的可以「撤销上次更新」')
-    if (this.#jobs.active(id) !== undefined) throw new Error(`${id} 有任务正在进行，请稍后再回滚`)
-    const ordered = [...script.versions].sort((a, b) => b.installedAt - a.installedAt)
-    const target = version === undefined
-      ? ordered.find(v => v.version !== script.current)
-      : ordered.find(v => v.version === version)
-    if (target === undefined) throw new Error(version === undefined ? '没有可以回滚到的旧版本' : `没有安装版本 ${version}`)
-    if (!(await exists(target.dir))) throw new Error(`版本目录已不存在：${target.dir}`)
-    script.current = target.version
-    await this.#save()
-    this.#options.onChanged(id)
-    return this.#info(script)
+    script.versions = script.versions.filter(v => v.version === script.current)
   }
 
   // ── local import ──────────────────────────────────────────────────────
@@ -1507,7 +1488,6 @@ export class ScriptLibrary {
     const current = currentVersion(script)
     const job = this.#jobs.active(script.id)
     const channels = this.#channels(script)
-    const last = script.backups?.at(-1)
     return {
       id: script.id,
       name: script.name,
@@ -1521,7 +1501,6 @@ export class ScriptLibrary {
       },
       ...(script.known === undefined ? {} : { known: script.known }),
       ...(script.localVersion === undefined ? {} : { localVersion: script.localVersion }),
-      ...(last === undefined ? {} : { undo: { to: last.to, at: last.at, ...(last.from === undefined ? {} : { from: last.from }) } }),
       ...(script.family === undefined ? {} : { family: script.family }),
       ...(current === undefined ? {} : { current: current.version, dir: current.dir }),
       ...(script.env === undefined ? {} : { env: script.env }),

@@ -28,7 +28,6 @@ export const TOOL_NAMES = {
   releases: 'script_releases',
   install: 'script_install',
   update: 'script_update',
-  rollback: 'script_rollback',
   import: 'script_import',
   remove: 'script_remove',
   envCheck: 'script_env_check',
@@ -239,7 +238,7 @@ export function scriptTools(library: ScriptLibrary, approve: Approve): ToolDefin
     }),
     tool({
       name: TOOL_NAMES.update,
-      description: '检查并更新脚本到最新发布版本（填了 Mirror酱 CDK 且脚本在 Mirror酱 发布时从那里下载，否则从 GitHub）。安装的脚本：新版本装在旧版本旁边，配置文件带过去，旧版本保留用于回滚。本地导入的脚本：在它自己的目录里更新（会先请用户确认），被替换的文件先备份，已有的配置文件不动，可用 script_rollback 撤销；没有更新来源时用 repo 指定它的 GitHub 仓库。只更新官方发布，不修改脚本代码。用户在「设置 → 权限」把「脚本有新版本时」设为「自动更新」时可以自己决定更新；设为「先问我」或「不自动更新」时，只在用户要求时更新。',
+      description: '检查并更新脚本到最新发布版本（填了 Mirror酱 CDK 且脚本在 Mirror酱 发布时从那里下载，否则从 GitHub）。安装的脚本：新版本装好、配置文件带过去以后，旧版本删掉。本地导入的脚本：在它自己的目录里更新（会先请用户确认），已有的配置文件不动，中途失败会把替换掉的文件改回去。不保留旧版本，更新后不能回退；没有更新来源时用 repo 指定它的 GitHub 仓库。只更新官方发布，不修改脚本代码。用户在「设置 → 权限」把「脚本有新版本时」设为「自动更新」时可以自己决定更新；设为「先问我」或「不自动更新」时，只在用户要求时更新。',
       properties: {
         id,
         repo: { ...repo, description: '设置它的 GitHub 更新渠道（owner/repo）；省略则用已有的。从 GitHub 安装的脚本不能改。' },
@@ -264,7 +263,7 @@ export function scriptTools(library: ScriptLibrary, approve: Approve): ToolDefin
         if (before.source.kind === 'local') {
           const check = await library.checkUpdate(a.id, exec.signal)
           if (!check.available) return { ok: true, upToDate: true, version: check.current }
-          await approve(exec, `在 ${before.source.path} 里把 ${before.name} 从 ${check.current ?? '（认不出的版本）'} 更新到 ${check.latest}。会替换这个目录里的程序文件（先备份，可撤销），已有的配置文件不动；更新前请关闭这个脚本。`)
+          await approve(exec, `在 ${before.source.path} 里把 ${before.name} 从 ${check.current ?? '（认不出的版本）'} 更新到 ${check.latest}。会替换这个目录里的程序文件（更新后不保留旧版本，不能撤销），已有的配置文件不动；更新前请关闭这个脚本。`)
         }
         const result = await library.update(a.id, exec.signal, { byAgent: true })
         if (result.upToDate) return { ok: true, upToDate: true, version: library.get(a.id).current }
@@ -274,23 +273,6 @@ export function scriptTools(library: ScriptLibrary, approve: Approve): ToolDefin
         const review = library.get(a.id).packReview
         const packReview = review === undefined ? {} : { packReview: `这个脚本的脚本包是按 ${review.from ?? '旧版本'} 写的，现在是 ${review.to}：问用户要不要检查脚本包。用户同意就按技能 script-analysis 的「脚本更新后检查脚本包」做，先用 script_changelog 读更新日志。` }
         return setup === undefined ? { ...describeJob(job), ...packReview } : { ...describeJob(job), setup, ...packReview }
-      },
-    }),
-    tool({
-      name: TOOL_NAMES.rollback,
-      description: '把脚本切换回已安装的另一个版本（默认上一个版本）。本地导入的脚本：撤销上次在它目录里的更新（换回备份的文件）。',
-      properties: { id, version: { type: 'string', description: '目标版本；省略为上一个版本。本地导入的脚本不用填。' } },
-      required: ['id'],
-      kind: 'other',
-      title: a => `回滚脚本：${String(a['id'] ?? '')}`,
-      execute: async args => {
-        const a = parse(z.object({ id: ScriptId, version: opt(z.string()) }), args)
-        if (library.get(a.id).source.kind === 'local') {
-          const info = await library.restore(a.id)
-          return { ok: true, id: info.id, version: info.localVersion?.version, dir: info.dir }
-        }
-        const info = await library.rollback(a.id, a.version)
-        return { ok: true, id: info.id, version: info.current, dir: info.dir }
       },
     }),
     tool({

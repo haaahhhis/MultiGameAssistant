@@ -132,8 +132,6 @@ export const ScriptInfo = z.object({
   known: z.string().optional(),
   /** The version found in a local import's directory; absent when it could not be read. */
   localVersion: LocalVersion.optional(),
-  /** The last in-place update of a local import, which can be undone. */
-  undo: z.object({ from: z.string().optional(), to: z.string(), at: z.number() }).optional(),
   /** Job currently working on this script. */
   jobId: z.string().optional(),
   addedAt: z.number(),
@@ -348,8 +346,6 @@ export const InstallSettings = z.object({
   mirrorFallback: z.boolean(),
   /** Credential holding an optional GitHub token (raises the API rate limit). */
   tokenRef: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
-  /** Installed versions kept per script for rollback, including the current one. */
-  keepVersions: z.number().int().min(1).max(10),
   /** Offer pre-releases when no stable release exists. */
   includePrereleases: z.boolean(),
   /** Credential holding the user's Mirror酱 CDK: scripts published there update from it (incremental when possible). */
@@ -470,9 +466,9 @@ export const ScriptRequests = {
   },
   /**
    * Install the latest release next to the current one, carrying the pack's
-   * config files over. A local import is updated in its own directory: the
-   * files it replaces or removes are backed up first (`scripts/restore`
-   * puts them back) and the pack's existing config files are left alone.
+   * config files over, and delete the one it replaces. A local import is
+   * updated in its own directory, the pack's existing config files left
+   * alone. No earlier version is kept.
    */
   'scripts/update': {
     capability: SCRIPTS_CAPABILITY,
@@ -534,18 +530,6 @@ export const ScriptRequests = {
     capability: SCRIPTS_CAPABILITY,
     params: z.object({ id: z.string(), decision: z.enum(['check', 'keep']) }),
     result: z.object({ sessionId: z.string().optional() }),
-  },
-  /** Undo a local import's last in-place update: the old files back, the new ones removed. */
-  'scripts/restore': {
-    capability: SCRIPTS_CAPABILITY,
-    params: ById,
-    result: ScriptInfo,
-  },
-  /** Make another installed version current; default: the one before the current. */
-  'scripts/rollback': {
-    capability: SCRIPTS_CAPABILITY,
-    params: z.object({ id: ScriptId, version: z.string().optional() }),
-    result: ScriptInfo,
   },
   /** Register an existing directory in place. */
   /** Open a waiting setup program's own window (its folder prefilled), for the user to install it; then `scripts/import` its folder. */

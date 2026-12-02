@@ -105,7 +105,7 @@ export function InstallPanel({ client, initialRepo, jobs, onDone, openSession, o
   return (
     <section className="card panel-card">
       <div className="card-head">
-        <div><h3>从 GitHub 安装</h3><p className="muted small">优先使用发布版本；文件会放进统一的工具目录，旧版本保留用于回滚。</p></div>
+        <div><h3>从 GitHub 安装</h3><p className="muted small">优先使用发布版本；文件会放进统一的工具目录，更新后只留新版本。</p></div>
         <button className="icon-button" aria-label="关闭" onClick={onClose}><Icon name="close" /></button>
       </div>
       <form className="field-row" onSubmit={e => { e.preventDefault(); void load() }}>

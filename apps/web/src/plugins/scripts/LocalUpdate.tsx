@@ -50,7 +50,7 @@ export function LocalUpdate({ client, script, disabled, busy, now, act }: {
       ) : (
         <div className="local-confirm">
           <p className="small">
-            将在 <code>{script.dir}</code> 里更新到 {update?.latest}：被替换的程序文件先备份到工具目录（可以撤销），已有的配置文件不动。请先关闭这个脚本。
+            将在 <code>{script.dir}</code> 里更新到 {update?.latest}：程序文件换成新版本（不保留旧版本，更新后不能撤销），已有的配置文件不动。请先关闭这个脚本。
           </p>
           <div className="key-actions">
             <span className="spacer" />
@@ -64,16 +64,6 @@ export function LocalUpdate({ client, script, disabled, busy, now, act }: {
         </div>
       )}
 
-      {script.undo !== undefined && (
-        <div className="key-actions">
-          <span className="muted small">上次更新：{script.undo.from ?? '（未知版本）'} → {script.undo.to} · {relativeTime(script.undo.at, now)}</span>
-          <span className="spacer" />
-          <button className="small-button" disabled={disabled} onClick={() => void act('restore', async () => {
-            const r = await client.connection.call('scripts/restore', { id: script.id })
-            return `已撤销，换回了更新前的文件${r.localVersion === undefined ? '' : `（${r.localVersion.version}）`}`
-          })}>{busy === 'restore' ? '撤销中…' : '撤销上次更新'}</button>
-        </div>
-      )}
     </div>
   )
 }

@@ -93,9 +93,6 @@ export function InstallSettingsPage({ client }: { client: AdgClient }) {
 
       <section className="card">
         <h3>版本</h3>
-        <label className="field-label" htmlFor="keep-versions">每个脚本保留的版本数（含当前版本）</label>
-        <input id="keep-versions" className="text-input plain" type="number" min={1} max={10} value={draft.keepVersions}
-          onChange={e => set('keepVersions', Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
         <label className="check-label"><input type="checkbox" checked={draft.includePrereleases} onChange={e => set('includePrereleases', e.target.checked)} />没有正式版时使用预发布版本</label>
       </section>
 

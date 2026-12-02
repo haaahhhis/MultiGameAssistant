@@ -95,9 +95,8 @@ try {
     if (maa.current !== '6.19.0' || carried !== '{"mine":true}') throw new Error(`update wrong: ${maa.current} ${carried}`)
     step('updated with config carried over', `${check.current} → ${maa.current}`)
 
-    maa = await call('scripts/rollback', { id: 'maa' })
-    if (maa.current !== '6.18.0') throw new Error(`rollback went to ${maa.current}`)
-    step('rolled back', `versions ${maa.versions.map(v => v.version).join(', ')}, current ${maa.current}`)
+    if (maa.versions.length !== 1) throw new Error(`earlier versions kept: ${maa.versions.map(v => v.version).join(', ')}`)
+    step('only the new version kept', maa.versions.map(v => v.version).join(', '))
   } finally {
     await github2.close()
   }

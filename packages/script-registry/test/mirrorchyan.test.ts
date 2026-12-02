@@ -108,7 +108,8 @@ test('with a CDK: installed from Mirror酱, updated with only the changed files 
     assert.ok(!existsSync(join(info.dir!, 'old.txt')), 'deleted file removed')
     assert.ok(!existsSync(join(info.dir!, 'changes.json')))
     assert.equal(readFileSync(join(info.dir!, 'config', 'gui.json'), 'utf8'), '{"mine":true}', 'the user config kept')
-    assert.ok(existsSync(join(root, 'tools', 'tool', '1.0.0', 'old.txt')), 'the previous version is untouched, for rollback')
+    assert.ok(!existsSync(join(root, 'tools', 'tool', '1.0.0')), 'the previous version is deleted once replaced')
+    assert.deepEqual(info.versions.map(v => v.version), ['1.1.0'])
     assert.match(info.versions.find(v => v.version === '1.1.0')?.asset?.name ?? '', /增量包/)
     assert.equal(mirror.asked.at(-1)?.get('current_version'), 'v1.0.0')
 

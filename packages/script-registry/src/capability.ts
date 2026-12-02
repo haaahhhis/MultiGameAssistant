@@ -90,10 +90,6 @@ export function scriptsCapability(library: ScriptLibrary, summaries: { summarize
         const result = await library.update((params as RequestParams<'scripts/update'>).id, call.signal)
         return result.upToDate ? { upToDate: true } : { upToDate: false, jobId: result.job.id }
       },
-      'scripts/rollback': params => {
-        const p = params as RequestParams<'scripts/rollback'>
-        return library.rollback(p.id, p.version)
-      },
       'scripts/source/set': async (params, call) => {
         const p = params as RequestParams<'scripts/source/set'>
         // A resource id is looked up first: it must exist, and whether it is uploaded per platform is learned.
@@ -103,7 +99,6 @@ export function scriptsCapability(library: ScriptLibrary, summaries: { summarize
       'scripts/mirrorchyan/search': (params, call) => library.searchMirror((params as RequestParams<'scripts/mirrorchyan/search'>).query, call.signal),
       'scripts/mirrorchyan/match': (params, call) => library.matchMirror((params as RequestParams<'scripts/mirrorchyan/match'>).id, call.signal),
       'scripts/mirrorchyan/lookup': (params, call) => library.lookupMirror((params as RequestParams<'scripts/mirrorchyan/lookup'>).rid, call.signal),
-      'scripts/restore': params => library.restore((params as RequestParams<'scripts/restore'>).id),
       'scripts/packReview': params => {
         const p = params as RequestParams<'scripts/packReview'>
         return review.decide(p.id, p.decision)

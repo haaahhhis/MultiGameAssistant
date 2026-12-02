@@ -60,7 +60,8 @@ test('a user pack: an update past its version asks once, the changelog covers th
     assert.equal(update.phase, 'done', update.error)
     assert.deepEqual(library.get('tool').packReview, { from: '1.0.0', to: '1.2.0' })
     assert.equal(asked.length, 1, 'asked once')
-    await library.packReviewed('tool').then(() => library.rollback('tool', '1.0.0')).then(() => library.rollback('tool', '1.2.0'))
+    await library.packReviewed('tool')
+    assert.equal((await library.install({ repo: 'Owner/Tool', tag: 'v1.2.0' }).done).phase, 'done')
     assert.equal(asked.length, 1, 'not asked again for a version already settled')
 
     const log = await library.changelog('tool', { from: '1.0.0' })

@@ -53,7 +53,7 @@ async function setup(releases: FakeRelease[]) {
     toolsDir: join(root, 'tools'),
     dataDir: join(root, 'data'),
     packDirs: [packs],
-    defaults: { apiBase: github.url, keepVersions: 2 },
+    defaults: { apiBase: github.url },
     credential: async () => undefined,
     credentialConfigured: async () => false,
     envHost: noDotnet,
@@ -65,7 +65,7 @@ async function setup(releases: FakeRelease[]) {
   return { root, github, library, jobs, changed }
 }
 
-test('install, update with config carried over, rollback, and pruning to keepVersions', async () => {
+test('install, and update with config carried over: the new version replaces the old, none is kept', async () => {
   const { root, github, library, jobs } = await setup([release('1.0.0', 1)])
   try {
     const list = library.list()
@@ -102,19 +102,15 @@ test('install, update with config carried over, rollback, and pruning to keepVer
       info = library.get('tool')
       assert.equal(info.current, '1.2.0')
       assert.equal(readFileSync(join(info.dir!, 'config', 'gui.json'), 'utf8'), '{"mine":true}', 'config carried over')
-      assert.deepEqual(info.versions.map(v => v.version), ['1.2.0', '1.0.0'])
+      assert.deepEqual(info.versions.map(v => v.version), ['1.2.0'])
+      assert.ok(!existsSync(join(root, 'tools', 'tool', '1.0.0')), 'the version it replaced is deleted')
 
-      const back = await library.rollback('tool')
-      assert.equal(back.current, '1.0.0')
-      await library.rollback('tool', '1.2.0')
-
-      // Installing 1.1.0 explicitly makes three versions; keepVersions = 2 prunes the oldest.
+      // Installing 1.1.0 explicitly replaces 1.2.0 the same way.
       const third = await library.install({ repo: 'Owner/Tool', tag: 'v1.1.0' }).done
       assert.equal(third.phase, 'done', third.error)
       info = library.get('tool')
-      assert.deepEqual(info.versions.map(v => v.version).sort(), ['1.1.0', '1.2.0'])
-      assert.ok(!existsSync(join(root, 'tools', 'tool', '1.0.0')), 'pruned version directory deleted')
-      await assert.rejects(library.rollback('tool', '1.0.0'), /没有安装版本 1\.0\.0/)
+      assert.deepEqual(info.versions.map(v => v.version), ['1.1.0'])
+      assert.ok(!existsSync(join(root, 'tools', 'tool', '1.2.0')), 'the version it replaced is deleted')
     } finally {
       await next.close()
     }
@@ -129,6 +125,42 @@ test('install, update with config carried over, rollback, and pruning to keepVer
     assert.equal(reopened.get('tool').current, '1.1.0')
   } finally {
     await github.close().catch(() => {})
+  }
+})
+
+test('earlier versions and update backups kept by older versions of the app are deleted at start, the current one stays', async () => {
+  const { root, github, library } = await setup([release('1.0.0', 1)])
+  try {
+    assert.equal((await library.install({ repo: 'Owner/Tool' }).done).phase, 'done')
+    library.dispose()
+    // As an older version left it: a previous version beside the current one, and an update backup.
+    const old = join(root, 'tools', 'tool', '0.9.0')
+    const backup = join(root, 'tools', 'tool', '.local-backup', '1')
+    mkdirSync(old, { recursive: true })
+    writeFileSync(join(old, 'tool.exe'), 'MZ 0.9.0')
+    mkdirSync(join(backup, 'files'), { recursive: true })
+    const file = join(root, 'data', 'scripts.json')
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    state.scripts[0].versions.push({ version: '0.9.0', dir: old, installedAt: 1 })
+    state.scripts[0].backups = [{ dir: backup, to: '1.0.0', at: 1, added: [], saved: [] }]
+    state.settings.keepVersions = 3
+    writeFileSync(file, JSON.stringify(state))
+
+    const reopened = new ScriptLibrary({
+      toolsDir: join(root, 'tools'), dataDir: join(root, 'data'), packDirs: [join(root, 'packs')],
+      credential: async () => undefined, credentialConfigured: async () => false, envHost: noDotnet,
+      onChanged() {}, onJob() {}, log: { info() {}, warn() {} },
+    })
+    await reopened.start()
+    assert.deepEqual(reopened.get('tool').versions.map(v => v.version), ['1.0.0'])
+    for (let i = 0; i < 50 && (existsSync(old) || existsSync(backup)); i++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.ok(!existsSync(old) && !existsSync(backup), 'their folders deleted')
+    assert.ok(existsSync(join(root, 'tools', 'tool', '1.0.0', 'tool.exe')), 'the current version stays')
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(saved.scripts[0].backups, undefined)
+    reopened.dispose()
+  } finally {
+    await github.close()
   }
 })
 
@@ -171,7 +203,6 @@ test('local import recognizes the pack, never moves files, and remove never dele
     assert.deepEqual(plain.probe?.executables, ['run.bat'])
 
     assert.throws(() => library.install({ repo: 'Owner/Tool' }), /已被本地导入/)
-    await assert.rejects(library.rollback('tool'), /无法回滚/)
     await assert.rejects(library.import({ path: join(root, 'missing') }), /不是一个存在的目录/)
 
     await library.remove('tool', true)
@@ -223,7 +254,7 @@ test('after the tools folder moves, scripts in the former one keep working, move
   try {
     const reopened = new ScriptLibrary({
       toolsDir: moved, formerToolsDirs: [former], dataDir: join(root, 'data'), packDirs: [join(root, 'packs')],
-      defaults: { apiBase: next.url, keepVersions: 2 },
+      defaults: { apiBase: next.url },
       credential: async () => undefined, credentialConfigured: async () => false, envHost: noDotnet,
       onChanged() {}, onJob() {}, log: { info() {}, warn() {} },
     })
@@ -241,7 +272,7 @@ test('after the tools folder moves, scripts in the former one keep working, move
     assert.equal(readFileSync(join(info.dir!, 'config', 'gui.json'), 'utf8'), '{"mine":true}', 'its config came along')
 
     assert.equal((await reopened.install({ repo: 'Owner/Tool', tag: 'v1.1.0' }).done).phase, 'done')
-    assert.ok(!existsSync(join(former, 'tool', '1.0.0')), 'a version in the former folder is pruned like any other')
+    assert.ok(!existsSync(join(former, 'tool', '1.0.0')), 'a version in the former folder is deleted like any other once replaced')
 
     await reopened.remove('tool', true)
     assert.ok(!existsSync(join(former, 'tool')) && !existsSync(join(moved, 'tool')), 'removing deletes it from both folders')

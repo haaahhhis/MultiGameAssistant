@@ -17,7 +17,7 @@ async function setup(options: FakeGitHubOptions) {
     toolsDir: join(root, 'tools'),
     dataDir: join(root, 'data'),
     packDirs: [],
-    defaults: { apiBase: github.url, keepVersions: 3 },
+    defaults: { apiBase: github.url },
     credential: async () => undefined,
     credentialConfigured: async () => false,
     envHost: noDotnet,
