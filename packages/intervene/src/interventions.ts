@@ -24,6 +24,7 @@ import { finalText, type Conversations } from '@adg/notify'
 import type { Runner } from '@adg/runner'
 import { writeFileAtomic } from '@adg/protocol/node'
 import type { RunWindow } from './hidden.ts'
+import { fitPng } from './png.ts'
 
 export interface InterventionDeps {
   readonly runner: Pick<Runner, 'get' | 'processId' | 'restart' | 'stop' | 'note'>
@@ -103,6 +104,24 @@ export const INTERVENE_ROLE: RoleSpec = {
 const KEEP = 100
 /** Sessions whose latest screenshot is kept. */
 const KEEP_SHOTS = 20
+/**
+ * The incident's screenshot goes into 干预's conversation no larger than this on its longer side: a whole
+ * two-screen desktop is 4480 wide, 8 MB as PNG, kept in the conversation for good. Measured (kimi-k3
+ * finding labelled buttons, 2026-12-02): a 4480×1440 desktop found 14 of 18 at full size, at 3200 and at
+ * 2560, but 7 at 1920 and 3 at 1280 (small text no longer readable); a 2560×1440 emulator 18 at full size,
+ * 17 at 1920, 13 at 1280. So only wider than this is shrunk. Clicks take their own screenshot
+ * (screen_capture). The notice keeps the full picture for the person.
+ */
+export const HANDOFF_EDGE = 2560
+
+/** The screenshot as 干预 is shown it. */
+function overview(screenshot: Buffer): Buffer {
+  try {
+    return fitPng(screenshot, HANDOFF_EDGE).png
+  } catch {
+    return screenshot
+  }
+}
 const UNATTENDED = '没有人在旁边回答（这是自动处理异常）。按你自己的判断继续；需要用户做的事写进 intervention_done 的 summary，然后调用 intervention_done。'
 
 export class Interventions {
@@ -310,7 +329,7 @@ export class Interventions {
         onWorker: id => { worker = active.workerId = id; this.#bySession.set(id, [item.id]) },
         task: this.#prompt(incident, mode, item.paused, alive, run?.resources ?? [], windows, related),
         signal: AbortSignal.any([active.controller.signal, timeout]),
-        ...(screenshot === undefined ? {} : { images: [screenshot] }),
+        ...(screenshot === undefined ? {} : { images: [overview(screenshot)] }),
       })
       answer = finalText(reply)
     } catch (error) {
@@ -413,7 +432,7 @@ export class Interventions {
       ...incident.lines.slice(-10),
       `（完整日志用 script_run_log 查看，run_id 是 ${incident.runId}，可以搜索文字或只看错误）`,
       '',
-      '附图是发现问题时的截图。',
+      '附图是发现问题时的截图（缩小过，用来看情况；要在画面上点时先用 screen_capture 截图，坐标以那张为准）。',
       ...windowLines(windows),
       ...(related.length === 0 ? [] : [
         '',

@@ -86,6 +86,8 @@ export const MonitorSettings = z.object({
   notifyWarnings: z.boolean(),
   /** Take a screenshot (emulator or desktop) when an incident is raised. */
   screenshot: z.boolean(),
+  /** Incident screenshots are deleted after this many days (the incident stays, without its picture); null: kept as long as their incident. */
+  keepScreenshotDays: z.number().int().min(1).max(365).nullable(),
   /**
    * What L0 does not settle goes to the agent first: `off`, `diagnose` (it
    * looks and explains, then you decide), or `act` (it may also click and type

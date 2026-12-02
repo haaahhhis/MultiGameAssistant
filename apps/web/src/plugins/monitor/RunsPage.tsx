@@ -273,6 +273,14 @@ function MonitorSettingsCard({ client }: { client: AdgClient }) {
             </ul>
           )}
           <label className="check-label"><input type="checkbox" checked={settings.screenshot} onChange={e => void set({ screenshot: e.target.checked })} />出错时截图（模拟器画面或桌面）并随通知发送</label>
+          <label className="check-label"><input type="checkbox" checked={settings.keepScreenshotDays !== null} onChange={e => void set({ keepScreenshotDays: e.target.checked ? 3 : null })} />自动删除旧截图</label>
+          {settings.keepScreenshotDays !== null && (
+            <>
+              <label className="field-label" htmlFor="keep-shot-days">截图保留几天（异常记录还在，只是不再带截图）</label>
+              <input id="keep-shot-days" key={settings.keepScreenshotDays} className="text-input plain" type="number" min={1} max={365} defaultValue={settings.keepScreenshotDays}
+                onBlur={e => void set({ keepScreenshotDays: Math.max(1, Math.min(365, Math.round(Number(e.target.value) || 3))) })} />
+            </>
+          )}
           <label className="check-label"><input type="checkbox" checked={settings.notifyWarnings} onChange={e => void set({ notifyWarnings: e.target.checked })} />警告也推送（默认只推送出错、失败、卡住）</label>
           <label className="field-label" htmlFor="intervene-mode">自动处理解决不了的问题，先交给 agent（需要能看图的模型）</label>
           <Select id="intervene-mode" value={settings.intervene} onChange={mode => void set({ intervene: mode as MonitorSettings['intervene'] })} options={[

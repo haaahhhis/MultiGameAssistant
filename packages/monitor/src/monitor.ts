@@ -96,12 +96,12 @@ export interface IncidentStore {
 }
 
 /**
- * Incident screenshots are kept this long. MAA deletes its old debug
- * screenshots outright (only the newest ten or so per folder stay); these are
- * kept a week, long enough to look back at what went wrong. The incident
- * record stays, without its picture.
+ * Incident screenshots are kept this many days by default (`keepScreenshotDays`).
+ * MAA deletes its old debug screenshots outright (only the newest ten or so
+ * per folder stay); these stay a few days, long enough to look back at what
+ * went wrong. The incident record stays, without its picture.
  */
-export const KEEP_SCREENSHOTS_MS = 7 * 86_400_000
+export const KEEP_SCREENSHOT_DAYS = 3
 /** How often the running monitor looks for screenshots past their time (besides at startup): once a day. */
 const TIDY_SCREENSHOTS_EVERY_MS = 24 * 60 * 60_000
 
@@ -114,7 +114,7 @@ const STALL_HEADROOM = 1.5
 /** Clean runs a learned stall time is drawn from. */
 const STALL_SAMPLES = 5
 
-export const DEFAULT_SETTINGS: MonitorSettings = { defaultStallSeconds: DEFAULT_STALL_SECONDS, scriptStall: {}, notifyWarnings: false, screenshot: true, intervene: 'act', interventionsPerDay: 10 }
+export const DEFAULT_SETTINGS: MonitorSettings = { defaultStallSeconds: DEFAULT_STALL_SECONDS, scriptStall: {}, notifyWarnings: false, screenshot: true, keepScreenshotDays: KEEP_SCREENSHOT_DAYS, intervene: 'act', interventionsPerDay: 10 }
 
 const ACTION_WORD = { stop: '停止', retry: '重试', resolve: '忽略', resume: '继续' } as const
 
@@ -184,7 +184,7 @@ export class Monitor {
   }
 
   /**
-   * Delete screenshots past {@link KEEP_SCREENSHOTS_MS} and those of
+   * Delete screenshots past `keepScreenshotDays` and those of
    * incidents no longer kept; incidents whose screenshot is gone say so
    * (`screenshot: false`). A call while a pass is going waits for that one.
    * @returns how many were deleted.
@@ -201,8 +201,9 @@ export class Monitor {
     const byId = new Map(this.#incidents.map(i => [i.id, i]))
     const present = new Set<string>()
     let removed = 0
+    const days = this.#settings.keepScreenshotDays
     for (const shot of await store.screenshots()) {
-      if (byId.has(shot.id) && this.#now() - shot.at < KEEP_SCREENSHOTS_MS) {
+      if (byId.has(shot.id) && (days === null || this.#now() - shot.at < days * 86_400_000)) {
         present.add(shot.id)
         continue
       }
@@ -212,7 +213,7 @@ export class Monitor {
     const gone = this.#incidents.filter(i => i.screenshot && !present.has(i.id) && this.#now() - i.createdAt > 60_000)
     for (const incident of gone) incident.screenshot = false
     if (gone.length > 0) await store.saveIncidents(this.#incidents).catch(error => this.#deps.log.warn(`saving incidents failed: ${message(error)}`))
-    if (removed > 0) this.#deps.log.info(`deleted ${removed} incident screenshot(s) older than ${KEEP_SCREENSHOTS_MS / 86_400_000} days or of incidents no longer kept`)
+    if (removed > 0) this.#deps.log.info(`deleted ${removed} incident screenshot(s) ${days === null ? '' : `older than ${days} days or `}of incidents no longer kept`)
     return removed
   }
 
@@ -230,8 +231,11 @@ export class Monitor {
   }
 
   async configure(patch: SettingsPatch): Promise<MonitorSettings> {
+    const days = this.#settings.keepScreenshotDays
     this.#settings = withPatch(this.#settings, patch)
     await this.#deps.store.saveSettings(this.#settings)
+    // Kept for less time now: what is past it goes at once.
+    if (this.#settings.keepScreenshotDays !== days) void this.#tidyInBackground()
     return this.#settings
   }
 
@@ -746,6 +750,7 @@ function withPatch(base: MonitorSettings, patch: SettingsPatch): MonitorSettings
     scriptStall: patch.scriptStall ?? base.scriptStall,
     notifyWarnings: patch.notifyWarnings ?? base.notifyWarnings,
     screenshot: patch.screenshot ?? base.screenshot,
+    keepScreenshotDays: patch.keepScreenshotDays === undefined ? base.keepScreenshotDays : patch.keepScreenshotDays,
     intervene: patch.intervene ?? base.intervene,
     interventionsPerDay: patch.interventionsPerDay ?? base.interventionsPerDay,
   }

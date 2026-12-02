@@ -146,6 +146,25 @@ test('an intervention pauses the script, hands the agent the incident and screen
   assert.equal(env.iv().countToday(), 1)
 })
 
+test("a whole two-screen desktop is shown to 干预 shrunk to 2560 on its longer side, a 2560 emulator as it is; the picture for the person stays as it was", async () => {
+  let images: readonly Buffer[] = []
+  const env = interventions({
+    ask: async (sessionId, _text, imgs) => {
+      images = imgs
+      env.iv().done(sessionId, 'resolved', '看过了')
+      return '好了'
+    },
+  })
+  const desktop = encodePng({ width: 4480, height: 1440, data: Buffer.alloc(4480 * 1440 * 4, 200) })
+  await env.iv().handle(incident, 'act', desktop)
+  assert.equal(pngSize(images[0]!)?.width, 2560)
+  assert.ok(images[0]!.length < desktop.length)
+  const emulator = encodePng({ width: 2560, height: 1440, data: Buffer.alloc(2560 * 1440 * 4, 100) })
+  await env.iv().handle({ ...incident, id: 'inc-2' }, 'act', emulator)
+  assert.ok(images[0]!.equals(emulator), 'not wider than 2560: as it is')
+  assert.deepEqual(pngSize(desktop), { width: 4480, height: 1440 }, 'the caller keeps the full picture (the notice sends it)')
+})
+
 test("the agent's questions while it handles an incident get an answer at once; other sessions' do not", async () => {
   let answers: ReturnType<Interventions['unattended']>
   const env = interventions({

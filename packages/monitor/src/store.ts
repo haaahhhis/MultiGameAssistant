@@ -3,7 +3,7 @@
  *
  *   <dataDir>/monitor/incidents.json      the last few hundred incidents
  *   <dataDir>/monitor/settings.json       monitor settings
- *   <dataDir>/monitor/shots/<id>.png      screenshots taken for incidents (kept 7 days, Monitor.tidyScreenshots)
+ *   <dataDir>/monitor/shots/<id>.png      screenshots taken for incidents (kept keepScreenshotDays, 3 by default; Monitor.tidyScreenshots)
  */
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

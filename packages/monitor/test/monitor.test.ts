@@ -521,7 +521,7 @@ test("each script learns its own stall time from its clean runs; the agent can s
   monitor.stop()
 })
 
-test('incident screenshots are kept 7 days; older ones and those of incidents no longer kept are deleted, and their incidents say so', async () => {
+test('incident screenshots are kept 3 days by default; older ones and those of incidents no longer kept are deleted, and their incidents say so; the days can be changed or turned off', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'adg-mon-shots-'))
   const now = Date.UTC(2026, 10, 16, 6)
   const incident = (id: string, daysAgo: number): Incident => ({
@@ -529,7 +529,7 @@ test('incident screenshots are kept 7 days; older ones and those of incidents no
     title: 'MAA · 日常', detail: '任务出错', lines: [], status: 'resolved', createdAt: now - daysAgo * 86_400_000, updatedAt: now - daysAgo * 86_400_000, steps: [], screenshot: true,
   })
   mkdirSync(join(dataDir, 'monitor', 'shots'), { recursive: true })
-  writeFileSync(join(dataDir, 'monitor', 'incidents.json'), JSON.stringify([incident('inc-new', 1), incident('inc-old', 8), incident('inc-lost', 2)]))
+  writeFileSync(join(dataDir, 'monitor', 'incidents.json'), JSON.stringify([incident('inc-new', 1), incident('inc-old', 4), incident('inc-lost', 2)]))
   const shot = (id: string, daysAgo: number) => {
     const file = join(dataDir, 'monitor', 'shots', `${id}.png`)
     writeFileSync(file, 'PNG')
@@ -538,7 +538,7 @@ test('incident screenshots are kept 7 days; older ones and those of incidents no
     return file
   }
   const fresh = shot('inc-new', 1)
-  const old = shot('inc-old', 8)
+  const old = shot('inc-old', 4)
   const orphan = shot('inc-dropped', 1) // its incident fell out of the kept list
   const store = new FileIncidentStore(dataDir)
   const monitor = new Monitor({
@@ -555,10 +555,21 @@ test('incident screenshots are kept 7 days; older ones and those of incidents no
   await monitor.start(0)
   await monitor.tidyScreenshots()
   assert.ok(existsSync(fresh), 'a screenshot from yesterday stays')
-  assert.equal(existsSync(old), false, 'one from 8 days ago is deleted')
+  assert.equal(existsSync(old), false, 'one from 4 days ago is deleted')
   assert.equal(existsSync(orphan), false, 'one whose incident is gone is deleted')
   const saved = (await store.load()).incidents
   assert.deepEqual(saved.map(i => [i.id, i.screenshot]), [['inc-new', true], ['inc-old', false], ['inc-lost', false]], 'incidents whose picture is gone no longer offer it')
   assert.equal(await store.readScreenshot('inc-old'), undefined)
+
+  // Turned off: kept as long as their incident.
+  await monitor.configure({ keepScreenshotDays: null })
+  const month = shot('inc-new', 30)
+  await monitor.tidyScreenshots()
+  assert.ok(existsSync(month), 'kept with no limit')
+  assert.equal(monitor.settings.keepScreenshotDays, null, 'off stays off')
+  // Back to a limit: what is past it goes at once.
+  await monitor.configure({ keepScreenshotDays: 7 })
+  await monitor.tidyScreenshots()
+  assert.equal(existsSync(month), false)
   monitor.stop()
 })
