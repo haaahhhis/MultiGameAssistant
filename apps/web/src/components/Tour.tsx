@@ -114,7 +114,6 @@ const MAIN_STEPS: readonly TourStep[] = [
     body: '先在这里接一个模型服务：填 DeepSeek API Key，或添加自定义 API（Claude、ChatGPT 等）。每个 agent 用哪个模型、主模型不可用时换哪个，也在这一页设置，改了立即生效。\n填 Key、选模型本身不花钱；之后 agent 每次工作按所用模型的价格消耗 token，便宜的模型适合日常的事。',
     go: '#/settings/api-keys',
     target: ['.settings-content .providers-section', '.settings-content .card', '.settings-content'],
-    cost: 'free',
     when: c => c.capabilities.has('credentials') && c.capabilities.has('models'),
   },
   {
