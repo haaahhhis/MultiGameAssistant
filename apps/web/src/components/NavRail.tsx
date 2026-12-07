@@ -91,7 +91,7 @@ export function NavRail({ client, pages, current, onAgent, onPage, onSchedule, o
         {capabilities.has('pipelines') && (
           <RailItem icon="clock" label="定时" tour="schedule" title="所有 agent 的定时任务、提醒和按时运行的流水线：在这里新建和修改" active={current.kind === 'schedule'} onClick={onSchedule} />
         )}
-        <RailItem icon="settings" label="设置" active={current.kind === 'settings'} onClick={onSettings} />
+        <RailItem icon="settings" label="设置" tour="settings" active={current.kind === 'settings'} onClick={onSettings} />
         {/* Only while the connection is not there: connected needs no mark. */}
         {status.state !== 'open' && (
           <span className={`rail-connection ${status.state}`} role="status" title={connectionLabel(status.state, status.attempt, status.error)}>
@@ -154,7 +154,7 @@ function AgentItem({ state, wide, reply, active, onClick }: { state: AgentState;
   const { agent, activity, unread, waiting } = state
   const line = reply?.replace(/\s+/g, ' ').trim()
   return (
-    <button className={`rail-item rail-agent ${activity} ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick}
+    <button className={`rail-item rail-agent ${activity} ${active ? 'active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick} data-tour={`agent-${agent.id}`}
       title={`${agent.name}：${agent.description}${activity === 'idle' ? '' : `（${activityLabel(state.facts)}）`}`}>
       <span className={`agent-avatar rail-avatar agent-${agent.id}`}>
         <Icon name={agent.icon} />

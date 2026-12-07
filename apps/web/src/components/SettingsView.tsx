@@ -23,7 +23,7 @@ export function SettingsView({ client, onClose, section, onSection }: { client: 
         <nav className="page-list" aria-label="设置分类">
           <div className="sidebar-label">偏好设置</div>
           {pages.map(page => (
-            <button key={page.id} className={`nav-item ${page.id === active?.id ? 'active' : ''}`} aria-current={page.id === active?.id ? 'page' : undefined} onClick={() => setSelected(page.id)}>
+            <button key={page.id} data-tour={`settings-${page.id}`} className={`nav-item ${page.id === active?.id ? 'active' : ''}`} aria-current={page.id === active?.id ? 'page' : undefined} onClick={() => setSelected(page.id)}>
               <Icon name={PAGE_ICONS[page.id] ?? 'settings'} /><span className="nav-item-label">{page.title}</span>
             </button>
           ))}

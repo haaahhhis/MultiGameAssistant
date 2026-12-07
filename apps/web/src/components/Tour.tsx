@@ -2,14 +2,19 @@
  * The beginner's tour: a spotlight on one part of the window at a time, with
  * a card beside it that says what it is for. Two tours: the main one, the
  * first time the app opens (助手 and handing it work, models, installing,
- * downloading and writing script packs, pipelines), and the games page's,
- * the first time that page is open after it (adding games, having the agent
- * find what you want about them). Each shows once in this browser; 「设置 →
- * 关于」 opens either again (startTour).
+ * downloading and writing script packs, pipelines, timed runs), and the games
+ * page's, the first time that page is open after it (adding games, having
+ * the agent find what you want about them). Each shows once in this browser;
+ * 「设置 → 关于」 opens either again (startTour).
  *
- * A step may open a page first (`go`) and click something there
- * (`prepare`); what it points at is found by selector, so a page that is not
- * there, or not loaded in time, leaves the card in the middle instead.
+ * The way from one page to the next is part of the tour: a `click` step lights
+ * the button to press and waits for the person to press it (「帮我点」 presses
+ * it for them), so they learn where things are, not just what they are. Each
+ * step about a feature says whether it calls the model (`cost`).
+ *
+ * What a step points at is found by selector, so a page that is not there, or
+ * not loaded in time, leaves the card in the middle instead. `go` puts the
+ * window where the step expects it when it is not (going back a step).
  */
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -24,16 +29,28 @@ interface TourContext {
   readonly capabilities: ReadonlySet<string>
 }
 
+/** Whether what the step shows calls the model: always, never, or depending on how it is used. */
+type Cost = 'token' | 'free' | 'mixed'
+
+const COST_LABEL: Record<Cost, { label: string; title: string }> = {
+  token: { label: '消耗 token', title: '要调用大模型，按所用模型的价格计费' },
+  free: { label: '不用模型', title: '直接运行，不调用大模型，不消耗 token' },
+  mixed: { label: '部分消耗 token', title: '有的操作不用模型，有的要调用大模型：见说明' },
+}
+
 export interface TourStep {
   readonly title: string
   /** Paragraphs, one per line. */
   readonly body: string
-  /** The address to open first, e.g. `#/p/scripts`. */
+  /** Where the step expects the window: opened when the address is not this (e.g. after going back a step). */
   readonly go?: string
   /** Called until it returns true, before the target is looked for (e.g. to open the first game). */
   readonly prepare?: () => boolean
   /** What to point at: the first selector that matches. None: the card alone, in the middle. */
   readonly target?: readonly string[]
+  /** The person presses the target to go on; 「帮我点」 presses it for them. */
+  readonly click?: boolean
+  readonly cost?: Cost
   /** Only when this holds (the page or capability it is about is there). */
   readonly when?: (context: TourContext) => boolean
   /** The last step's button. */
@@ -47,83 +64,182 @@ const click = (selector: string): boolean => {
   return true
 }
 
+const hasAgents = (c: TourContext) => c.capabilities.has('agents')
+
 const MAIN_STEPS: readonly TourStep[] = [
   {
     title: '欢迎使用多游戏助手',
-    body: '这里有几个 agent 替你管各个游戏的日常：装脚本、排流程、按时运行，出错时接手处理，还帮你盯着游戏的活动和卡池。\n花一分钟看看各个功能在哪里。随时可以按 Esc 跳过。',
+    body: '这里有几个 agent 替你管各个游戏的日常：装脚本、排流程、按时运行，出错时接手处理，还帮你盯着游戏的活动和卡池。\n每一步标题旁标着这项功能要不要大模型：「消耗 token」要调用模型、按量计费；「不用模型」直接运行，不花钱；「部分消耗 token」看具体怎么用。\n亮起来的按钮要你点一下才会跳过去，也可以点「帮我点」。随时按 Esc 跳过教程。',
   },
   {
-    title: '助手：所有事的入口',
-    body: '左上角是助手。点一下在助手和游戏页之间切换。\n头像上的灰点在闪表示它正在做事，蓝点表示做完了你还没看。',
-    go: '#/a/main',
-    target: ['[data-tour="home"]'],
+    title: '打开助手',
+    body: '左上角的头像在游戏页和助手之间切换。现在是游戏页，点它切到助手。',
+    go: '#/p/games',
+    target: ['[data-tour="home"] button'],
+    click: true,
   },
   {
     title: '派发任务',
-    body: '在这里用一句话说要做的事，比如「帮我装 MAA」「每天早上 6 点跑明日方舟日常」「查一下原神这期卡池」。\n助手会把事情交给负责的 agent 去做，进展和结果都回到这个对话里；需要你确认的会在右下角问你。',
+    body: '在这里用一句话说要做的事，比如「帮我装 MAA」「每天早上 6 点跑明日方舟日常」「查一下原神这期卡池」。\n助手会把事情交给负责的 agent 去做，进展和结果都回到这个对话里；需要你确认的会在右下角问你。\n和助手、各个 agent 的每次对话都要调用模型。',
     go: '#/a/main',
     target: ['.composer'],
+    cost: 'token',
   },
   {
     title: '各司其职的 agent',
-    body: '干预助手：脚本出错、卡住时接手。\n游戏助手：读活动、资讯和卡池，写日报。\n脚本助手：安装、介绍脚本，写脚本包。\n编排助手：把脚本排成流水线，定时运行。\n点开它们能看各自的对话，也可以直接和它们说话。',
+    body: '干预助手：脚本出错、卡住时接手。\n游戏助手：读活动、资讯和卡池，写日报。\n脚本助手：安装、介绍脚本，写脚本包。\n编排助手：把脚本排成流水线，定时运行。\n点它们的头像能看各自的对话，也可以直接和它们说话。头像上的灰点在闪表示正在做，蓝点表示做完了你还没看。',
     go: '#/a/main',
     target: ['.rail-items'],
-    when: c => c.capabilities.has('agents'),
+    cost: 'token',
+    when: hasAgents,
   },
   {
-    title: '配置大模型',
-    body: 'agent 要有模型才能工作。先在这里接一个模型服务：填 DeepSeek API Key，或添加自定义 API（Claude、ChatGPT 等）。\n每个 agent 用哪个模型、主模型不可用时换哪个，也在这一页设置，改了立即生效。',
-    go: '#/settings/api-keys',
-    target: ['.settings-content .providers-section', '.settings-content .card', '.settings-content'],
+    title: '打开设置',
+    body: 'agent 要有模型才能工作，模型在设置里配。点左下角的「设置」。',
+    go: '#/a/main',
+    target: ['[data-tour="settings"]'],
+    click: true,
     when: c => c.capabilities.has('credentials') && c.capabilities.has('models'),
   },
   {
+    title: '打开模型设置',
+    body: '点「模型」。',
+    go: '#/settings',
+    target: ['[data-tour="settings-api-keys"]'],
+    click: true,
+    when: c => c.capabilities.has('credentials') && c.capabilities.has('models'),
+  },
+  {
+    title: '配置大模型',
+    body: '先在这里接一个模型服务：填 DeepSeek API Key，或添加自定义 API（Claude、ChatGPT 等）。每个 agent 用哪个模型、主模型不可用时换哪个，也在这一页设置，改了立即生效。\n填 Key、选模型本身不花钱；之后 agent 每次工作按所用模型的价格消耗 token，便宜的模型适合日常的事。',
+    go: '#/settings/api-keys',
+    target: ['.settings-content .providers-section', '.settings-content .card', '.settings-content'],
+    cost: 'free',
+    when: c => c.capabilities.has('credentials') && c.capabilities.has('models'),
+  },
+  {
+    title: '打开脚本助手',
+    body: '脚本的事归脚本助手。点左边亮起来的脚本助手头像。',
+    target: ['[data-tour="agent-scripts"]'],
+    click: true,
+    when: c => hasAgents(c) && c.pages.has('scripts'),
+  },
+  {
+    title: '打开脚本页',
+    body: '窗口上方是这个 agent 的几个页面：对话和它管的功能。点「脚本」。',
+    go: '#/a/scripts',
+    target: ['[data-tour="tab-scripts"]'],
+    click: true,
+    when: c => hasAgents(c) && c.pages.has('scripts'),
+  },
+  {
     title: '安装脚本',
-    body: '脚本页管理所有游戏脚本：可以从 GitHub、Mirror酱 安装，或导入电脑上已有的脚本目录。\n文件统一放进工具目录，以后更新只留新版本。',
+    body: '脚本页管理所有游戏脚本：可以从 GitHub、Mirror酱 安装，或导入电脑上已有的脚本目录。文件统一放进工具目录，以后更新只留新版本。\n下载、安装、导入都不用模型。要运行安装程序（.exe）的脚本可以交给 agent 去装，那一步会消耗 token。',
     go: '#/p/scripts',
     target: ['[data-tour="script-install"]'],
+    cost: 'mixed',
     when: c => c.pages.has('scripts'),
   },
   {
     title: '安装脚本包',
-    body: '脚本包写明了一个脚本怎么装、有哪些任务、运行前要改哪些设置，agent 照着它运行脚本。\n左边「可安装的脚本包」是已经写好脚本包的脚本，点「安装」一步装好。',
+    body: '脚本包写明了一个脚本怎么装、有哪些任务、运行前要改哪些设置。\n左边「可安装的脚本包」是已经写好脚本包的脚本，点「安装」一步装好。装好后在脚本详情里按任务运行，按脚本包跑脚本不用模型。',
     go: '#/p/scripts',
     target: ['[data-tour="script-list"]'],
+    cost: 'free',
     when: c => c.pages.has('scripts'),
   },
   {
-    title: '下载云端脚本包',
-    body: '技能库从 GitHub 仓库下载别人写好的脚本包、游戏包和技能。按游戏或脚本名搜索，点下载即可；有新版本时会在这里提示。\n在「仓库」里可以加别的仓库，只加你信得过的。',
-    go: '#/p/skills/hub',
-    target: ['[data-tour="skill-hub"]', '[data-tour="skill-actions"]'],
+    title: '打开技能页',
+    body: '云端的脚本包在技能页里下载。点上方的「技能」。',
+    go: '#/p/scripts',
+    target: ['[data-tour="tab-skills"]'],
+    click: true,
     when: c => c.pages.has('skills'),
   },
   {
+    title: '打开技能库',
+    body: '点「技能库」。',
+    go: '#/p/skills',
+    target: ['[data-tour="skill-hub-button"]'],
+    click: true,
+    when: c => c.pages.has('skills'),
+  },
+  {
+    title: '下载云端脚本包',
+    body: '技能库从 GitHub 仓库下载别人写好的脚本包、游戏包和技能。按游戏或脚本名搜索，点下载即可；有新版本时会在这里提示。在「仓库」里可以加别的仓库，只加你信得过的。\n浏览、下载都不用模型。',
+    go: '#/p/skills/hub',
+    target: ['[data-tour="skill-hub"]', '[data-tour="skill-actions"]'],
+    cost: 'free',
+    when: c => c.pages.has('skills'),
+  },
+  {
+    title: '回到脚本页',
+    body: '自己生成脚本包在脚本页。点上方的「脚本」。',
+    go: '#/p/skills/hub',
+    target: ['[data-tour="tab-scripts"]'],
+    click: true,
+    when: c => c.pages.has('scripts') && c.pages.has('skills'),
+  },
+  {
     title: '自己生成脚本包',
-    body: '没有现成脚本包的脚本（比如自己导入的），选中它，在「脚本包」卡片里点「让 agent 分析」：脚本助手读它的文档和代码，写出任务、参数和使用说明，你接受后就能用。\n已经有脚本包的，跑过几次后点「优化脚本」，agent 用运行记录把它改得更好。',
+    body: '没有现成脚本包的脚本（比如自己导入的），在左边选中它，在「脚本包」卡片里点「让 agent 分析」：脚本助手读它的文档和代码，写出任务、参数和使用说明，你接受后就能用。\n已经有脚本包的，跑过几次后点「优化脚本」，agent 用运行记录把它改得更好。\n分析和优化都由 agent 完成，会消耗 token；写好之后按脚本包运行就不再用模型。',
     go: '#/p/scripts',
     target: ['[data-tour="pack-card"]', '[data-tour="script-list"]'],
+    cost: 'token',
     when: c => c.pages.has('scripts'),
   },
   {
+    title: '打开编排助手',
+    body: '流水线归编排助手。点左边亮起来的编排助手头像。',
+    target: ['[data-tour="agent-pipelines"]'],
+    click: true,
+    when: c => hasAgents(c) && c.pages.has('pipelines'),
+  },
+  {
+    title: '打开编排页',
+    body: '点上方的「编排」。',
+    go: '#/a/pipelines',
+    target: ['[data-tour="tab-pipelines"]'],
+    click: true,
+    when: c => hasAgents(c) && c.pages.has('pipelines'),
+  },
+  {
     title: '编排运行',
-    body: '流水线把几个脚本的任务排成一个流程，比如先开模拟器，再依次跑各个游戏的日常。\n点「新建流水线」，从左边把脚本的任务加到画布上、连成先后顺序，保存后可以马上「运行」，也可以设好时间每天自动跑。嫌麻烦就直接让助手帮你排。',
+    body: '流水线把几个脚本的任务排成一个流程，比如先开模拟器，再依次跑各个游戏的日常。点「新建流水线」，从左边把脚本的任务加到画布上、连成先后顺序，保存后可以马上「运行」，也可以设好时间每天自动跑。\n脚本任务、等待、发消息、人工确认这些步骤直接运行，不用模型；「agent 步骤」和让编排助手帮你排流程会消耗 token。',
     go: '#/p/pipelines',
     target: ['[data-tour="pipeline-actions"]'],
+    cost: 'mixed',
     when: c => c.pages.has('pipelines'),
   },
   {
-    title: '定时',
-    body: '所有 agent 的定时任务、提醒和按时运行的流水线都在这里，统一新建和修改。\n运行中出错或卡住，干预助手会接手；处理不了的会推送到飞书或 QQ（在「设置 → 远程连接」里设置）。',
+    title: '打开定时',
+    body: '所有定时的事都在一个地方。点左下角的「定时」。',
     target: ['[data-tour="schedule"]'],
+    click: true,
     when: c => c.capabilities.has('pipelines'),
   },
   {
-    title: '接下来：游戏页',
-    body: '游戏页是打开软件时的首页。接下来介绍怎么添加游戏，怎么让 agent 帮你找想要的游戏内容。\n这个教程以后可以在「设置 → 关于」里重新打开。',
-    go: '#/p/games',
-    target: ['[data-tour="home"]'],
+    title: '定时与出错处理',
+    body: '所有 agent 的定时任务、提醒和按时运行的流水线都在这里新建和修改。\n按时跑流水线不用模型；到点让 agent 做一件事的定时任务、提醒会消耗 token。\n脚本出错、卡住时，脚本包里写了的自动处理（重连模拟器、重新运行）不用模型；处理不了的交给干预助手，会消耗 token，还处理不了的推送到飞书或 QQ。',
+    go: '#/schedule',
+    target: ['.agent-schedule'],
+    cost: 'mixed',
+    when: c => c.capabilities.has('pipelines'),
+  },
+  {
+    title: '回到助手',
+    body: '点左上角的头像回到助手。',
+    go: '#/schedule',
+    target: ['[data-tour="home"] button'],
+    click: true,
+    when: c => c.pages.has('games'),
+  },
+  {
+    title: '切到游戏页',
+    body: '在助手里再点一下左上角，就切到游戏页：打开软件时的首页。接下来介绍怎么添加游戏，怎么让 agent 找你想要的游戏内容。\n这个教程以后可以在「设置 → 关于」里重新打开。',
+    go: '#/a/main',
+    target: ['[data-tour="home"] button'],
+    click: true,
     when: c => c.pages.has('games'),
     done: '继续',
   },
@@ -132,34 +248,68 @@ const MAIN_STEPS: readonly TourStep[] = [
 const GAME_STEPS: readonly TourStep[] = [
   {
     title: '全部活动',
-    body: '所有游戏的活动和卡池排在一条时间线上，一眼看到什么快结束了。\n游戏旁边的数字是快结束、还没做完的活动个数。',
+    body: '所有游戏的活动和卡池排在一条时间线上，一眼看到什么快结束了；游戏旁边的数字是快结束、还没做完的活动个数。\n活动来自各个游戏的数据站，每天自动刷新，不用模型。',
     go: '#/p/games',
     prepare: () => click('[data-tour="games-overview"]'),
     target: ['[data-tour="games-overview"]'],
+    cost: 'free',
   },
   {
     title: '添加游戏',
-    body: '点「更多游戏」：勾上想关注的游戏，马上显示在游戏页上。\n列表里没有的，输入名字添加。打开新游戏时，会问你要不要从技能库下载它的游戏包和脚本包。',
+    body: '点「更多游戏」。',
     go: '#/p/games',
     target: ['[data-tour="games-add"]'],
+    click: true,
+  },
+  {
+    title: '选择要关注的游戏',
+    body: '勾上想关注的游戏，马上显示在游戏页上；列表里没有的，输入名字添加。打开新游戏时，会问你要不要从技能库下载它的游戏包和脚本包。\n勾选、添加、下载都不用模型。按名字新加的游戏还没有数据来源，要让 agent 去找，那一步会消耗 token。',
+    go: '#/p/games',
+    prepare: () => document.querySelector('.catalog-dialog') !== null || (click('[data-tour="games-add"]') && false),
+    target: ['.catalog-dialog'],
+    cost: 'mixed',
+  },
+  {
+    title: '关闭',
+    body: '看完点右上角的 × 关闭。',
+    target: ['.catalog-dialog .dialog-close'],
+    click: true,
+  },
+  {
+    title: '打开一个游戏',
+    body: '点左边的一个游戏，打开它的页面。',
+    go: '#/p/games',
+    target: ['[data-tour="game"]'],
+    click: true,
   },
   {
     title: '让 agent 找活动',
-    body: '打开一个游戏：「让 agent 上网查活动」会读官网公告、Wiki，把活动和卡池记进日历；「让 agent 进游戏读取」会看游戏画面，读剩余时间和没做完的事（只看，不花东西）。\n刚按名字添加、什么来源都没有的游戏，点「让 agent 去找」，它会找到这个游戏的 Wiki 和官网，以后每天自动刷新。',
+    body: '「让 agent 上网查活动」会读官网公告、Wiki，把活动和卡池记进日历；「让 agent 进游戏读取」会看游戏画面，读剩余时间和没做完的事（只看，不花游戏里的东西）。\n刚按名字添加、什么来源都没有的游戏，点「让 agent 去找」，它会找到这个游戏的 Wiki 和官网，找到能自动读的以后每天自动刷新。\n这几个按钮都由 agent 完成，会消耗 token。',
     go: '#/p/games',
-    prepare: () => click('[data-tour="game"]') || document.querySelector('.games-body .empty') !== null,
+    prepare: () => document.querySelector('.game-view') !== null || (click('[data-tour="game"]') && false) || document.querySelector('.games-body .empty') !== null,
     target: ['.game-view .game-unknown', '.game-view .game-actions', '.game-view'],
+    cost: 'token',
   },
   {
     title: '数据来源',
-    body: '带圆点的来源每天自动读，不用模型；其他的点名字让 agent 去读。\n看到有用的网页（公告、Wiki、帖子），点「添加网址」交给 agent，它会读一遍，把里面的活动记下来。',
+    body: '带圆点的来源每天自动读，刷新按钮也一样，不用模型。\n其他来源点名字让 agent 去读；看到有用的网页（公告、Wiki、帖子），点「添加网址」交给 agent 读一遍，把里面的活动记下来。这两样会消耗 token。',
     go: '#/p/games',
     target: ['.game-view .game-sources-card'],
+    cost: 'mixed',
+  },
+  {
+    title: '切到助手',
+    body: '想找别的内容，切到助手直接问。点左上角的头像。',
+    go: '#/p/games',
+    target: ['[data-tour="home"] button'],
+    click: true,
   },
   {
     title: '想找什么，直接问',
-    body: '想找别的内容，切到助手直接问就行，比如「帮我查一下鸣潮这期的卡池和活动」「崩坏：星穹铁道下个版本什么时候更新」。\n助手会交给游戏助手上网查，查到的活动和卡池会记进游戏页；每天的日报在游戏助手的「日报」里。',
-    target: ['[data-tour="home"]'],
+    body: '在这里直接问，比如「帮我查一下鸣潮这期的卡池和活动」「崩坏：星穹铁道下个版本什么时候更新」。\n助手会交给游戏助手上网查，查到的活动和卡池会记进游戏页。游戏助手每天写的日报在它的「日报」页，日报的总结也由模型来写。这些都会消耗 token。',
+    go: '#/a/main',
+    target: ['.composer'],
+    cost: 'token',
     done: '开始使用',
   },
 ]
@@ -268,10 +418,22 @@ function Tour({ steps, onEnd }: { steps: readonly TourStep[]; onEnd: (finished: 
   const spot = useRef<HTMLDivElement>(null)
   const shade = useRef<SVGPathElement>(null)
   const card = useRef<HTMLDivElement>(null)
+  const ended = useRef(false)
   const step = steps[index]!
   const last = index === steps.length - 1
 
-  // Open the step's page, do what it needs there, then find what it points at.
+  const finish = (finished: boolean) => {
+    if (ended.current) return
+    ended.current = true
+    onEnd(finished)
+  }
+  /** On from step `from`, once: a press on the target and 「帮我点」 can both say so. */
+  const advanceFrom = (from: number) => {
+    if (from === steps.length - 1) finish(true)
+    else setIndex(i => (i === from ? from + 1 : i))
+  }
+
+  // Put the window where the step expects it, do what it needs there, then find what it points at.
   useEffect(() => {
     target.current = null
     setShown(false)
@@ -290,9 +452,20 @@ function Tour({ steps, onEnd }: { steps: readonly TourStep[]; onEnd: (finished: 
       }
       timer = setTimeout(seek, 80)
     }
-    timer = setTimeout(seek, step.go === undefined ? 0 : 120)
+    timer = setTimeout(seek, step.go === undefined ? 60 : 120)
     return () => clearTimeout(timer)
   }, [step])
+
+  // A step that waits for a press: the press itself (the app acts on it first) moves the tour on.
+  useEffect(() => {
+    if (step.click !== true) return
+    const onClick = (e: MouseEvent) => {
+      if (target.current !== null && e.target instanceof Node && target.current.contains(e.target)) setTimeout(() => advanceFrom(index), 0)
+    }
+    document.addEventListener('click', onClick, true)
+    return () => document.removeEventListener('click', onClick, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, index])
 
   // Follow the target as the page lays itself out, scrolls or resizes: the ring on it, the card beside it.
   // The ring glides from one target to the next (at once when the system asks for less motion).
@@ -314,8 +487,8 @@ function Tour({ steps, onEnd }: { steps: readonly TourStep[]; onEnd: (finished: 
         if (width > 0 && height > 0) box = { left, top, width, height }
       }
       const goal = box ?? { left: vw / 2, top: vh / 2, width: 0, height: 0 }
-      const step = (from: number, to: number) => (still.matches || Math.abs(to - from) < 0.5 ? to : from + (to - from) * 0.22)
-      at = at === null ? goal : { left: step(at.left, goal.left), top: step(at.top, goal.top), width: step(at.width, goal.width), height: step(at.height, goal.height) }
+      const ease = (from: number, to: number) => (still.matches || Math.abs(to - from) < 0.5 ? to : from + (to - from) * 0.22)
+      at = at === null ? goal : { left: ease(at.left, goal.left), top: ease(at.top, goal.top), width: ease(at.width, goal.width), height: ease(at.height, goal.height) }
       const s = spot.current
       if (s !== null) {
         s.style.left = `${at.left}px`
@@ -338,13 +511,19 @@ function Tour({ steps, onEnd }: { steps: readonly TourStep[]; onEnd: (finished: 
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  const next = () => (last ? onEnd(true) : setIndex(i => i + 1))
+  // 「帮我点」: press the lit button for them; nothing to press, just go on.
+  const press = () => {
+    const element = target.current
+    if (element instanceof HTMLElement && element.isConnected) element.click()
+    setTimeout(() => advanceFrom(index), 0)
+  }
+  const next = () => (step.click === true && shown ? press() : advanceFrom(index))
   const back = () => setIndex(i => Math.max(0, i - 1))
-  const keys = useRef({ next, back, onEnd })
-  keys.current = { next, back, onEnd }
+  const keys = useRef({ next, back, finish })
+  keys.current = { next, back, finish }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') keys.current.onEnd(false)
+      if (e.key === 'Escape') keys.current.finish(false)
       else if (e.key === 'ArrowRight') keys.current.next()
       else if (e.key === 'ArrowLeft') keys.current.back()
       else return
@@ -355,21 +534,28 @@ function Tour({ steps, onEnd }: { steps: readonly TourStep[]; onEnd: (finished: 
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  const waiting = step.click === true && shown && target.current !== null
+  const cost = step.cost === undefined ? null : COST_LABEL[step.cost]
   return createPortal(
     <div className="tour" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      {/* Takes every click but the ones on the lit part; a step that only shows something covers that too. */}
       <svg className="tour-shade" aria-hidden="true"><path ref={shade} fillRule="evenodd" /></svg>
-      <div ref={spot} className="tour-spot empty" />
+      <div ref={spot} className={`tour-spot empty ${waiting ? 'press' : ''}`} />
       <div ref={card} className={`tour-card ${shown ? 'shown' : ''}`}>
         <div className="tour-meta">
           <span className="tour-count">{index + 1} / {steps.length}</span>
           <span className="tour-dots" aria-hidden="true">{steps.map((_, i) => <i key={i} className={i === index ? 'on' : i < index ? 'past' : ''} />)}</span>
-          <button className="link-button small" onClick={() => onEnd(false)}>跳过教程</button>
+          <button className="link-button small" onClick={() => finish(false)}>跳过教程</button>
         </div>
-        <h3 id="tour-title">{step.title}</h3>
+        <div className="tour-title">
+          <h3 id="tour-title">{step.title}</h3>
+          {cost !== null && <span className={`tour-cost ${step.cost}`} title={cost.title}>{cost.label}</span>}
+        </div>
         <div className="tour-body">{step.body.split('\n').map((line, i) => <p key={i}>{line}</p>)}</div>
+        {waiting && <p className="tour-hint">点亮起来的按钮继续</p>}
         <div className="tour-actions">
           {index > 0 && <button className="small-button" onClick={back}>上一步</button>}
-          <button key={index} className="primary small-button" autoFocus onClick={next}>{last ? step.done ?? '完成' : '下一步'}</button>
+          <button key={index} className="primary small-button" autoFocus onClick={next}>{waiting ? '帮我点' : last ? step.done ?? '完成' : '下一步'}</button>
         </div>
       </div>
     </div>,

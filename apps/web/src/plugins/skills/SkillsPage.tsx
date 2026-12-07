@@ -344,7 +344,7 @@ export function SkillsPage({ client, arg }: PageProps) {
           {tab === 'mine' || !hasHub ? (draft === null && (
             <>
               {hasHub && (
-                <button className="small-button" title="下载脚本包、游戏包和别人写的技能" onClick={() => switchTab('hub')}>
+                <button className="small-button" data-tour="skill-hub-button" title="下载脚本包、游戏包和别人写的技能" onClick={() => switchTab('hub')}>
                   <Icon name="library" />技能库{updates > 0 && <span className="skills-hub-badge" title={`${updates} 个有新版`}>{updates}</span>}
                 </button>
               )}

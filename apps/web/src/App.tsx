@@ -175,7 +175,7 @@ function AgentTabs({ client, agentId, pages, current, onTab }: {
   const nav = (
     <nav className="agent-tabs in-title-bar" role="tablist" aria-label={agent.name}>
       {tabs.map(tab => (
-        <button key={tab.id} role="tab" aria-selected={tab.id === current} className={tab.id === current ? 'active' : ''} onClick={() => onTab(tab.id)}>
+        <button key={tab.id} role="tab" data-tour={`tab-${tab.id}`} aria-selected={tab.id === current} className={tab.id === current ? 'active' : ''} onClick={() => onTab(tab.id)}>
           <Icon name={tab.icon} />{tab.title}
         </button>
       ))}
