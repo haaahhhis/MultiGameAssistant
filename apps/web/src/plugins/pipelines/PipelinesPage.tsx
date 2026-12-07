@@ -161,7 +161,7 @@ export function PipelinesPage({ client, openSettings, arg }: PageProps) {
       <header className="page-header">
         <div className="breadcrumb"><span>编排</span><span className="breadcrumb-divider">/</span><h1>流水线</h1></div>
         <PipelineSwitcher list={list ?? []} current={pipeline} isNew={isNew} now={now} onPick={setSelected} />
-        <div className="page-actions">
+        <div className="page-actions" data-tour="pipeline-actions">
           <button className="small-button" onClick={() => openSettings('schedule')}><Icon name="settings" />定时与自启</button>
           <button className="primary small-button" onClick={create}><Icon name="plus" />新建流水线</button>
         </div>

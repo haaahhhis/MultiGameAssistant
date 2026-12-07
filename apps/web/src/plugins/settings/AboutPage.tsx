@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
 import { Icon } from '../../components/Icons.tsx'
 import { desktop } from '../../desktop.ts'
+import { startTour } from '../../components/Tour.tsx'
 import { PluginUpdateSteps, ReleaseNotes, UpdateActions, usePluginEdition, usePluginUpdates, useUpdates } from '../../components/Updates.tsx'
 
 const REPOSITORY = 'https://github.com/haaahhhis/MultiGameAssistant'
@@ -42,6 +43,15 @@ export function AboutPage({ client }: { client: AdgClient }) {
           <dt>源代码</dt><dd><a href={REPOSITORY} target="_blank" rel="noreferrer">{REPOSITORY.replace('https://', '')}</a></dd>
           <dt>许可证</dt><dd><a href={`${REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noreferrer">GNU AGPL-3.0-only</a></dd>
         </dl>
+      </section>
+
+      <section className="card about-card">
+        <h3>新手教程</h3>
+        <p className="muted">再看一遍各个功能在哪里：助手派发任务、配置模型、安装和生成脚本包、编排运行；游戏页的添加游戏和让 agent 找内容。</p>
+        <div className="key-actions">
+          <button className="small-button primary" onClick={() => startTour('main')}>界面介绍</button>
+          <button className="small-button" onClick={() => startTour('games')}>游戏页介绍</button>
+        </div>
       </section>
 
       {info?.fromSource === true

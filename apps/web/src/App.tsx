@@ -13,6 +13,7 @@ import { HandOffPage } from './plugins/chat/Delegation.tsx'
 import { MAIN, MAIN_AGENT, sessionRoot, agentOf, useHome, useRoles } from './agents.ts'
 import type { PageContribution } from './plugins.ts'
 import { UiSwitch } from './components/UiSwitch.tsx'
+import { TourHost } from './components/Tour.tsx'
 import { Icon, AdgMark } from './components/Icons.tsx'
 import { readRoute, writeRoute, type Route } from './config.ts'
 import { useCredentials, useModelCatalog, usePages, useStore } from './hooks.ts'
@@ -147,6 +148,7 @@ export function App({ client }: { client: AdgClient }) {
       <ApprovalDock client={client} isHere={id => tabAgent !== undefined && agentOfSession(id) === tabAgent} onSelect={openSession} />
       <ScheduleNotices client={client} onOpen={id => setRoute({ kind: 'schedule', ...(id === undefined ? {} : { focus: id }) })} />
       <UiSwitch />
+      <TourHost client={client} pages={pages} onGames={shown.kind === 'page' && shown.id === START_PAGE} />
     </div>
     </RailWide.Provider>
     </RailSlot.Provider>

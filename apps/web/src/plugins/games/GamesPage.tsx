@@ -123,7 +123,7 @@ export function GamesPage({ client, openSession, openPage, arg }: PageProps) {
   const slot = useContext(RailSlot)
   const railList = slot === null ? null : (
     <div className="rail-games" role="tablist" aria-label="游戏">
-      <button role="tab" aria-selected={showOverview} className={`rail-item rail-game rail-overview ${showOverview ? 'active' : ''}`}
+      <button role="tab" data-tour="games-overview" aria-selected={showOverview} className={`rail-item rail-game rail-overview ${showOverview ? 'active' : ''}`}
         title="全部活动：所有游戏的活动排在一条时间线上" onClick={() => select('')}>
         <span className="rail-avatar overview-avatar"><Icon name="timeline" /></span>
         <span className="rail-label">全部活动</span>
@@ -131,7 +131,7 @@ export function GamesPage({ client, openSession, openPage, arg }: PageProps) {
       {games.map(g => {
         const { soon, title } = counts(g)
         return (
-          <button key={g.id} role="tab" aria-selected={current?.id === g.id} className={`rail-item rail-game ${current?.id === g.id ? 'active' : ''}`}
+          <button key={g.id} role="tab" data-tour="game" aria-selected={current?.id === g.id} className={`rail-item rail-game ${current?.id === g.id ? 'active' : ''}`}
             style={{ '--game': colors.get(g.id) } as CSSProperties} title={`${g.name}：${title}`} onClick={() => select(g.id)}>
             <GameAvatar client={client} game={g} />
             <span className="rail-label">{g.name}</span>
@@ -139,7 +139,7 @@ export function GamesPage({ client, openSession, openPage, arg }: PageProps) {
           </button>
         )
       })}
-      <RailItem icon="plus" label="更多游戏" title="选择游戏页上显示哪些游戏，或按名字添加" active={catalogOpen} onClick={() => setCatalogOpen(true)} />
+      <RailItem icon="plus" label="更多游戏" tour="games-add" title="选择游戏页上显示哪些游戏，或按名字添加" active={catalogOpen} onClick={() => setCatalogOpen(true)} />
     </div>
   )
   const heading = current?.name ?? '全部活动'
@@ -147,7 +147,7 @@ export function GamesPage({ client, openSession, openPage, arg }: PageProps) {
   const tab = (g: GameInfo) => {
     const { mine, soon } = counts(g)
     return (
-      <button key={g.id} role="tab" aria-selected={current?.id === g.id} className={`game-tab ${current?.id === g.id ? 'active' : ''}`} style={{ '--game': colors.get(g.id) } as CSSProperties}
+      <button key={g.id} role="tab" data-tour="game" aria-selected={current?.id === g.id} className={`game-tab ${current?.id === g.id ? 'active' : ''}`} style={{ '--game': colors.get(g.id) } as CSSProperties}
         title={`${mine.length} 个进行中${g.refreshed === undefined ? '' : ` · ${relativeTime(g.refreshed.at, now)}刷新`}${g.followed === true ? ' · 关注的游戏' : ''}`} onClick={() => select(g.id)}>
         <span className="game-dot" />{g.name}
         {soon > 0 && <span className="game-tab-badge" title={`${soon} 个快结束还没做完`}>{soon}</span>}
@@ -162,10 +162,10 @@ export function GamesPage({ client, openSession, openPage, arg }: PageProps) {
       <header className="page-header games-header">
         <div className="breadcrumb"><h1>{slot === null ? '游戏' : heading}</h1></div>
         {slot === null ? <nav className="game-tabs" role="tablist" aria-label="游戏">
-          <button role="tab" aria-selected={showOverview} className={`game-tab ${showOverview ? 'active' : ''}`} onClick={() => select('')}><Icon name="timeline" />全部活动</button>
+          <button role="tab" data-tour="games-overview" aria-selected={showOverview} className={`game-tab ${showOverview ? 'active' : ''}`} onClick={() => select('')}><Icon name="timeline" />全部活动</button>
           <span className="game-tabs-divider" />
           {games.map(tab)}
-          <button className={`game-tab add ${catalogOpen ? 'active' : ''}`} aria-haspopup="dialog" title="选择游戏页上显示哪些游戏，或按名字添加" onClick={() => setCatalogOpen(true)}><Icon name="plus" />更多游戏</button>
+          <button data-tour="games-add" className={`game-tab add ${catalogOpen ? 'active' : ''}`} aria-haspopup="dialog" title="选择游戏页上显示哪些游戏，或按名字添加" onClick={() => setCatalogOpen(true)}><Icon name="plus" />更多游戏</button>
         </nav> : <span className="spacer" />}
         <div className="page-actions">
           <button className="small-button" disabled={busy !== null || games.length === 0} onClick={() => void refresh()}><Icon name="refresh" />{busy === 'refresh:' ? '刷新中…' : '刷新全部'}</button>

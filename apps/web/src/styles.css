@@ -2227,3 +2227,26 @@ button.link-button.memory-forget { color: var(--error); }
 .skill-update-hint { color: var(--ok); }
 .hub-changes { color: var(--ok); }
 .hub-incompatible { color: var(--warn); }
+
+/* The beginner's tour (components/Tour.tsx): a ring on one part of the window, the rest dimmed, a card beside it. Under the title bar, so the window's own buttons still work. */
+.tour { position: fixed; inset: 0; z-index: 1500; }
+.tour-shade { position: absolute; inset: 0; width: 100%; height: 100%; fill: rgb(16 16 20 / .5); }
+:root[data-theme="dark"] .tour-shade { fill: rgb(0 0 0 / .62); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tour-shade { fill: rgb(0 0 0 / .62); } }
+.tour-spot { position: fixed; border-radius: 10px; box-shadow: 0 0 0 2px var(--accent); pointer-events: none; }
+.tour-spot.empty { box-shadow: none; }
+.tour-card { position: fixed; display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 24px)); padding: 14px 16px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--shadow-pop); visibility: hidden; opacity: 0; transition: opacity .16s var(--ease), left .28s var(--ease), top .28s var(--ease); }
+.tour-card.shown { visibility: visible; opacity: 1; }
+.tour-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.tour-count { font-variant-numeric: tabular-nums; }
+.tour-dots { display: flex; gap: 4px; flex: 1; }
+.tour-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); }
+.tour-dots i.past { background: var(--accent-line); }
+.tour-dots i.on { width: 14px; border-radius: 3px; background: var(--accent); }
+.tour-meta .link-button { color: var(--muted); }
+.tour-card h3 { margin: 0; font-size: 15px; }
+.tour-body { display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.tour-body p { margin: 0; }
+.tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.tour-actions button { min-width: 72px; }
+@media (prefers-reduced-motion: reduce) { .tour-card { transition: none; } }

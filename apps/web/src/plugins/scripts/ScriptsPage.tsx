@@ -39,7 +39,7 @@ export function ScriptsPage({ client, openSession, arg }: PageProps) {
     <section className="main scripts-page">
       <header className="page-header">
         <div className="breadcrumb"><span>脚本</span><span className="breadcrumb-divider">/</span><h1>脚本库</h1></div>
-        <div className="page-actions">
+        <div className="page-actions" data-tour="script-install">
           <button className="small-button" onClick={() => setPanel({ kind: 'import' })}><Icon name="paperclip" />导入本地项目</button>
           <button className="small-button" onClick={() => setPanel({ kind: 'mirror' })}><Icon name="plus" />从 Mirror酱 安装</button>
           <button className="primary small-button" onClick={() => setPanel({ kind: 'install' })}><Icon name="plus" />从 GitHub 安装</button>
@@ -47,7 +47,7 @@ export function ScriptsPage({ client, openSession, arg }: PageProps) {
       </header>
 
       <div className="scripts-body">
-        <aside className="scripts-list" aria-label="脚本列表">
+        <aside className="scripts-list" aria-label="脚本列表" data-tour="script-list">
           {error !== null && <div className="notice error left"><Icon name="alert" /><span>{error}</span></div>}
           {data === null && error === null && <div className="muted small pad">加载中…</div>}
 

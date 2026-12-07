@@ -67,7 +67,7 @@ export function NavRail({ client, pages, current, onAgent, onPage, onSchedule, o
   )
   return (
     <nav className={`rail${wide ? ' wide' : ''}`} aria-label="功能区">
-      <div className="rail-top">
+      <div className="rail-top" data-tour="home">
         {main !== undefined && (swap === undefined ? agentItem(main) : (
           <HomeSwitch state={main} page={swap} wide={wide} reply={reply(main)}
             showingPage={topPage?.id === swap.id} active={onMain || topPage?.id === swap.id}
@@ -89,7 +89,7 @@ export function NavRail({ client, pages, current, onAgent, onPage, onSchedule, o
         )}
         {(main === undefined ? top : restTop).map(pageItem)}
         {capabilities.has('pipelines') && (
-          <RailItem icon="clock" label="定时" title="所有 agent 的定时任务、提醒和按时运行的流水线：在这里新建和修改" active={current.kind === 'schedule'} onClick={onSchedule} />
+          <RailItem icon="clock" label="定时" tour="schedule" title="所有 agent 的定时任务、提醒和按时运行的流水线：在这里新建和修改" active={current.kind === 'schedule'} onClick={onSchedule} />
         )}
         <RailItem icon="settings" label="设置" active={current.kind === 'settings'} onClick={onSettings} />
         {/* Only while the connection is not there: connected needs no mark. */}
@@ -230,7 +230,7 @@ function HomeSwitch({ state, page, wide, reply, showingPage, active, onClick }: 
   )
 }
 
-export function RailItem({ icon, label, title = label, active, onClick, disabled = false, dot = false }: {
+export function RailItem({ icon, label, title = label, active, onClick, disabled = false, dot = false, tour }: {
   icon: IconName
   label: string
   title?: string
@@ -239,9 +239,11 @@ export function RailItem({ icon, label, title = label, active, onClick, disabled
   disabled?: boolean
   /** Something new there. */
   dot?: boolean
+  /** What the beginner's tour finds it by (Tour.tsx). */
+  tour?: string
 }) {
   return (
-    <button className={`rail-item ${active ? 'active' : ''} ${dot ? 'rail-new' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick} title={title} disabled={disabled}>
+    <button className={`rail-item ${active ? 'active' : ''} ${dot ? 'rail-new' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick} title={title} disabled={disabled} data-tour={tour}>
       <Icon name={icon} />
       <span className="rail-label">{label}</span>
       {dot && <span className="rail-unread" role="img" aria-label="有新版本" />}

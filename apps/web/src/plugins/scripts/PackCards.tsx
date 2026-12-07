@@ -80,7 +80,7 @@ export function PackCard({ client, script, openSession }: { client: AdgClient; s
   const previous = versions[0]
   const due = script.optimize?.due
   return (
-    <section className="card">
+    <section className="card" data-tour="pack-card">
       <div className="card-head">
         <div>
           <h3>脚本包</h3>

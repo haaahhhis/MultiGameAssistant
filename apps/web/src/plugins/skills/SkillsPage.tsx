@@ -340,7 +340,7 @@ export function SkillsPage({ client, arg }: PageProps) {
           )}
           <h1>{tab === 'hub' && hasHub ? '技能库' : draft === null ? '技能' : draft.original === undefined ? '新建技能' : `编辑 ${draft.original}`}</h1>
         </div>
-        <div className="page-actions">
+        <div className="page-actions" data-tour="skill-actions">
           {tab === 'mine' || !hasHub ? (draft === null && (
             <>
               {hasHub && (
@@ -365,7 +365,7 @@ export function SkillsPage({ client, arg }: PageProps) {
       </header>
       {tab === 'hub' && hasHub ? (
       <div className="scripts-body">
-        <aside className="scripts-list" aria-label="技能库目录">
+        <aside className="scripts-list" aria-label="技能库目录" data-tour="skill-hub">
           <div className="skills-tools">
             <div className="skills-search">
               <Icon name="search" />
