@@ -11,7 +11,7 @@
  * Pure apart from the injected runner, chat and agent ports; tests drive it
  * with fake scripts.
  */
-import { expandSlash, isMarker, taskMessage, type SlashSkill, type Pipeline, type PipelineNode, type PipelineRun, type PipelineTrigger, type NodeRun, type RunInfo } from '@adg/protocol'
+import { expandSlash, isMarker, MAX_PIPELINE_NESTING, taskMessage, weekdayAllows, weekdaysText, type SlashSkill, type Pipeline, type PipelineNode, type PipelineRun, type PipelineTrigger, type NodeRun, type RunInfo } from '@adg/protocol'
 import type { RoleSpec } from '@adg/gateway'
 import type { Conversations } from '@adg/notify'
 import { BusyError, type Runner } from '@adg/runner'
@@ -45,6 +45,16 @@ export interface EngineDeps {
 interface Active {
   /** Passed over because the run started from a later node. */
   readonly passed: ReadonlySet<string>
+  /** Skipped because an edge into it does not run it on this day of the week: what follows goes on as if it had succeeded. */
+  readonly offDay: Set<string>
+  /** The day of the week the edges' weekday rules go by: when the outermost run started (0 = Sunday). */
+  readonly day: number
+  /** The pipelines that called this one, outermost first (empty: not called by a pipeline). */
+  readonly stack: readonly string[]
+  /** The run and 子流水线 node that called this one. */
+  readonly parent?: { readonly active: Active; readonly nodeId: string }
+  /** Runs this one called (for closing their games at the end). */
+  readonly children: Active[]
   run: PipelineRun
   pipeline: Pipeline
   controller: AbortController
@@ -145,6 +155,16 @@ export class Engine {
    * @throws Error when the check finds errors or the pipeline is already running.
    */
   start(pipeline: Pipeline, trigger: PipelineTrigger, options: { from?: string | undefined } = {}): PipelineRun {
+    return structuredClone(this.#launch(pipeline, trigger, options).run)
+  }
+
+  /** Start a run; `parent`: the 子流水线 node that calls it. */
+  #launch(pipeline: Pipeline, trigger: PipelineTrigger, options: { from?: string | undefined }, parent?: { active: Active; nodeId: string }): Active {
+    // However the pipelines were changed since they were checked, a run never calls one it is already inside of.
+    const stack = parent === undefined ? [] : [...parent.active.stack, parent.active.pipeline.id]
+    const named = (id: string) => `「${this.#deps.library.pipeline?.(id)?.name ?? id}」`
+    if (stack.includes(pipeline.id)) throw new Error(`会循环调用，没有运行：${[...stack, pipeline.id].map(named).join(' → ')}`)
+    if (stack.length > MAX_PIPELINE_NESTING) throw new Error(`流水线套得太深（最多 ${MAX_PIPELINE_NESTING} 层），没有运行：${[...stack, pipeline.id].map(named).join(' → ')}`)
     const check = checkPipeline(pipeline, this.#deps.library)
     const firstError = check.issues.find(i => i.level === 'error')
     if (firstError !== undefined) throw new Error(`流水线有问题，没有运行：${firstError.message}`)
@@ -175,12 +195,17 @@ export class Engine {
     }
     let resolve!: (run: PipelineRun) => void
     const finished = new Promise<PipelineRun>(r => { resolve = r })
-    const active: Active = { run, pipeline, passed, controller: new AbortController(), executing: new Set(), gates: new Map(), usedEmulator: false, pumping: false, again: false, retryWaiting: false, finished, resolve }
+    const active: Active = {
+      run, pipeline, passed, offDay: new Set(), day: parent?.active.day ?? new Date(now).getDay(), stack, children: [],
+      ...(parent === undefined ? {} : { parent }),
+      controller: new AbortController(), executing: new Set(), gates: new Map(), usedEmulator: false, pumping: false, again: false, retryWaiting: false, finished, resolve,
+    }
+    parent?.active.children.push(active)
     this.#active.set(run.id, active)
     this.#deps.log.info(`pipeline ${pipeline.id} started (${trigger.kind}) as ${run.id}`)
     this.#emit(active)
     this.#pump(active)
-    return structuredClone(run)
+    return active
   }
 
   /** Settles when the run ends. */
@@ -242,10 +267,20 @@ export class Engine {
       if (node.kind === 'end' && pipeline.nodes.some(n => n.id !== node.id && !final(run.nodes[n.id]!.state))) continue
       if (incoming.some(e => !final(run.nodes[e.from]!.state))) continue
       if (node.waitForAll === true && waitsFor(pipeline, node.id).some(id => !final(run.nodes[id]!.state))) continue
-      const blocked = node.kind === 'end' ? undefined : incoming.find(e => !active.passed.has(e.from) && !satisfied(e.when, run.nodes[e.from]!.state))
+      // A node skipped for the day counts as having gone well: what follows on success (or either way) goes on, a rescue on failure does not.
+      const blocked = node.kind === 'end' ? undefined : incoming.find(e => !active.passed.has(e.from)
+        && (active.offDay.has(e.from) ? e.when === 'failure' : !satisfied(e.when, run.nodes[e.from]!.state)))
       if (blocked !== undefined) {
         const from = pipeline.nodes.find(n => n.id === blocked.from)!
-        this.#set(active, node.id, { state: 'skipped', detail: `「${nodeLabel(from, this.#deps.library)}」${STATE_WORD[run.nodes[blocked.from]!.state]}，按连线条件跳过` })
+        const why = active.offDay.has(blocked.from) ? '今天没有运行' : STATE_WORD[run.nodes[blocked.from]!.state]
+        this.#set(active, node.id, { state: 'skipped', detail: `「${nodeLabel(from, this.#deps.library)}」${why}，按连线条件跳过` })
+        active.again = true
+        continue
+      }
+      const offDay = node.kind === 'end' ? undefined : incoming.find(e => !weekdayAllows(e.weekdays, active.day))
+      if (offDay !== undefined) {
+        active.offDay.add(node.id)
+        this.#set(active, node.id, { state: 'skipped', detail: `今天周${DAY_NAME[active.day]}，按连线设置（${weekdaysText(offDay.weekdays!)}）不运行，后面的照常` })
         active.again = true
         continue
       }
@@ -270,6 +305,11 @@ export class Engine {
         this.#set(active, node.id, { state: 'waiting', detail: `等待资源：${busy.resource}` })
         return
       }
+    }
+    // The pipeline it calls is running already (on its own, or for another step): its turn comes when that run ends.
+    if (node.kind === 'pipeline' && this.isRunning(node.pipelineId)) {
+      this.#set(active, node.id, { state: 'waiting', detail: `等「${this.#deps.library.pipeline?.(node.pipelineId)?.name ?? node.pipelineId}」正在进行的那次运行结束` })
+      return
     }
     this.#set(active, node.id, { state: 'running', attempts: state.attempts + 1, ...(state.startedAt === undefined ? { startedAt: this.#now() } : {}), detail: '' })
     let outcome: Outcome
@@ -353,6 +393,31 @@ export class Engine {
         const reached = sink === undefined ? [] : await sink.send({ id: `pipeline:${active.run.id}:${node.id}`, scope: 'pipeline', title: active.pipeline.name, text, severity: 'info' })
         return { ok: true, detail: reached.length > 0 ? `已发送（${reached.join('、')}）` : '没有可用的消息渠道，未发送' }
       }
+      case 'pipeline': {
+        const callee = this.#deps.library.pipeline?.(node.pipelineId)
+        if (callee === undefined) return { ok: false, detail: `没有流水线 ${node.pipelineId}（可能已经删除）`, noRetry: true }
+        let child: Active
+        try {
+          child = this.#launch(callee, { kind: 'pipeline', detail: active.pipeline.name }, {}, { active, nodeId: node.id })
+        } catch (error) {
+          return { ok: false, detail: message(error), noRetry: true }
+        }
+        this.#set(active, node.id, { pipelineRunId: child.run.id })
+        // Stopping this run stops the one it called.
+        const onAbort = () => this.#cancel(child, `「${active.pipeline.name}」${active.cancelReason ?? '已取消'}`)
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (signal.aborted) onAbort()
+        let ended: PipelineRun
+        try {
+          ended = await child.finished
+        } finally {
+          signal.removeEventListener('abort', onAbort)
+        }
+        if (ended.state === 'succeeded') return { ok: true, detail: `「${callee.name}」完成：${ended.outcome ?? ''}` }
+        // Called off on its own page (or by an agent): not run again behind their back.
+        if (ended.state === 'cancelled') return { ok: false, detail: `「${callee.name}」被取消：${ended.outcome ?? ''}`, noRetry: true }
+        return { ok: false, detail: `「${callee.name}」有失败：${ended.outcome ?? ''}` }
+      }
       case 'start':
         return { ok: true }
       case 'end': {
@@ -398,7 +463,8 @@ export class Engine {
   #addRun(active: Active, nodeId: string, run: RunInfo): void {
     const state = active.run.nodes[nodeId]!
     if (!state.runIds.includes(run.id)) this.#set(active, nodeId, { runIds: [...state.runIds, run.id] })
-    if (run.resources.some(r => r.startsWith('adb:'))) active.usedEmulator = true
+    // The pipeline that called this one closes the emulator, if anyone does.
+    if (run.resources.some(r => r.startsWith('adb:'))) for (let a: Active | undefined = active; a !== undefined; a = a.parent?.active) a.usedEmulator = true
   }
 
   #cancel(active: Active, reason: string, kind: 'user' | 'failure' = 'user'): void {
@@ -423,7 +489,7 @@ export class Engine {
   }
 
   #taskResults(active: Active): string[] {
-    return active.pipeline.nodes.filter(node => node.kind === 'script-task' && !active.passed.has(node.id)).map(node => {
+    return active.pipeline.nodes.filter(node => (node.kind === 'script-task' || node.kind === 'pipeline') && !active.passed.has(node.id)).map(node => {
       const result = active.run.nodes[node.id]!
       const attempts = result.runIds.length > 1 ? `（共 ${result.runIds.length} 次运行）` : ''
       return `${nodeLabel(node, this.#deps.library)}：${STATE_WORD[result.state]}${attempts}`
@@ -435,8 +501,10 @@ export class Engine {
     if (run.state !== 'running' || active.finishing === true) return
     active.finishing = true
     // Called off: still stopping while it closes what the run opened, and saying so.
-    const closeGames = pipeline.closeGameAfter
-    const closeEmulator = pipeline.stopEmulatorAfter && active.usedEmulator
+    // Called by another pipeline: that one's settings say what is closed when it ends.
+    const nested = active.parent !== undefined
+    const closeGames = !nested && pipeline.closeGameAfter
+    const closeEmulator = !nested && pipeline.stopEmulatorAfter && active.usedEmulator
     if (active.cancelKind === 'user') {
       if (closeGames) {
         run.stopping = '正在关闭游戏…'
@@ -478,9 +546,14 @@ export class Engine {
     }
     const snapshot = structuredClone(run)
     active.resolve(snapshot)
-    for (const listener of this.#ended) {
-      try { listener(snapshot) } catch { /* the listener's problem */ }
+    // A called run is a step of the one that called it: no "after" chain, no sleep or shutdown of its own.
+    if (!nested) {
+      for (const listener of this.#ended) {
+        try { listener(snapshot) } catch { /* the listener's problem */ }
+      }
     }
+    // A 子流水线 step elsewhere may have been waiting for this pipeline to finish.
+    this.#pumpAll()
   }
 
   /** Close the games the run's script tasks played, where they played them (not in an emulator about to be shut down). */
@@ -488,9 +561,11 @@ export class Engine {
     const { runner } = this.#deps
     if (runner.get === undefined || runner.closeGame === undefined) return
     const games = new Map<string, { scriptId: string; where: 'emulator' | 'pc' }>()
-    for (const node of active.pipeline.nodes) {
+    // Its own tasks' games and those of the pipelines it called.
+    const runs = (a: Active): Active[] => [a, ...a.children.flatMap(runs)]
+    for (const { pipeline, run } of runs(active)) for (const node of pipeline.nodes) {
       if (node.kind !== 'script-task') continue
-      for (const runId of active.run.nodes[node.id]!.runIds) {
+      for (const runId of run.nodes[node.id]!.runIds) {
         let resources: readonly string[]
         try { resources = runner.get(runId).resources } catch { continue }
         const where = resources.some(r => r.startsWith('adb:')) ? 'emulator' : resources.includes('desktop') ? 'pc' : undefined
@@ -520,6 +595,14 @@ export class Engine {
   #emit(active: Active): void {
     if (active.cancelKind === 'user' && active.finishing !== true && active.run.state === 'running') active.run.stopping = this.#stoppingText(active)
     this.#deps.onRun(structuredClone(active.run))
+    // The step that called it shows how far it has got.
+    const { parent, run, pipeline } = active
+    if (parent !== undefined && run.state === 'running' && parent.active.run.nodes[parent.nodeId]?.state === 'running') {
+      const steps = pipeline.nodes.filter(n => !isMarker(n) && !active.passed.has(n.id))
+      const done = steps.filter(n => final(run.nodes[n.id]!.state)).length
+      const going = steps.filter(n => run.nodes[n.id]!.state === 'running').map(n => nodeLabel(n, this.#deps.library))
+      this.#set(parent.active, parent.nodeId, { detail: `「${pipeline.name}」${done}/${steps.length} 步完成${going.length === 0 ? '' : `，正在运行：${going.join('、')}`}` })
+    }
   }
 }
 
@@ -535,7 +618,8 @@ export function repairedNode(node: NodeRun, repair: RunInfo): NodeRun {
   }
 }
 
-const TRIGGER: Readonly<Record<PipelineTrigger['kind'], string>> = { manual: '手动', schedule: '定时', autostart: '开机后', agent: 'agent ', after: '接续' }
+const TRIGGER: Readonly<Record<PipelineTrigger['kind'], string>> = { manual: '手动', schedule: '定时', autostart: '开机后', agent: 'agent ', after: '接续', pipeline: '被别的流水线调用' }
+const DAY_NAME = ['日', '一', '二', '三', '四', '五', '六']
 const STATE_WORD: Readonly<Record<NodeRun['state'], string>> = {
   pending: '还没运行', waiting: '在等待', running: '在运行', succeeded: '成功了', failed: '失败了', skipped: '被跳过', cancelled: '被取消',
 }

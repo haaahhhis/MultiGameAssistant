@@ -5,12 +5,35 @@
  * take turns because they need the same resource, and a rough duration.
  */
 import { renderTask, TaskInputError, type ScriptManifest } from '@adg/pack-schema'
-import { isMarker, type Pipeline, type PipelineCheck, type PipelineIssue, type PipelineNode, type ScriptInfo } from '@adg/protocol'
+import { isMarker, MAX_PIPELINE_NESTING, type Pipeline, type PipelineCheck, type PipelineIssue, type PipelineNode, type ScriptInfo } from '@adg/protocol'
 import { parseDuration } from '@adg/runner'
 
 export interface CheckLibrary {
   get(id: string): ScriptInfo
   packOf(id: string): { manifest: ScriptManifest } | undefined
+  /** Saved pipelines, for 子流水线 nodes (absent: none can be called). */
+  pipeline?(id: string): Pipeline | undefined
+}
+
+/**
+ * Where calling `calleeId` from `root` goes round in a loop, or deeper than
+ * `MAX_PIPELINE_NESTING`: the chain of pipeline ids that shows it (ending in
+ * the one met again, or the one too deep); undefined when it ends.
+ */
+export function callLoop(root: Pick<Pipeline, 'id'>, calleeId: string, library: Pick<CheckLibrary, 'pipeline'>): { chain: string[]; tooDeep: boolean } | undefined {
+  const walk = (id: string, path: string[]): { chain: string[]; tooDeep: boolean } | undefined => {
+    if (path.includes(id)) return { chain: [...path, id], tooDeep: false }
+    if (path.length > MAX_PIPELINE_NESTING) return { chain: [...path, id], tooDeep: true }
+    const called = library.pipeline?.(id)
+    if (called === undefined) return undefined
+    for (const node of called.nodes) {
+      if (node.kind !== 'pipeline') continue
+      const found = walk(node.pipelineId, [...path, id])
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return walk(calleeId, [root.id])
 }
 
 /** Node → its upstream / downstream neighbours. */
@@ -67,6 +90,7 @@ export function nodeLabel(node: PipelineNode, library?: CheckLibrary): string {
       return `${node.scriptId} · ${node.taskId}`
     }
   }
+  if (node.kind === 'pipeline') return `流水线「${library?.pipeline?.(node.pipelineId)?.name ?? node.pipelineId}」`
   return { agent: 'agent 步骤', wait: '控制节点', notify: '发消息', gate: '人工确认', start: '开始', end: '结束' }[node.kind]
 }
 
@@ -79,8 +103,15 @@ function packOf(library: CheckLibrary, scriptId: string): ReturnType<CheckLibrar
   }
 }
 
-/** Resources a script task holds, as lock-like keys (an emulator task counts as `adb`). */
-function resourcesOf(node: PipelineNode, library: CheckLibrary): string[] {
+/**
+ * Resources a script task holds, as lock-like keys (an emulator task counts as `adb`);
+ * a 子流水线 node, those of every task in the pipeline it calls.
+ */
+function resourcesOf(node: PipelineNode, library: CheckLibrary, depth = 0): string[] {
+  if (node.kind === 'pipeline') {
+    const called = depth < MAX_PIPELINE_NESTING ? library.pipeline?.(node.pipelineId) : undefined
+    return called === undefined ? [] : [...new Set(called.nodes.flatMap(n => resourcesOf(n, library, depth + 1)))]
+  }
   if (node.kind !== 'script-task') return []
   const task = packOf(library, node.scriptId)?.manifest.tasks.find(t => t.id === node.taskId)
   if (task === undefined) return []
@@ -96,8 +127,9 @@ function resourcesOf(node: PipelineNode, library: CheckLibrary): string[] {
 const RESOURCE: Readonly<Record<string, string>> = { desktop: '桌面鼠标键盘', adb: '同一台模拟器' }
 const describe = (key: string) => RESOURCE[key] ?? (key.startsWith('account:') ? `游戏账号 ${key.slice(8)}` : key.startsWith('script:') ? '同一个脚本' : key)
 
-function minutesOf(node: PipelineNode, library: CheckLibrary): number | undefined {
+function minutesOf(node: PipelineNode, library: CheckLibrary, called: ReadonlyMap<string, PipelineCheck>): number | undefined {
   if (node.kind === 'wait') return node.minutes
+  if (node.kind === 'pipeline') return called.get(node.id)?.estimateMinutes
   if (node.kind !== 'script-task') return 0
   const task = packOf(library, node.scriptId)?.manifest.tasks.find(t => t.id === node.taskId)
   const ms = parseDuration(task?.expectedDuration)
@@ -125,6 +157,9 @@ export function checkPipeline(pipeline: Pipeline, library: CheckLibrary): Pipeli
     const to = pipeline.nodes.find(n => n.id === edge.to)
     if (to?.kind === 'start') issues.push({ level: 'error', nodeId: to.id, message: '「开始」前面不能再连别的节点' })
     if (from?.kind === 'end') issues.push({ level: 'error', nodeId: from.id, message: '「结束」后面不能再连别的节点' })
+    if (edge.weekdays?.mode === 'skip' && new Set(edge.weekdays.days).size === 7 && to !== undefined && to.kind !== 'end') {
+      issues.push({ level: 'warning', nodeId: to.id, message: '连到它的线设成了每天都跳过，它永远不会运行' })
+    }
   }
   const order = issues.some(i => i.level === 'error') ? undefined : topoOrder(pipeline)
   if (order === undefined && !issues.some(i => i.level === 'error')) issues.push({ level: 'error', message: '连线成环了：节点之间不能互相等待' })
@@ -149,6 +184,28 @@ export function checkPipeline(pipeline: Pipeline, library: CheckLibrary): Pipeli
     }
   }
 
+  // 子流水线: one that exists, is not this one, does not call back to it (or loop by itself), and is not nested too deep.
+  const called = new Map<string, PipelineCheck>()
+  for (const node of pipeline.nodes) {
+    if (node.kind !== 'pipeline') continue
+    if (node.pipelineId === pipeline.id) { issues.push({ level: 'error', nodeId: node.id, message: '流水线不能调用自己' }); continue }
+    const callee = library.pipeline?.(node.pipelineId)
+    if (callee === undefined) { issues.push({ level: 'error', nodeId: node.id, message: `没有流水线 ${node.pipelineId}（可能已经删除）` }); continue }
+    const loop = callLoop(pipeline, node.pipelineId, library)
+    if (loop !== undefined) {
+      const names = loop.chain.map(id => `「${id === pipeline.id ? pipeline.name : library.pipeline?.(id)?.name ?? id}」`).join(' → ')
+      issues.push({ level: 'error', nodeId: node.id, message: loop.tooDeep
+        ? `流水线套得太深（最多 ${MAX_PIPELINE_NESTING} 层）：${names}`
+        : `会循环调用，永远跑不完：${names}` })
+      continue
+    }
+    // No loop below it: checking it in turn ends.
+    const sub = checkPipeline(callee, library)
+    called.set(node.id, sub)
+    const problem = sub.issues.find(i => i.level === 'error')
+    if (problem !== undefined) issues.push({ level: 'error', nodeId: node.id, message: `「${callee.name}」有问题，运行不了：${problem.message}` })
+  }
+
   const serialized: PipelineCheck['serialized'] = []
   let estimateMinutes: number | undefined
   if (order !== undefined) {
@@ -169,7 +226,7 @@ export function checkPipeline(pipeline: Pipeline, library: CheckLibrary): Pipeli
     }
 
     // Longest path, and no shorter than the total of tasks sharing one resource.
-    const minutes = new Map(pipeline.nodes.map(n => [n.id, minutesOf(n, library)]))
+    const minutes = new Map(pipeline.nodes.map(n => [n.id, minutesOf(n, library, called)]))
     if ([...minutes.values()].every(m => m !== undefined)) {
       const { up } = graph(pipeline)
       const finish = new Map<string, number>()

@@ -50,14 +50,14 @@ const brief = (run: PipelineRun, pipelines: Pipelines) => {
   return {
     run_id: run.id, pipeline: run.pipelineName, state: run.state, outcome: run.outcome, trigger: run.trigger.kind,
     started: new Date(run.startedAt).toISOString(),
-    nodes: Object.entries(run.nodes).map(([id, n]) => ({ id, title: pipeline?.nodes.find(x => x.id === id)?.title, state: n.state, detail: n.detail, runs: n.runIds })),
+    nodes: Object.entries(run.nodes).map(([id, n]) => ({ id, title: pipeline?.nodes.find(x => x.id === id)?.title, state: n.state, detail: n.detail, runs: n.runIds, ...(n.pipelineRunId === undefined ? {} : { pipeline_run: n.pipelineRunId }) })),
   }
 }
 
 const DRAFT_HELP = `先按 pipeline-planning 技能：调用 system_info 看电脑带不带得动，默认一次只跑一个游戏（串行），串行的连线用 always，这样一个游戏失败不影响后面的。
 流水线是一个 DAG：nodes 是步骤，edges 是先后关系（from 完成后才运行 to；同一个节点的多个下游并行）。
-节点 kind（「开始」「结束」不用写，系统会加；从 pipeline_get 照抄时带着 start、end 和它们的连线也可以）：script-task（填 script_id、task_id、params，script_tasks 可查任务和参数；脚本存了多份配置时可以填 profile 选一份，script_profiles 可查，不填用脚本当前那份）、agent（填 prompt）、wait（填 minutes，或 until 写 HH:MM）、notify（填 text，发飞书）、gate（填 text，等用户确认）。
-连线 when：success（默认）/ failure / always。失败处理：节点或整条流水线的 retries（重试次数）和 then（continue 继续其他分支 / stop 停止流水线），默认不重试、继续。
+节点 kind（「开始」「结束」不用写，系统会加；从 pipeline_get 照抄时带着 start、end 和它们的连线也可以）：script-task（填 script_id、task_id、params，script_tasks 可查任务和参数；脚本存了多份配置时可以填 profile 选一份，script_profiles 可查，不填用脚本当前那份）、agent（填 prompt）、wait（填 minutes，或 until 写 HH:MM）、notify（填 text，发飞书）、gate（填 text，等用户确认）、pipeline（填 pipeline_id，把另一条已保存的流水线当成一步来跑，它成功这一步才算成功；不能调用自己，也不能调用会再调用回来的流水线，最多套 5 层）。
+连线 when：success（默认）/ failure / always。连线还可以按星期限制下一步：only_days（只在这几天运行）或 skip_days（这几天跳过），0 周日 … 6 周六，按这次运行开始那天算；不运行的那天节点记为跳过，它后面的照常往下走（只在它失败时才走的连线不走）。失败处理：节点或整条流水线的 retries（重试次数）和 then（continue 继续其他分支 / stop 停止流水线），默认不重试、继续。
 需要同一资源（桌面鼠标键盘、同一台模拟器、同一账号）的并行节点会自动排队，不用自己串起来；只在有真正的先后依赖时才连线。
 例：MAA（模拟器）和三月七（桌面）并行，都完成后发飞书——nodes：maa（script-task，script_id maa，task_id daily）、m7（script-task，script_id march7th，task_id main）、done（notify，text「日常都跑完了」）；edges：maa→done（always）、m7→done（always）。`
 
@@ -73,7 +73,7 @@ const DRAFT_SCHEMA: Record<string, JsonSchemaNode> = {
       type: 'object',
       properties: {
         id: { type: 'string', description: '节点 id（字母数字）。' },
-        kind: { type: 'string', enum: ['script-task', 'agent', 'wait', 'notify', 'gate', 'start', 'end'] },
+        kind: { type: 'string', enum: ['script-task', 'agent', 'wait', 'notify', 'gate', 'pipeline', 'start', 'end'] },
         title: { type: 'string', description: '名称（可选）。' },
         script_id: { type: 'string', description: 'script-task：脚本 id。' },
         task_id: { type: 'string', description: 'script-task：任务 id。' },
@@ -83,6 +83,7 @@ const DRAFT_SCHEMA: Record<string, JsonSchemaNode> = {
         minutes: { type: 'integer', description: 'wait：等几分钟。' },
         until: { type: 'string', description: 'wait：等到 HH:MM。' },
         text: { type: 'string', description: 'notify / gate：文字。' },
+        pipeline_id: { type: 'string', description: 'pipeline：要调用的流水线 id（pipeline_list 可查），不能是自己。' },
         retries: { type: 'integer', description: '失败后重试几次（可选）。' },
         then: { type: 'string', enum: ['continue', 'stop'], description: '仍失败时（可选）。' },
         wait_for_all: { type: 'boolean', description: '等前面（不在它之后）的节点全部结束再开始，不只看连进来的线；用来让并行的几条分支汇合（可选）。' },
@@ -96,7 +97,11 @@ const DRAFT_SCHEMA: Record<string, JsonSchemaNode> = {
     description: '先后关系。',
     items: {
       type: 'object',
-      properties: { from: { type: 'string' }, to: { type: 'string' }, when: { type: 'string', enum: ['success', 'failure', 'always'] } },
+      properties: {
+        from: { type: 'string' }, to: { type: 'string' }, when: { type: 'string', enum: ['success', 'failure', 'always'] },
+        only_days: { type: 'array', items: { type: 'integer' }, description: '只在这几天运行 to（0 周日 … 6 周六，可选）。' },
+        skip_days: { type: 'array', items: { type: 'integer' }, description: '这几天跳过 to（0 周日 … 6 周六，可选；和 only_days 二选一）。' },
+      },
       required: ['from', 'to'],
       additionalProperties: false,
     },
@@ -114,7 +119,7 @@ const DraftArgs = z.object({
   description: z.string().nullish(),
   nodes: z.array(z.object({
     id: z.string(),
-    kind: z.enum(['script-task', 'agent', 'wait', 'notify', 'gate', 'start', 'end']),
+    kind: z.enum(['script-task', 'agent', 'wait', 'notify', 'gate', 'pipeline', 'start', 'end']),
     title: z.string().nullish(),
     script_id: z.string().nullish(),
     task_id: z.string().nullish(),
@@ -124,11 +129,16 @@ const DraftArgs = z.object({
     minutes: z.number().int().nullish(),
     until: z.string().nullish(),
     text: z.string().nullish(),
+    pipeline_id: z.string().nullish(),
     retries: z.number().int().nullish(),
     then: z.enum(['continue', 'stop']).nullish(),
     wait_for_all: z.boolean().nullish(),
   })).max(60),
-  edges: z.array(z.object({ from: z.string(), to: z.string(), when: z.enum(['success', 'failure', 'always']).nullish() })).max(200).nullish(),
+  edges: z.array(z.object({
+    from: z.string(), to: z.string(), when: z.enum(['success', 'failure', 'always']).nullish(),
+    only_days: z.array(z.number().int().min(0).max(6)).nullish(),
+    skip_days: z.array(z.number().int().min(0).max(6)).nullish(),
+  }).refine(e => !(e.only_days?.length && e.skip_days?.length), 'only_days 和 skip_days 只能填一个')).max(200).nullish(),
   retries: z.number().int().nullish(),
   then: z.enum(['continue', 'stop']).nullish(),
   stop_emulator_after: z.boolean().nullish(),
@@ -162,11 +172,16 @@ export function draftToPipeline(args: z.infer<typeof DraftArgs>, library: CheckL
         case 'wait': return { ...base, kind: 'wait' as const, ...(given(n.until) ? { until: n.until } : { minutes: n.minutes ?? 1 }) }
         case 'notify': return { ...base, kind: 'notify' as const, text: n.text ?? '' }
         case 'gate': return { ...base, kind: 'gate' as const, text: n.text ?? '' }
+        case 'pipeline': return { ...base, kind: 'pipeline' as const, pipelineId: n.pipeline_id ?? '' }
         case 'start': return { ...base, kind: 'start' as const }
         case 'end': return { ...base, kind: 'end' as const }
       }
     }),
-    edges: (args.edges ?? []).map(e => ({ from: e.from, to: e.to, when: e.when ?? 'success' })),
+    edges: (args.edges ?? []).map(e => ({
+      from: e.from, to: e.to, when: e.when ?? 'success',
+      ...(e.only_days?.length ? { weekdays: { mode: 'only' as const, days: [...new Set(e.only_days)].sort() } }
+        : e.skip_days?.length ? { weekdays: { mode: 'skip' as const, days: [...new Set(e.skip_days)].sort() } } : {}),
+    })),
     ...(given(args.retries) || given(args.then) ? { onFailure: { retries: args.retries ?? 0, then: args.then ?? 'continue' } } : {}),
     ...(given(args.stop_emulator_after) ? { stopEmulatorAfter: args.stop_emulator_after } : {}),
     ...(given(args.close_game_after) ? { closeGameAfter: args.close_game_after } : {}),

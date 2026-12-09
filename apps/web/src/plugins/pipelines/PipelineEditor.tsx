@@ -3,7 +3,7 @@ import { Background, Controls, Handle, Position, ReactFlow, type Connection, typ
 import '@xyflow/react/dist/style.css'
 import type { AdgClient } from '@adg/client-core'
 import { useSlash } from '../../components/SlashMenu.tsx'
-import { isMarker, type NodeRun, type Pipeline, type PipelineCheck, type PipelineEdge, type PipelineNode, type PipelineRun } from '@adg/protocol'
+import { isMarker, weekdaysText, type EdgeWeekdays, type NodeRun, type Pipeline, type PipelineCheck, type PipelineEdge, type PipelineNode, type PipelineRun, type PipelineSummary } from '@adg/protocol'
 import { Icon } from '../../components/Icons.tsx'
 import { useTheme } from '../../theme.ts'
 import { errorText } from '../scripts/data.ts'
@@ -16,12 +16,33 @@ import { Select } from '../../components/Select.tsx'
 export const RETRIES = [0, 1, 2, 3, 4, 5].map(r => ({ value: String(r), label: r === 0 ? '不重试' : `重试 ${r} 次` }))
 export const THEN = [{ value: 'continue', label: '然后继续其他分支' }, { value: 'stop', label: '然后停止流水线' }]
 
-const KIND: Readonly<Record<PipelineNode['kind'], string>> = { 'script-task': '脚本任务', agent: 'agent 步骤', wait: '控制节点', notify: '发消息', gate: '人工确认', start: '开始', end: '结束' }
+const KIND: Readonly<Record<PipelineNode['kind'], string>> = { 'script-task': '脚本任务', agent: 'agent 步骤', wait: '控制节点', notify: '发消息', gate: '人工确认', pipeline: '子流水线', start: '开始', end: '结束' }
 const NODE_STATE: Readonly<Record<NodeRun['state'], string>> = {
   pending: '待运行', waiting: '等待中', running: '运行中', succeeded: '成功', failed: '失败', skipped: '跳过', cancelled: '取消',
 }
 const WHEN: Readonly<Record<PipelineEdge['when'], string>> = { success: '成功后', failure: '失败后', always: '结束后' }
 const INPUT: Readonly<Record<string, string>> = { desktop: '鼠标键盘', adb: '模拟器', window: '后台窗口', none: '' }
+/** Monday first, as on the 定时 page. */
+const WEEK = [1, 2, 3, 4, 5, 6, 0]
+const DAY = ['日', '一', '二', '三', '四', '五', '六']
+
+/**
+ * Would a 子流水线 node calling `calleeId` from `selfId` go round in a loop?
+ * Itself, or one whose calls (through others) come back to it. The check on
+ * the server says the same, and also how deep it is nested.
+ */
+export function callsBack(selfId: string, calleeId: string, list: readonly Pick<PipelineSummary, 'id' | 'calls'>[]): boolean {
+  const seen = new Set<string>()
+  const todo = [calleeId]
+  while (todo.length > 0) {
+    const id = todo.pop()!
+    if (id === selfId) return true
+    if (seen.has(id)) continue
+    seen.add(id)
+    todo.push(...(list.find(p => p.id === id)?.calls ?? []))
+  }
+  return false
+}
 
 type StepData = { node: PipelineNode; label: string; sub: string; input: string; state?: NodeRun | undefined; issue?: string | undefined }
 type StepNode = Node<StepData, 'step'>
@@ -112,8 +133,10 @@ let clipboard: { nodes: PipelineNode[]; edges: PipelineEdge[]; pasted: number } 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') !== null
 
-export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom, idle }: {
+export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom, idle, others = [] }: {
   client: AdgClient; pipeline: Pipeline; onChange: (p: Pipeline) => void; run: PipelineRun | undefined; check: PipelineCheck | null
+  /** The saved pipelines, for 子流水线 nodes. */
+  others?: readonly PipelineSummary[]
   /** Run from this node (it and what follows); absent while it cannot run. */
   runFrom?: ((nodeId: string) => void) | undefined
   /** The side panel while no node or edge is selected (the pipeline's own settings). */
@@ -141,9 +164,13 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
     }
     if (node.kind === 'wait') return { label: node.title ?? (node.minutes !== undefined ? `等 ${node.minutes} 分钟` : `等到 ${node.until}`), sub: '', input: '' }
     if (node.kind === 'agent') return { label: node.title ?? 'agent 步骤', sub: node.prompt.slice(0, 40), input: '' }
+    if (node.kind === 'pipeline') {
+      const called = others.find(p => p.id === node.pipelineId)
+      return { label: node.title ?? `流水线「${called?.name ?? node.pipelineId}」`, sub: called === undefined ? '找不到这条流水线' : `${called.nodes} 个步骤`, input: '' }
+    }
     if (isMarker(node)) return { label: KIND[node.kind], sub: '', input: '' }
     return { label: node.title ?? KIND[node.kind], sub: node.text.slice(0, 40), input: '' }
-  }, [scripts])
+  }, [scripts, others])
 
   const positions = useMemo(() => layout(pipeline), [pipeline])
   const nodes: StepNode[] = useMemo(() => pipeline.nodes.map(node => ({
@@ -158,11 +185,11 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
     id: `e${index}`,
     source: edge.from,
     target: edge.to,
-    label: WHEN[edge.when],
+    label: edge.weekdays === undefined || pipeline.nodes.find(n => n.id === edge.to)?.kind === 'end' ? WHEN[edge.when] : `${WHEN[edge.when]} · ${weekdaysText(edge.weekdays)}`,
     selected: index === selectedEdge,
     animated: run?.nodes[edge.from]?.state === 'running',
     className: `edge-${edge.when}`,
-  })), [pipeline.edges, selectedEdge, run])
+  })), [pipeline.edges, pipeline.nodes, selectedEdge, run])
 
   // Undo and redo (Ctrl+Z, Ctrl+Y): the canvas as it was before each change.
   const history = useRef<{ past: Graph[]; future: Graph[]; group?: string | undefined; at: number }>({ past: [], future: [], at: 0 })
@@ -316,6 +343,18 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
         <button className="palette-item" onClick={() => add({ id: newId('wait', pipeline), kind: 'wait', minutes: 10 })}>控制节点</button>
         <button className="palette-item" onClick={() => add({ id: newId('notify', pipeline), kind: 'notify', text: `${pipeline.name}跑完了` })}>发消息</button>
         <button className="palette-item" onClick={() => add({ id: newId('gate', pipeline), kind: 'gate', text: '确认后继续' })}>人工确认</button>
+        <div className="sidebar-label pack-label">流水线</div>
+        {others.filter(p => p.id !== pipeline.id).length === 0 && <div className="muted small pad">还没有别的流水线可以调用</div>}
+        {others.filter(p => p.id !== pipeline.id).map(p => {
+          const loops = callsBack(pipeline.id, p.id, others)
+          return (
+            <button key={p.id} className="palette-item" disabled={loops}
+              title={loops ? `「${p.name}」会再调用回这条流水线，会无限循环` : `把「${p.name}」当成一步来运行（${p.nodes} 个步骤）`}
+              onClick={() => add({ id: newId('sub', pipeline), kind: 'pipeline', pipelineId: p.id })}>
+              <span>{p.name}</span>{loops && <span className="badge">会循环</span>}
+            </button>
+          )
+        })}
         <p className="muted small pad">从节点右边的圆点拖到另一个节点左边，表示「这个完成后再运行那个」。没有连线的节点会同时开始；需要同一资源的会自动排队。</p>
       </div>
 
@@ -326,6 +365,7 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onConnect={onConnect}
+          connectionRadius={40}
           onNodeClick={() => setSelectedEdge(null)}
           onEdgeClick={(_e, e) => { setSelectedEdge(Number(e.id.slice(1))); setSelectedNode(null) }}
           onPaneClick={() => { setSelectedNode(null); setSelectedEdge(null) }}
@@ -338,11 +378,11 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
           <Background gap={20} />
           <Controls showInteractive={false} />
         </ReactFlow>
-        {!pipeline.nodes.some(n => !isMarker(n)) && <div className="canvas-hint">从左边点一个任务加到画布上，再从节点右边的圆点拖到下一个节点，连成先后顺序</div>}
+        {!pipeline.nodes.some(n => !isMarker(n)) && <div className="canvas-hint" role="note">从左边点一个任务加到画布上，再从节点右边的圆点拖到下一个节点，连成先后顺序</div>}
       </div>
 
       <aside className="pipeline-inspector">
-        {node !== undefined && <NodeInspector client={client} node={node} pipeline={pipeline} run={run} scripts={scripts} onChange={replaceNode} onTasksChanged={() => setTasksRevision(r => r + 1)} runFrom={runFrom}
+        {node !== undefined && <NodeInspector client={client} node={node} pipeline={pipeline} run={run} scripts={scripts} others={others} onChange={replaceNode} onTasksChanged={() => setTasksRevision(r => r + 1)} runFrom={runFrom}
           onRemove={removeSelected} />}
         {edge !== undefined && (
           <section className="inspector-section">
@@ -352,6 +392,14 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
             <Select id="edge-when" value={edge.when}
               onChange={when => commit({ ...pipeline, edges: pipeline.edges.map((x, i) => (i === selectedEdge ? { ...x, when: when as PipelineEdge['when'] } : x)) })}
               options={[{ value: 'success', label: '上一步成功后' }, { value: 'failure', label: '上一步失败后' }, { value: 'always', label: '上一步结束后', hint: '不管成败' }]} />
+            {pipeline.nodes.find(n => n.id === edge.to)?.kind !== 'end' && (
+              <EdgeWeekdaysField value={edge.weekdays}
+                onChange={weekdays => commit({ ...pipeline, edges: pipeline.edges.map((x, i) => {
+                  if (i !== selectedEdge) return x
+                  const { weekdays: _w, ...rest } = x
+                  return weekdays === undefined ? rest : { ...rest, weekdays }
+                }) })} />
+            )}
             <button className="danger-outline small-button" onClick={() => { commit({ ...pipeline, edges: pipeline.edges.filter((_x, i) => i !== selectedEdge) }); setSelectedEdge(null) }}>删除连线</button>
           </section>
         )}
@@ -385,8 +433,33 @@ function AgentPrompt({ client, value, onChange }: { client: AdgClient; value: st
   )
 }
 
-function NodeInspector({ client, node, pipeline, run, scripts, onChange, onRemove, onTasksChanged, runFrom }: {
-  client: AdgClient; node: PipelineNode; pipeline: Pipeline; run: PipelineRun | undefined
+/** Which days of the week an edge runs its node: every day, only some, or all but some. */
+function EdgeWeekdaysField({ value, onChange }: { value: EdgeWeekdays | undefined; onChange: (next: EdgeWeekdays | undefined) => void }) {
+  const toggle = (day: number) => {
+    if (value === undefined) return
+    const days = value.days.includes(day) ? value.days.filter(d => d !== day) : [...value.days, day].sort()
+    if (days.length > 0) onChange({ ...value, days })
+  }
+  return (
+    <>
+      <label className="field-label" htmlFor="edge-days">星期</label>
+      <Select id="edge-days" value={value?.mode ?? 'every'}
+        onChange={mode => onChange(mode === 'every' ? undefined : { mode: mode as EdgeWeekdays['mode'], days: value?.days ?? [6, 0] })}
+        options={[{ value: 'every', label: '每天都运行下一步' }, { value: 'only', label: '只在选中的几天运行' }, { value: 'skip', label: '选中的几天跳过' }]} />
+      {value !== undefined && (
+        <div className="chip-row" role="group" aria-label={value.mode === 'only' ? '运行的星期' : '跳过的星期'}>
+          {WEEK.map(d => (
+            <button key={d} type="button" className={`chip ${value.days.includes(d) ? 'active' : ''}`} aria-pressed={value.days.includes(d)} onClick={() => toggle(d)}>周{DAY[d]}</button>
+          ))}
+        </div>
+      )}
+      <p className="muted small">按这次运行开始那天（电脑上的日期）算。不运行的那天，下一步记为「跳过」，它后面的照常往下走；连进它的线有一条不让它运行，它就不运行。</p>
+    </>
+  )
+}
+
+function NodeInspector({ client, node, pipeline, run, scripts, others, onChange, onRemove, onTasksChanged, runFrom }: {
+  client: AdgClient; node: PipelineNode; pipeline: Pipeline; run: PipelineRun | undefined; others: readonly PipelineSummary[]
   scripts: ReturnType<typeof useScriptTasks>; onChange: (n: PipelineNode) => void; onRemove: () => void; onTasksChanged: () => void
   runFrom?: ((nodeId: string) => void) | undefined
 }) {
@@ -426,6 +499,19 @@ function NodeInspector({ client, node, pipeline, run, scripts, onChange, onRemov
             onChange({ ...node, params: raw === '' ? rest : { ...rest, [name]: typed } })
           }} />
       ))}
+      {node.kind === 'pipeline' && (
+        <>
+          <label className="field-label" htmlFor="node-pipeline">调用哪条流水线</label>
+          <Select id="node-pipeline" value={node.pipelineId}
+            onChange={pipelineId => onChange({ ...node, pipelineId })}
+            options={[
+              ...(others.some(p => p.id === node.pipelineId) ? [] : [{ value: node.pipelineId, label: `${node.pipelineId}（找不到）` }]),
+              ...others.filter(p => p.id !== pipeline.id && (p.id === node.pipelineId || !callsBack(pipeline.id, p.id, others))).map(p => ({ value: p.id, label: p.name, hint: `${p.nodes} 个步骤` })),
+            ]} />
+          <p className="muted small">它整条跑完、而且成功了，这一步才算成功。不能调用自己，也不能调用会再调用回来的流水线（会无限循环），最多套 5 层。被调用的那条结束时不关游戏、模拟器，也不睡眠关机，按这条流水线的设置来。</p>
+          {others.some(p => p.id === node.pipelineId) && <a className="link-button small" href={`#/p/pipelines/${encodeURIComponent(node.pipelineId)}`}>打开这条流水线</a>}
+        </>
+      )}
       {node.kind === 'agent' && (
         <><label className="field-label" htmlFor="node-prompt">让 agent 做什么</label>
           <AgentPrompt client={client} value={node.prompt} onChange={prompt => onChange({ ...node, prompt })} /></>
@@ -478,6 +564,7 @@ function NodeInspector({ client, node, pipeline, run, scripts, onChange, onRemov
           {state.detail !== undefined && <div className="muted small">{state.detail}</div>}
           {state.repair && <div className="small">后续补偿{state.repair.state === 'succeeded' ? '成功' : '未成功'} · {state.repair.runId}</div>}
           {state.runIds.length > 0 && <div className="muted small">脚本运行：{state.runIds.join('、')}（在「运行」页看日志）</div>}
+          {state.pipelineRunId !== undefined && node.kind === 'pipeline' && <div className="muted small">子流水线运行：{state.pipelineRunId}（在<a href={`#/p/pipelines/${encodeURIComponent(node.pipelineId)}`}>那条流水线</a>的运行记录里看每一步）</div>}
           {node.kind === 'gate' && state.state === 'running' && run !== undefined && (
             <div className="key-actions">
               <button className="primary small-button" onClick={() => void client.connection.call('pipelines/gate', { runId: run.id, nodeId: node.id, decision: 'continue' }).catch(e => setError(errorText(e)))}>继续</button>

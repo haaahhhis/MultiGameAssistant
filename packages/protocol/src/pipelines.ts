@@ -48,12 +48,23 @@ export const PipelineNode = z.discriminatedUnion('kind', [
   z.object({ ...NodeBase, kind: z.literal('notify'), text: z.string().min(1).max(2000) }),
   /** Ask the user to continue or stop (UI or a Feishu card). */
   z.object({ ...NodeBase, kind: z.literal('gate'), text: z.string().min(1).max(2000) }),
+  /**
+   * Run another pipeline as one step: it succeeds when that run succeeds. Not
+   * the pipeline itself, nor one that (through others) calls back to it, and
+   * at most `MAX_PIPELINE_NESTING` deep (the check and the engine refuse).
+   * The called one's own end settings (close games, emulator, power) are left
+   * to the pipeline that called it.
+   */
+  z.object({ ...NodeBase, kind: z.literal('pipeline'), pipelineId: PipelineId }),
   /** Where the pipeline begins: done at once. */
   z.object({ ...NodeBase, kind: z.literal('start') }),
   /** Where it ends: reached once every other node has finished, whatever the edges into it say. */
   z.object({ ...NodeBase, kind: z.literal('end') }),
 ])
 export type PipelineNode = z.infer<typeof PipelineNode>
+
+/** How deep pipelines may call pipelines (A → B → C … counts the pipelines below A). */
+export const MAX_PIPELINE_NESTING = 5
 
 /** Start and end are markers, not steps: they are not counted in results. */
 export function isMarker<N extends { kind: string }>(node: N): node is Extract<N, { kind: 'start' | 'end' }> {
@@ -91,13 +102,41 @@ export function withStartEnd<P extends { nodes: readonly PipelineNode[]; edges: 
   return { ...pipeline, nodes, edges }
 }
 
+/** 0 = Sunday … 6 = Saturday, as in `PipelineSchedule.days`. */
+export const Weekday = z.number().int().min(0).max(6)
+
+/**
+ * Days of the week an edge lets its node run: `only` these days, or every day
+ * but these (`skip`). Judged by the day the run started (the computer's date).
+ * On other days the node is skipped and what follows goes on as if it had run.
+ */
+export const EdgeWeekdays = z.object({
+  mode: z.enum(['only', 'skip']),
+  days: z.array(Weekday).min(1).max(7),
+})
+export type EdgeWeekdays = z.infer<typeof EdgeWeekdays>
+
 export const PipelineEdge = z.object({
   from: NodeId,
   to: NodeId,
   /** Run `to` when `from` succeeded (default), failed, or either. */
   when: z.enum(['success', 'failure', 'always']).default('success'),
+  /** Run `to` only on some days of the week, or skip it on some (absent: every day). Ignored on edges into 结束. */
+  weekdays: EdgeWeekdays.optional(),
 })
 export type PipelineEdge = z.infer<typeof PipelineEdge>
+
+/** Does the rule let its node run on this day (0 = Sunday)? */
+export function weekdayAllows(rule: EdgeWeekdays | undefined, day: number): boolean {
+  if (rule === undefined) return true
+  return rule.mode === 'only' ? rule.days.includes(day) : !rule.days.includes(day)
+}
+
+/** 仅周一、三 / 周六、日跳过. */
+export function weekdaysText(rule: EdgeWeekdays): string {
+  const days = WEEK_ORDER.filter(d => rule.days.includes(d)).map(d => DAY_NAMES[d]).join('、')
+  return rule.mode === 'only' ? `仅周${days}` : `周${days}跳过`
+}
 
 export const PipelineSchedule = z.object({
   enabled: z.boolean().default(false),
@@ -203,6 +242,8 @@ export const NodeRun = z.object({
   repair: z.object({ runId: z.string(), state: z.enum(['succeeded', 'failed', 'cancelled']), at: z.number() }).optional(),
   /** Script runs started for this node (retries add more). */
   runIds: z.array(z.string()),
+  /** A 子流水线 node: the run of the pipeline it called (the last one, when retried). */
+  pipelineRunId: z.string().optional(),
   attempts: z.number().int().min(0),
   startedAt: z.number().optional(),
   endedAt: z.number().optional(),
@@ -210,7 +251,8 @@ export const NodeRun = z.object({
 export type NodeRun = z.infer<typeof NodeRun>
 
 export const PipelineTrigger = z.object({
-  kind: z.enum(['manual', 'schedule', 'autostart', 'agent', 'after']),
+  /** `pipeline`: called by another pipeline's 子流水线 node (`detail`: that pipeline's name). */
+  kind: z.enum(['manual', 'schedule', 'autostart', 'agent', 'after', 'pipeline']),
   detail: z.string().optional(),
 })
 export type PipelineTrigger = z.infer<typeof PipelineTrigger>
@@ -239,6 +281,8 @@ export const PipelineSummary = z.object({
   nodes: z.number(),
   draft: z.boolean(),
   schedule: PipelineSchedule,
+  /** The pipelines its 子流水线 nodes call (directly). */
+  calls: z.array(z.string()).optional(),
   updatedAt: z.number().optional(),
   lastRun: PipelineRun.pick({ id: true, state: true, startedAt: true, endedAt: true }).optional(),
 })

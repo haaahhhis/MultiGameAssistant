@@ -144,3 +144,14 @@ test('the planning skill parses; hardware advice goes serial unless the machine 
   assert.ok(info.memory.totalGB > 0 && info.cpu.threads > 0, JSON.stringify(info))
   assert.equal(typeof info.advice, 'string')
 })
+
+test('a 子流水线 node and weekday rules on edges come through the tool arguments', () => {
+  const pipeline = Pipeline.parse(draftToPipeline({
+    id: 'weekly', name: '每周',
+    nodes: [{ id: 'daily', kind: 'pipeline', pipeline_id: 'daily' }, { id: 'n', kind: 'notify', text: '周末加跑' }, { id: 'm', kind: 'notify', text: '周三不发' }],
+    edges: [{ from: 'daily', to: 'n', when: 'always', only_days: [0, 6, 6] }, { from: 'daily', to: 'm', skip_days: [3] }],
+  }, library))
+  assert.deepEqual(pipeline.nodes.find(n => n.id === 'daily'), { id: 'daily', kind: 'pipeline', pipelineId: 'daily' })
+  assert.deepEqual(pipeline.edges.find(e => e.to === 'n')?.weekdays, { mode: 'only', days: [0, 6] })
+  assert.deepEqual(pipeline.edges.find(e => e.to === 'm')?.weekdays, { mode: 'skip', days: [3] })
+})

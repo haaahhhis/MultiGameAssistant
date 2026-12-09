@@ -66,6 +66,7 @@ export class Pipelines {
       const last = this.runs(p.id, 1)[0]
       return {
         id: p.id, name: p.name, nodes: p.nodes.filter(n => !isMarker(n)).length, draft: p.draft === true, schedule: p.schedule,
+        calls: [...new Set(p.nodes.flatMap(n => (n.kind === 'pipeline' ? [n.pipelineId] : [])))],
         ...(p.description === undefined ? {} : { description: p.description }),
         ...(p.updatedAt === undefined ? {} : { updatedAt: p.updatedAt }),
         ...(last === undefined ? {} : { lastRun: { id: last.id, state: last.state, startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }) } }),

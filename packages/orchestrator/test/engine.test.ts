@@ -27,9 +27,12 @@ function script(id: string, input: 'adb' | 'desktop' | 'none', scenarios: Record
 const ok = (ms = 300) => [{ log: 'working' }, { sleepMs: ms }, { exit: 0 }]
 const fail = (ms = 100) => [{ log: 'boom' }, { sleepMs: ms }, { exit: 2 }]
 
-function setup(scripts: ReturnType<typeof script>[], options: { prepare?: () => Promise<{ address: string; label: string }> } = {}) {
+function setup(scripts: ReturnType<typeof script>[], options: { prepare?: () => Promise<{ address: string; label: string }>; now?: () => number } = {}) {
   const byId = new Map(scripts.map(s => [s.id, s]))
+  /** Saved pipelines that 子流水线 nodes call. */
+  const saved = new Map<string, Pipeline>()
   const library = {
+    pipeline: (id: string) => saved.get(id),
     get: (id: string) => {
       const s = byId.get(id)
       if (s === undefined) throw new Error(`no script ${id}`)
@@ -67,9 +70,10 @@ function setup(scripts: ReturnType<typeof script>[], options: { prepare?: () => 
     emulators: () => ({ stop: async () => { emulatorStops++ } }),
     onRun: run => runs.push(run),
     retryWaitingMs: 100,
+    ...(options.now === undefined ? {} : { now: options.now }),
     log: { info() {}, warn() {} },
   })
-  return { runner, engine, library, notices, updates, runs, emulatorStops: () => emulatorStops }
+  return { runner, engine, library, notices, updates, runs, saved, emulatorStops: () => emulatorStops }
 }
 
 const pipeline = (input: Omit<PipelineInput, 'id' | 'name'> & { id?: string; name?: string }) => Pipeline.parse({ id: 'p', name: '测试流水线', ...input })
@@ -515,5 +519,119 @@ test('a run someone stopped on purpose (「停止」 on its incident) is not run
   assert.equal(run.nodes['a']!.state, 'failed')
   assert.equal(run.nodes['a']!.attempts, 1, 'not tried again behind their back')
   assert.equal(run.nodes['b']!.state, 'succeeded')
+  engine.dispose()
+})
+
+test('a 子流水线 node runs the pipeline it calls as one step, as a run of that pipeline called by this one', async () => {
+  const maa = script('maa9', 'adb', { daily: ok(200) })
+  const { engine, saved, runs, emulatorStops } = setup([maa])
+  saved.set('child', pipeline({ id: 'child', name: '子', nodes: [{ id: 'm', kind: 'script-task', scriptId: 'maa9', taskId: 'daily' }], stopEmulatorAfter: true, powerAfter: 'shutdown' }))
+  const parent = pipeline({ id: 'parent', name: '父', nodes: [{ id: 'sub', kind: 'pipeline', pipelineId: 'child' }, { id: 'n', kind: 'notify', text: '{运行结果}' }], edges: [{ from: 'sub', to: 'n' }], stopEmulatorAfter: true })
+  const ended: string[] = []
+  engine.onEnded(run => ended.push(run.pipelineId))
+  const run = await engine.finished(engine.start(parent, { kind: 'schedule' }).id)
+  assert.equal(run.state, 'succeeded', run.outcome)
+  assert.equal(run.nodes['sub']!.state, 'succeeded')
+  assert.match(run.nodes['sub']!.detail ?? '', /「子」完成/)
+  const childRun = runs.filter(r => r.id === run.nodes['sub']!.pipelineRunId).at(-1)!
+  assert.equal(childRun.pipelineId, 'child')
+  assert.deepEqual(childRun.trigger, { kind: 'pipeline', detail: '父' })
+  assert.equal(childRun.state, 'succeeded')
+  assert.ok(runs.some(r => r.id === run.id && /「子」\d\/1 步完成/.test(r.nodes['sub']!.detail ?? '')), 'the step showed how far the called run had got')
+  assert.deepEqual(ended, ['parent'], 'a called run is not chained after or put to sleep on its own')
+  assert.equal(emulatorStops(), 1, 'only the outer pipeline closes the emulator it (through the called one) used')
+  engine.dispose()
+})
+
+test('a pipeline cannot call itself, nor one that calls back to it, nor nest too deep; the check and the engine both refuse', async () => {
+  const { engine, library, saved } = setup([])
+  const self = pipeline({ id: 'a', name: 'A', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'a' }] })
+  assert.match(checkPipeline(self, library).issues.find(i => i.level === 'error')!.message, /不能调用自己/)
+  saved.set('b', pipeline({ id: 'b', name: 'B', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'a' }] }))
+  const a = pipeline({ id: 'a', name: 'A', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'b' }] })
+  saved.set('a', a)
+  assert.match(checkPipeline(a, library).issues.find(i => i.level === 'error')!.message, /会循环调用.*「A」 → 「B」 → 「A」/)
+  assert.throws(() => engine.start(a, { kind: 'manual' }), /会循环调用/)
+  assert.match(checkPipeline(pipeline({ id: 'x', name: 'X', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'gone' }] }), library).issues[0]!.message, /没有流水线 gone/)
+  // p0 → p1 → … → p6: six pipelines below p0, one more than allowed.
+  for (let i = 1; i <= 6; i++) saved.set(`p${i}`, pipeline({ id: `p${i}`, name: `P${i}`, nodes: i === 6 ? [{ id: 'n', kind: 'notify', text: 'x' }] : [{ id: 's', kind: 'pipeline', pipelineId: `p${i + 1}` }] }))
+  assert.match(checkPipeline(pipeline({ id: 'p0', name: 'P0', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'p1' }] }), library).issues[0]!.message, /套得太深/)
+  assert.ok(checkPipeline(pipeline({ id: 'p0', name: 'P0', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'p2' }] }), library).ok, 'five deep is fine')
+  engine.dispose()
+})
+
+test('a called pipeline changed to call back while the run waits is refused when its turn comes', async () => {
+  const { engine, saved } = setup([])
+  saved.set('b', pipeline({ id: 'b', name: 'B', nodes: [{ id: 'n', kind: 'notify', text: 'b' }] }))
+  const a = pipeline({ id: 'a', name: 'A', nodes: [{ id: 'g', kind: 'gate', text: '继续吗' }, { id: 's', kind: 'pipeline', pipelineId: 'b' }], edges: [{ from: 'g', to: 's' }] })
+  saved.set('a', a)
+  const started = engine.start(a, { kind: 'manual' })
+  await delay(50)
+  saved.set('b', pipeline({ id: 'b', name: 'B', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'a' }] }))
+  engine.gate(started.id, 'g', 'continue')
+  const run = await engine.finished(started.id)
+  assert.equal(run.nodes['s']!.state, 'failed')
+  assert.match(run.nodes['s']!.detail ?? '', /循环调用/)
+  assert.equal(run.nodes['s']!.attempts, 1)
+  engine.dispose()
+})
+
+test('the step fails when the called pipeline fails; cancelling the outer run cancels the called one; a busy one is waited for', async () => {
+  const bad = script('bad9', 'none', { t: fail() })
+  const slow = script('slow9', 'none', { t: ok(30_000) })
+  const { engine, saved } = setup([bad, slow])
+  saved.set('broken', pipeline({ id: 'broken', name: '坏', nodes: [{ id: 'x', kind: 'script-task', scriptId: 'bad9', taskId: 't' }] }))
+  const failing = await engine.finished(engine.start(pipeline({ id: 'o1', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'broken' }] }), { kind: 'manual' }).id)
+  assert.equal(failing.state, 'failed')
+  assert.match(failing.nodes['s']!.detail ?? '', /「坏」有失败/)
+
+  const long = pipeline({ id: 'long', name: '长', nodes: [{ id: 'x', kind: 'script-task', scriptId: 'slow9', taskId: 't' }] })
+  saved.set('long', long)
+  // Already running by itself: the step waits for that run.
+  const alone = engine.start(long, { kind: 'manual' })
+  const outer = engine.start(pipeline({ id: 'o2', nodes: [{ id: 's', kind: 'pipeline', pipelineId: 'long' }] }), { kind: 'manual' })
+  await delay(300)
+  assert.equal(engine.active().find(r => r.id === outer.id)!.nodes['s']!.state, 'waiting')
+  engine.cancel(alone.id)
+  await engine.finished(alone.id)
+  let childId: string | undefined
+  for (let i = 0; i < 50 && childId === undefined; i++) { await delay(100); childId = engine.active().find(r => r.id === outer.id)?.nodes['s']!.pipelineRunId }
+  assert.ok(childId !== undefined, 'it ran once the other run had ended')
+  engine.cancel(outer.id)
+  const [o, c] = await Promise.all([engine.finished(outer.id), engine.finished(childId)])
+  assert.equal(o.state, 'cancelled')
+  assert.equal(c.state, 'cancelled')
+  engine.dispose()
+})
+
+test('an edge can run its node only on some weekdays, or skip it on some; a skipped node lets what follows go on', async () => {
+  // 2026-12-09 is a Wednesday (3).
+  const wednesday = new Date(2026, 11, 9, 10, 0).getTime()
+  const { engine } = setup([], { now: () => wednesday })
+  const p = pipeline({
+    nodes: [
+      { id: 'a', kind: 'notify', text: 'a' },
+      { id: 'weekend', kind: 'notify', text: '周末才跑' },
+      { id: 'notWed', kind: 'notify', text: '周三不跑' },
+      { id: 'wed', kind: 'notify', text: '周三跑' },
+      { id: 'after', kind: 'notify', text: '照常' },
+      { id: 'rescue', kind: 'notify', text: '只在失败时' },
+    ],
+    edges: [
+      { from: 'a', to: 'weekend', weekdays: { mode: 'only', days: [6, 0] } },
+      { from: 'a', to: 'notWed', weekdays: { mode: 'skip', days: [3] } },
+      { from: 'a', to: 'wed', weekdays: { mode: 'only', days: [3] } },
+      { from: 'weekend', to: 'after' },
+      { from: 'notWed', to: 'rescue', when: 'failure' },
+    ],
+  })
+  const run = await engine.finished(engine.start(p, { kind: 'manual' }).id)
+  assert.equal(run.nodes['weekend']!.state, 'skipped')
+  assert.match(run.nodes['weekend']!.detail ?? '', /今天周三.*仅周六、日/)
+  assert.equal(run.nodes['notWed']!.state, 'skipped')
+  assert.equal(run.nodes['wed']!.state, 'succeeded')
+  assert.equal(run.nodes['after']!.state, 'succeeded', 'what follows a node skipped for the day goes on')
+  assert.equal(run.nodes['rescue']!.state, 'skipped', 'a rescue for its failure does not run')
+  assert.equal(run.state, 'succeeded', run.outcome)
   engine.dispose()
 })

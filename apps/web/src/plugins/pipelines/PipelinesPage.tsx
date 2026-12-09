@@ -195,7 +195,7 @@ export function PipelinesPage({ client, openSettings, arg }: PageProps) {
                 </div>
               )}
               {error !== null && <div className="notice error left"><Icon name="alert" /><span>{error}</span></div>}
-              <PipelineEditor key={pipeline.id} client={client} pipeline={pipeline} onChange={update} run={run} check={check}
+              <PipelineEditor key={pipeline.id} client={client} pipeline={pipeline} onChange={update} run={run} check={check} others={list ?? []}
                 runFrom={activeRun !== undefined || busy !== null || check?.ok === false ? undefined : nodeId => void runNow(nodeId)}
                 idle={<PipelineSide pipeline={pipeline} check={check} runs={runs} shownRun={run?.id} onShowRun={setShownRun} others={list ?? []} onChange={update} now={now} startup={startup} onStartup={patch => void setStartupSettings(patch)} />} />
             </>
@@ -231,14 +231,14 @@ function ChecksCard({ check, pipeline }: { check: PipelineCheck | null; pipeline
 
 function RunsList({ runs, shown, onShow, now }: { runs: PipelineRun[]; shown: string | undefined; onShow: (id: string) => void; now: number }) {
   if (runs.length === 0) return <section className="side-pane"><p className="muted small">还没有运行过。</p></section>
-  const TRIGGER: Record<string, string> = { manual: '手动', schedule: '定时', autostart: '启动时', agent: 'agent', after: '接续' }
+  const TRIGGER: Record<string, string> = { manual: '手动', schedule: '定时', autostart: '启动时', agent: 'agent', after: '接续', pipeline: '被调用' }
   return (
     <section className="side-pane">
       <div className="run-history">
         {runs.map(r => (
           <button key={r.id} className={`run-row ${r.id === shown ? 'active' : ''}`} onClick={() => onShow(r.id)}>
             <span className={`badge ${RUN_STATE[r.state][0]}`}>{RUN_STATE[r.state][1]}</span>
-            <span className="run-title">{TRIGGER[r.trigger.kind] ?? r.trigger.kind}</span>
+            <span className="run-title" title={r.trigger.kind === 'pipeline' && r.trigger.detail !== undefined ? `被「${r.trigger.detail}」调用` : undefined}>{TRIGGER[r.trigger.kind] ?? r.trigger.kind}</span>
             <span className="muted small run-outcome">{r.outcome ?? '…'}</span>
             <span className="session-time">{relativeTime(r.startedAt, now)}</span>
           </button>

@@ -23,7 +23,7 @@ import { PipelineStore } from './store.ts'
 import { AgentTasks, TASK_BY } from './tasks.ts'
 import { pipelineTools, taskTools } from './tools.ts'
 
-export { checkPipeline, graph, nodeLabel, topoOrder, type CheckLibrary } from './check.ts'
+export { callLoop, checkPipeline, graph, nodeLabel, topoOrder, type CheckLibrary } from './check.ts'
 export { Engine, untilMs, waitsFor, type EngineDeps, type EngineNotice } from './engine.ts'
 export { Pipelines, localDay } from './pipelines.ts'
 export { PipelineStore } from './store.ts'
@@ -65,8 +65,13 @@ export class AdgOrchestrator extends Service {
     const spec = ConfigSchema.parse(config)
     const log = ctx.logger('adg-orchestrator')
     const scripts = ctx.adgScripts
-    const library = { get: (id: string) => scripts.library.get(id), packOf: (id: string) => scripts.library.packOf(id) }
     let pipelines!: Pipelines
+    const library = {
+      get: (id: string) => scripts.library.get(id),
+      packOf: (id: string) => scripts.library.packOf(id),
+      // 子流水线 nodes call saved pipelines.
+      pipeline: (id: string) => (pipelines?.has(id) ? pipelines.get(id) : undefined),
+    }
     const conversations = () => {
       const sessions = ctx.get('sessionController')
       return sessions === undefined ? undefined : sessionConversations(sessions, () => ctx.get('adgGateway')?.workspaceDir(), undefined, () => ctx.get('adgGateway'))

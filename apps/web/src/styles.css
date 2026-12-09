@@ -1617,7 +1617,12 @@ button.link-button.incident-title:hover:not(:disabled) { color: var(--accent); }
 button.palette-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; font-size: 12.5px; font-weight: 400; text-align: left; }
 button.palette-item:hover:not(:disabled) { background: var(--hover); border-color: var(--border); }
 .pipeline-canvas { position: relative; min-width: 0; }
-.canvas-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; pointer-events: none; }
+/* The empty canvas's hint: at the top, clear of 开始 and 结束 in the middle */
+.canvas-hint { position: absolute; top: 12px; left: 50%; z-index: 5; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); box-shadow: var(--shadow-1); color: var(--muted); font-size: 12.5px; text-align: center; pointer-events: none; }
+/* Connection dots: a little bigger, and grabbed (or dropped on) from well around them */
+.pipeline-canvas .react-flow__handle { width: 10px; height: 10px; }
+.pipeline-canvas .react-flow__handle::after { content: ''; position: absolute; inset: -12px; border-radius: 50%; }
+.pipeline-canvas .react-flow__handle:hover { background: var(--accent); border-color: var(--accent); }
 .step-node { width: 220px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-1); font-size: 12.5px; }
 .step-node.selected { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 .step-node.has-issue { border-color: color-mix(in srgb, var(--error) 50%, var(--border)); }
