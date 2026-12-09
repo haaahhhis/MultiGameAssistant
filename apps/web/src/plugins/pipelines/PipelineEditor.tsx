@@ -325,37 +325,45 @@ export function PipelineEditor({ client, pipeline, onChange, run, check, runFrom
   return (
     <div className="pipeline-editor" ref={root}>
       <div className="pipeline-palette" aria-label="节点">
-        <div className="sidebar-label">脚本任务</div>
-        {scripts.length === 0 && <div className="muted small pad">脚本库里还没有带脚本包的脚本</div>}
-        {scripts.map(s => (
-          <details key={s.scriptId} className="palette-group" open={scripts.length <= 3}>
-            <summary>{s.scriptName}</summary>
-            {s.tasks.map(t => (
-              <button key={t.id} className="palette-item" title={t.description ?? t.title}
-                onClick={() => add({ id: newId(s.scriptId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'task', pipeline), kind: 'script-task', scriptId: s.scriptId, taskId: t.id, params: {} })}>
-                <span>{t.title}</span>{INPUT[t.input] !== '' && <span className="badge">{INPUT[t.input]}</span>}
+        <section className="palette-section" aria-labelledby="palette-scripts">
+          <h5 id="palette-scripts" className="palette-heading"><Icon name="package" />脚本任务{scripts.length > 0 && <span className="palette-count">{scripts.length}</span>}</h5>
+          {scripts.length === 0 && <div className="muted small palette-empty">脚本库里还没有带脚本包的脚本</div>}
+          {scripts.map(s => (
+            <details key={s.scriptId} className="palette-group" open={scripts.length <= 3}>
+              <summary><Icon name="chevron" className="palette-chevron" /><span className="palette-group-name">{s.scriptName}</span><span className="palette-count">{s.tasks.length}</span></summary>
+              <div className="palette-group-items">
+                {s.tasks.map(t => (
+                  <button key={t.id} className="palette-item" title={t.description ?? t.title}
+                    onClick={() => add({ id: newId(s.scriptId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'task', pipeline), kind: 'script-task', scriptId: s.scriptId, taskId: t.id, params: {} })}>
+                    <span>{t.title}</span>{INPUT[t.input] !== '' && <span className="badge">{INPUT[t.input]}</span>}
+                  </button>
+                ))}
+              </div>
+            </details>
+          ))}
+        </section>
+        <section className="palette-section" aria-labelledby="palette-steps">
+          <h5 id="palette-steps" className="palette-heading"><Icon name="layers" />其他步骤</h5>
+          <button className="palette-item" onClick={() => add({ id: newId('agent', pipeline), kind: 'agent', prompt: '检查活动还剩几天，快结束的提醒我' })}><span className="palette-item-label"><Icon name="sparkles" />agent 步骤</span></button>
+          <button className="palette-item" onClick={() => add({ id: newId('wait', pipeline), kind: 'wait', minutes: 10 })}><span className="palette-item-label"><Icon name="clock" />控制节点</span></button>
+          <button className="palette-item" onClick={() => add({ id: newId('notify', pipeline), kind: 'notify', text: `${pipeline.name}跑完了` })}><span className="palette-item-label"><Icon name="send" />发消息</span></button>
+          <button className="palette-item" onClick={() => add({ id: newId('gate', pipeline), kind: 'gate', text: '确认后继续' })}><span className="palette-item-label"><Icon name="check" />人工确认</span></button>
+        </section>
+        <section className="palette-section" aria-labelledby="palette-pipelines">
+          <h5 id="palette-pipelines" className="palette-heading"><Icon name="flow" />流水线{others.filter(p => p.id !== pipeline.id).length > 0 && <span className="palette-count">{others.filter(p => p.id !== pipeline.id).length}</span>}</h5>
+          {others.filter(p => p.id !== pipeline.id).length === 0 && <div className="muted small palette-empty">还没有别的流水线可以调用</div>}
+          {others.filter(p => p.id !== pipeline.id).map(p => {
+            const loops = callsBack(pipeline.id, p.id, others)
+            return (
+              <button key={p.id} className="palette-item" disabled={loops}
+                title={loops ? `「${p.name}」会再调用回这条流水线，会无限循环` : `把「${p.name}」当成一步来运行（${p.nodes} 个步骤）`}
+                onClick={() => add({ id: newId('sub', pipeline), kind: 'pipeline', pipelineId: p.id })}>
+                <span className="palette-item-label"><Icon name="flow" />{p.name}</span>{loops && <span className="badge">会循环</span>}
               </button>
-            ))}
-          </details>
-        ))}
-        <div className="sidebar-label pack-label">其他步骤</div>
-        <button className="palette-item" onClick={() => add({ id: newId('agent', pipeline), kind: 'agent', prompt: '检查活动还剩几天，快结束的提醒我' })}>agent 步骤</button>
-        <button className="palette-item" onClick={() => add({ id: newId('wait', pipeline), kind: 'wait', minutes: 10 })}>控制节点</button>
-        <button className="palette-item" onClick={() => add({ id: newId('notify', pipeline), kind: 'notify', text: `${pipeline.name}跑完了` })}>发消息</button>
-        <button className="palette-item" onClick={() => add({ id: newId('gate', pipeline), kind: 'gate', text: '确认后继续' })}>人工确认</button>
-        <div className="sidebar-label pack-label">流水线</div>
-        {others.filter(p => p.id !== pipeline.id).length === 0 && <div className="muted small pad">还没有别的流水线可以调用</div>}
-        {others.filter(p => p.id !== pipeline.id).map(p => {
-          const loops = callsBack(pipeline.id, p.id, others)
-          return (
-            <button key={p.id} className="palette-item" disabled={loops}
-              title={loops ? `「${p.name}」会再调用回这条流水线，会无限循环` : `把「${p.name}」当成一步来运行（${p.nodes} 个步骤）`}
-              onClick={() => add({ id: newId('sub', pipeline), kind: 'pipeline', pipelineId: p.id })}>
-              <span>{p.name}</span>{loops && <span className="badge">会循环</span>}
-            </button>
-          )
-        })}
-        <p className="muted small pad">从节点右边的圆点拖到另一个节点左边，表示「这个完成后再运行那个」。没有连线的节点会同时开始；需要同一资源的会自动排队。</p>
+            )
+          })}
+        </section>
+        <p className="muted small palette-tip">从节点右边的圆点拖到另一个节点左边，表示「这个完成后再运行那个」。没有连线的节点会同时开始；需要同一资源的会自动排队。</p>
       </div>
 
       <div className="pipeline-canvas">

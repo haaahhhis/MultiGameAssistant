@@ -1613,9 +1613,27 @@ button.link-button.incident-title:hover:not(:disabled) { color: var(--accent); }
 .pipeline-palette, .pipeline-inspector { overflow-y: auto; padding: 10px 8px; background: var(--page); }
 .pipeline-palette { border-right: 1px solid var(--border); }
 .pipeline-inspector { border-left: 1px solid var(--border); }
-.palette-group summary { cursor: pointer; padding: 4px 6px; font-size: 13px; font-weight: 500; }
+/* The palette: 脚本任务, 其他步骤, 流水线 each a block with its own heading */
+.palette-section { display: flex; flex-direction: column; gap: 1px; }
+.palette-section + .palette-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.palette-heading { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 5px 8px; border-radius: 6px; background: var(--hover); color: var(--text); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.palette-heading .ui-icon { width: 14px; height: 14px; color: var(--muted); }
+.palette-count { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; background: var(--hover); border: 1px solid var(--border); color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 16px; }
+.palette-empty { padding: 2px 8px 4px; }
+.palette-group summary { display: flex; align-items: flex-start; gap: 4px; padding: 5px 6px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500; list-style: none; }
+.palette-group summary::-webkit-details-marker { display: none; }
+.palette-group summary:hover { background: var(--hover); }
+.palette-group-name { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.palette-chevron { flex: none; width: 13px; height: 13px; margin-top: 2px; color: var(--muted); transition: transform .15s; }
+.palette-group[open] > summary .palette-chevron { transform: rotate(90deg); }
+/* A script's tasks hang off it on a guide line */
+.palette-group-items { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 4px 12px; padding-left: 6px; border-left: 1px solid var(--border); }
 button.palette-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; font-size: 12.5px; font-weight: 400; text-align: left; }
 button.palette-item:hover:not(:disabled) { background: var(--hover); border-color: var(--border); }
+.palette-item-label { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.palette-item-label .ui-icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.palette-tip { margin: 14px 0 0; padding: 10px 6px 0; border-top: 1px solid var(--border); }
+@media (prefers-reduced-motion: reduce) { .palette-chevron { transition: none; } }
 .pipeline-canvas { position: relative; min-width: 0; }
 /* The empty canvas's hint: at the top, clear of 开始 and 结束 in the middle */
 .canvas-hint { position: absolute; top: 12px; left: 50%; z-index: 5; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); box-shadow: var(--shadow-1); color: var(--muted); font-size: 12.5px; text-align: center; pointer-events: none; }
