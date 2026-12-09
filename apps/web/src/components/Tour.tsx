@@ -314,6 +314,13 @@ const GAME_STEPS: readonly TourStep[] = [
 ]
 
 const SEEN_KEY = 'adg.tourSeen'
+/** The host's marks (uiState@1): `tour.main`, `tour.games` = '1' once seen. */
+const HOST_KEY: Readonly<Record<TourName, string>> = { main: 'tour.main', games: 'tour.games' }
+const TOURS: readonly TourName[] = ['main', 'games']
+
+function writeSeen(seen: Partial<Record<TourName, boolean>>): void {
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)) } catch { /* private mode */ }
+}
 
 function readSeen(): Partial<Record<TourName, boolean>> {
   try {
@@ -336,13 +343,40 @@ export function startTour(name: TourName): void {
  * time; the games tour the first time the games page is open after that. A
  * tour skipped part way marks the games one seen too: someone who said no to
  * the tour does not want the next one pushed at them.
+ *
+ * Seen is remembered by the host (uiState@1), not only in localStorage: the
+ * desktop app's page has a new address at every start and every update, and
+ * would show the tour again each time. Nothing opens by itself until the
+ * host's marks have been read.
  */
 export function TourHost({ client, pages, onGames }: { client: AdgClient; pages: readonly PageContribution[]; onGames: boolean }) {
   const status = useStore(client.connection.status)
   const capabilities = useStore(client.capabilities)
   const [seen, setSeen] = useState(readSeen)
+  /** The host's marks have been read (or it keeps none): until then nothing opens by itself. */
+  const [loaded, setLoaded] = useState(false)
   const [active, setActive] = useState<{ name: TourName; steps: readonly TourStep[] } | null>(null)
-  const ready = status.state === 'open' && pages.length > 0
+  const ready = status.state === 'open' && pages.length > 0 && loaded
+  const hostKeeps = capabilities.has('uiState')
+
+  // Seen here or on the host counts; a mark only this page has goes to the host too.
+  useEffect(() => {
+    if (loaded || status.state !== 'open' || capabilities.size === 0) return
+    if (!hostKeeps) { setLoaded(true); return }
+    let live = true
+    client.connection.call('uiState/get', {}).then(({ values }) => {
+      if (!live) return
+      setSeen(local => {
+        const merged = Object.fromEntries(TOURS.map(name => [name, local[name] === true || values[HOST_KEY[name]] === '1']))
+        const missing = TOURS.filter(name => local[name] === true && values[HOST_KEY[name]] !== '1')
+        if (missing.length > 0) void client.connection.call('uiState/set', { values: Object.fromEntries(missing.map(name => [HOST_KEY[name], '1'])) }).catch(() => {})
+        writeSeen(merged)
+        return merged
+      })
+      setLoaded(true)
+    }).catch(() => { if (live) setLoaded(true) })
+    return () => { live = false }
+  }, [client, loaded, status.state, capabilities, hostKeeps])
   const pageKey = pages.map(p => p.id).join(',')
 
   const open = (name: TourName) => {
@@ -369,7 +403,10 @@ export function TourHost({ client, pages, onGames }: { client: AdgClient; pages:
 
   const end = (name: TourName, finished: boolean) => {
     const next = { ...seen, [name]: true, ...(finished ? {} : { games: true }) }
-    try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)) } catch { /* private mode */ }
+    writeSeen(next)
+    if (hostKeeps) {
+      void client.connection.call('uiState/set', { values: Object.fromEntries(TOURS.filter(t => next[t] === true).map(t => [HOST_KEY[t], '1'])) }).catch(() => {})
+    }
     setSeen(next)
     setActive(null)
   }

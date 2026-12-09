@@ -36,7 +36,7 @@ import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
-import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
+import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, UI_STATE_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
 import { ApprovalBroker, type ApprovalAnswerer } from './approvals.ts'
 import { importedSkills, importSkill, importUnchanged, removeSkill, saveSkill, skillSaveTool, userSkills, type ImportedSkill, type SkillImport, type SkillSaveDeps } from './skill-save.ts'
 import { invokedSkills, SkillScope, type ScopedSkillInput, type SkillOwner } from './skill-scope.ts'
@@ -45,6 +45,7 @@ import { IDENTITY_PROMPT, PersonaStore, personaOf, personaPrompt, voicedPrompt }
 import { timeFacts, timeMessage, timeNote, type TimedEvent } from './time-context.ts'
 import { compactSession } from './compact.ts'
 import { CompactionStore, type OutputLimit } from './compaction-settings.ts'
+import { UiStateStore } from './ui-state.ts'
 import { MemoryStore, memoryTools } from './memory.ts'
 import { MemoryViews, type ViewAgent, type ViewSession } from './memory-view.ts'
 import { AutoMemory } from './memory-auto.ts'
@@ -1181,6 +1182,19 @@ export class AdgGateway extends Service {
           'compaction/set': params => compaction.set((params as RequestParams<'compaction/set'>).settings, this.outputLimit),
         },
       }), 'adg-gateway capability compaction')
+    }
+
+    // The window's own marks (uiState@1): kept here, since the desktop page's localStorage is new at every start.
+    if (config.dataDir !== undefined) {
+      const uiState = new UiStateStore(config.dataDir)
+      ctx.effect(() => this.registry.register({
+        id: UI_STATE_CAPABILITY,
+        version: 1,
+        methods: {
+          'uiState/get': () => uiState.get(),
+          'uiState/set': params => uiState.set((params as RequestParams<'uiState/set'>).values),
+        },
+      }), 'adg-gateway capability uiState')
     }
 
     // Skills the agent saved (the UI offers it after a new multi-step job): kept in this app's own data and
