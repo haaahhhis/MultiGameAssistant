@@ -35,6 +35,8 @@ export const LaunchSettings = z.object({
   pcProcess: z.string().optional(),
   /** Android package started in the emulator (for emulator tasks). */
   androidPackage: z.string().optional(),
+  /** Desktop and window tasks run in the background desktop (a Windows child session), leaving the mouse and keyboard alone. */
+  background: z.boolean().optional(),
 })
 export type LaunchSettings = z.infer<typeof LaunchSettings>
 
@@ -111,6 +113,8 @@ export const RunInfo = z.object({
   /** The config profile it ran with (absent in runs from before profiles). */
   profile: z.string().optional(),
   profileName: z.string().optional(),
+  /** Ran in the background desktop (后台桌面), not on the person's screen. */
+  background: z.boolean().optional(),
 })
 export type RunInfo = z.infer<typeof RunInfo>
 
@@ -255,6 +259,7 @@ export const RunRequests = {
       pcExe: z.string().trim().nullable().optional(),
       pcProcess: z.string().trim().nullable().optional(),
       androidPackage: z.string().trim().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, '安卓包名像 com.example.game').nullable().optional(),
+      background: z.boolean().nullable().optional(),
     }),
     result: LaunchView,
   },

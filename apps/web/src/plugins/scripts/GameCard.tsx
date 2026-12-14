@@ -151,6 +151,12 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
           <p className="muted small">有的脚本不会自己打开游戏或模拟器。运行前，本应用会先启动模拟器（模拟器任务），再按这里的设置启动游戏；游戏已经开着、或脚本自己会启动时不会重复启动。{game.selfLaunch}。</p>
         </div>
       </div>
+      {uses.desktop && (
+        <>
+          <label className="check-label"><input type="checkbox" checked={settings.background === true} disabled={busy} onChange={e => void set({ background: e.target.checked })} />在后台桌面运行（不占用鼠标键盘）</label>
+          <p className="muted small">要操作桌面的任务会连同游戏在另一个 Windows 桌面里运行，你可以照常用电脑。第一次用先在「设置 → 后台桌面」开启并自检；Windows 家庭版用不了。</p>
+        </>
+      )}
       <label className="field-label" htmlFor={`launch-mode-${scriptId}`}>运行前由谁启动游戏</label>
       <Select id={`launch-mode-${scriptId}`} value={settings.mode} disabled={busy} onChange={mode => void set({ mode: mode as 'auto' | 'platform' | 'off' })} options={[
         { value: 'auto', label: '自动（推荐）', hint: '脚本自己不会启动游戏时，由本应用启动' },

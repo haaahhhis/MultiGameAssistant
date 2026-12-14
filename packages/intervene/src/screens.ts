@@ -5,6 +5,12 @@
  *   desktop    the whole Windows desktop (the helper): every monitor side by side
  *   monitor    one monitor: by its number (left to right), or the one a window is on
  *   window     one window, found by title or by process (captured even when covered)
+ *   background         the background desktop (后台桌面, a Windows child session) as a whole
+ *   background_window  one window in it
+ *
+ * The background desktop is another desk: its own windows, mouse and keyboard
+ * (the `backdesk` lock), reached through its helper (@adg/backdesk). Acting on
+ * it never moves the person's mouse.
  *
  * A run's incident is captured on the monitor its window is on (its error box,
  * if it has one in sight), not the whole desktop: as much detail with fewer
@@ -17,9 +23,15 @@
  */
 import { ownedBy, runWindows, toRaise, unseen, type RunOwner, type RunWindow } from './hidden.ts'
 import { fitPng } from './png.ts'
-import type { WinHelper, WinMonitor, WinWindow } from './winhelper.ts'
+import type { WinMonitor, WinOps, WinWindow } from './winhelper.ts'
 
-export type TargetKind = 'emulator' | 'desktop' | 'monitor' | 'window'
+export type TargetKind = 'emulator' | 'desktop' | 'monitor' | 'window' | 'background' | 'background_window'
+
+/** The person's desktop, or the background desktop. */
+export type Desk = 'main' | 'back'
+
+/** The desk a target is on. */
+export const deskOf = (target: TargetKind): Desk => (target === 'background' || target === 'background_window' ? 'back' : 'main')
 
 interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
@@ -57,7 +69,7 @@ export function mainWindow(windows: readonly WinWindow[]): WinWindow | undefined
 export interface Frame {
   readonly target: TargetKind
   readonly label: string
-  /** The lock an action needs: `desktop` or `adb:<address>`. */
+  /** The lock an action needs: `desktop`, `backdesk` or `adb:<address>`. */
   readonly lockKey: string
   readonly originX: number
   readonly originY: number
@@ -99,13 +111,28 @@ const ANDROID_KEYS: Readonly<Record<string, number>> = {
 
 export class Screens {
   readonly #adb: () => AdbPort | undefined
-  readonly #win: WinHelper
+  readonly #main: WinOps
+  readonly #back: () => WinOps | undefined
   readonly #maxEdge: () => number
 
-  constructor(options: { adb: () => AdbPort | undefined; win: WinHelper; maxEdge: () => number }) {
+  constructor(options: { adb: () => AdbPort | undefined; win: WinOps; back?: () => WinOps | undefined; maxEdge: () => number }) {
     this.#adb = options.adb
-    this.#win = options.win
+    this.#main = options.win
+    this.#back = options.back ?? (() => undefined)
     this.#maxEdge = options.maxEdge
+  }
+
+  /** The helper for a desk. @throws Error when the background desktop is not running. */
+  #win(desk: Desk = 'main'): WinOps {
+    if (desk === 'main') return this.#main
+    const back = this.#back()
+    if (back === undefined) throw new Error('后台桌面没有在运行（它在有脚本要在后台桌面运行时登录，也可以在「设置 → 后台桌面」启动）')
+    return back
+  }
+
+  /** Whether the background desktop is running now. */
+  get backReady(): boolean {
+    return this.#back() !== undefined
   }
 
   async capture(target: TargetKind, options: { address?: string | undefined; window?: string | undefined; pid?: number | undefined; monitor?: number | undefined; signal: AbortSignal }): Promise<Shot> {
@@ -116,8 +143,21 @@ export class Screens {
       const fitted = fitPng(await adb.screencap(address, options.signal), this.#maxEdge())
       return { png: fitted.png, frame: { target, label: `模拟器 ${address}`, lockKey: `adb:${address}`, originX: 0, originY: 0, scale: fitted.scale, width: fitted.width, height: fitted.height, address } }
     }
+    if (target === 'background' || target === 'background_window') {
+      const win = this.#win('back')
+      let hwnd = 0
+      let label = '后台桌面'
+      if (target === 'background_window') {
+        const found = options.pid !== undefined ? await this.windowOf(options.pid, 'back') : await this.findWindow(options.window ?? '', 'back')
+        hwnd = found.hwnd
+        label = `后台桌面的窗口「${found.title}」`
+      }
+      const raw = await win.capture(hwnd)
+      const fitted = fitPng(raw.png, this.#maxEdge())
+      return { png: fitted.png, frame: { target, label, lockKey: 'backdesk', originX: raw.x, originY: raw.y, scale: fitted.scale, width: fitted.width, height: fitted.height, ...(hwnd === 0 ? {} : { hwnd, deviceWidth: raw.width, deviceHeight: raw.height }) } }
+    }
     if (target === 'monitor') {
-      const list = numbered(await this.#win.monitors())
+      const list = numbered(await this.#win().monitors())
       if (list.length === 0) throw new Error('没有找到显示器')
       let n = options.monitor
       if (n === undefined && (options.window !== undefined || options.pid !== undefined)) {
@@ -128,7 +168,7 @@ export class Screens {
       n ??= list.findIndex(m => m.primary) + 1 || 1
       const monitor = list[n - 1]
       if (monitor === undefined) throw new Error(`没有第 ${n} 块屏幕：一共 ${list.length} 块（从左到右数）`)
-      const fitted = fitPng(await this.#win.captureRect(monitor), this.#maxEdge())
+      const fitted = fitPng(await this.#win().captureRect(monitor), this.#maxEdge())
       return { png: fitted.png, frame: { target, label: monitorLabel(n, monitor, list.length), lockKey: 'desktop', originX: monitor.x, originY: monitor.y, scale: fitted.scale, width: fitted.width, height: fitted.height } }
     }
     let hwnd = 0
@@ -138,43 +178,45 @@ export class Screens {
       hwnd = found.hwnd
       label = `窗口「${found.title}」`
     }
-    const raw = await this.#win.capture(hwnd)
+    const raw = await this.#win().capture(hwnd)
     const fitted = fitPng(raw.png, this.#maxEdge())
     return { png: fitted.png, frame: { target, label, lockKey: 'desktop', originX: raw.x, originY: raw.y, scale: fitted.scale, width: fitted.width, height: fitted.height, ...(hwnd === 0 ? {} : { hwnd, deviceWidth: raw.width, deviceHeight: raw.height }) } }
   }
 
   /** The main window of a process or its children. @throws Error when it has none on the screen. */
-  async windowOf(pid: number): Promise<WinWindow> {
-    const pids = new Set(await this.#win.tree(pid).catch(() => [pid]))
-    const windows = (await this.#win.windows()).filter(w => pids.has(w.pid))
+  async windowOf(pid: number, desk: Desk = 'main'): Promise<WinWindow> {
+    const win = this.#win(desk)
+    const pids = new Set(await win.tree(pid).catch(() => [pid]))
+    const windows = (await win.windows()).filter(w => pids.has(w.pid))
     const found = mainWindow(windows)
     if (found === undefined) throw new Error(`进程 ${pid}（和它的子进程）没有可见的窗口`)
     return found
   }
 
   /** The monitors, numbered left to right from 1. */
-  async monitors(): Promise<WinMonitor[]> {
-    return numbered(await this.#win.monitors())
+  async monitors(desk: Desk = 'main'): Promise<WinMonitor[]> {
+    return numbered(await this.#win(desk).monitors())
   }
 
   /** @throws Error when no visible window's title contains `title`, listing what there is. */
-  async findWindow(title: string): Promise<WinWindow> {
-    const windows = await this.#win.windows()
+  async findWindow(title: string, desk: Desk = 'main'): Promise<WinWindow> {
+    const windows = await this.#win(desk).windows()
     const wanted = title.trim().toLowerCase()
     const found = windows.find(w => w.title.toLowerCase() === wanted) ?? windows.find(w => wanted !== '' && w.title.toLowerCase().includes(wanted))
-    if (found === undefined) throw new Error(`没有标题包含「${title}」的窗口。现有窗口：${windows.slice(0, 15).map(w => w.title).join('、') || '（没有）'}`)
+    if (found === undefined) throw new Error(`${desk === 'back' ? '后台桌面里' : ''}没有标题包含「${title}」的窗口。现有窗口：${windows.slice(0, 15).map(w => w.title).join('、') || '（没有）'}`)
     return found
   }
 
-  windows(): Promise<WinWindow[]> {
-    return this.#win.windows()
+  windows(desk: Desk = 'main'): Promise<WinWindow[]> {
+    return this.#win(desk).windows()
   }
 
   /** A run's windows (its processes' and its game's), topmost first, and which are covered. */
-  async runWindows(owner: { pid: number | undefined; processes: readonly string[] }): Promise<RunWindow[]> {
-    const pids = new Set(owner.pid === undefined ? [] : await this.#win.tree(owner.pid).catch(() => [owner.pid!]))
+  async runWindows(owner: { pid: number | undefined; processes: readonly string[] }, desk: Desk = 'main'): Promise<RunWindow[]> {
+    const win = this.#win(desk)
+    const pids = new Set(owner.pid === undefined ? [] : await win.tree(owner.pid).catch(() => [owner.pid!]))
     const own: RunOwner = { pids, processes: owner.processes }
-    return runWindows(await this.#win.windows(), ownedBy(own))
+    return runWindows(await win.windows(), ownedBy(own))
   }
 
   /**
@@ -184,13 +226,13 @@ export class Screens {
    * only once it runs again).
    * @returns the run's windows now; `raised`: titles brought into sight; `hidden`: still out of sight (behind an always-on-top window, or one run as administrator).
    */
-  async reveal(owner: { pid: number | undefined; processes: readonly string[] }): Promise<{ windows: RunWindow[]; raised: string[]; hidden: string[] }> {
-    const before = await this.runWindows(owner)
+  async reveal(owner: { pid: number | undefined; processes: readonly string[] }, desk: Desk = 'main'): Promise<{ windows: RunWindow[]; raised: string[]; hidden: string[] }> {
+    const before = await this.runWindows(owner, desk)
     const raise = toRaise(before)
     let after = before
     if (raise.length > 0) {
-      await this.#win.raise(raise.map(w => w.hwnd))
-      after = await this.runWindows(owner)
+      await this.#win(desk).raise(raise.map(w => w.hwnd))
+      after = await this.runWindows(owner, desk)
     }
     const out = new Set(after.filter(unseen).map(s => s.window.hwnd))
     return {
@@ -205,29 +247,31 @@ export class Screens {
    * sight), else its main window's; the whole desktop when it has no window on any.
    * @returns also `area`: what was captured, in words.
    */
-  async captureFor(owner: { pid: number | undefined; processes: readonly string[] }): Promise<{ png: Buffer; raised: string[]; hidden: string[]; area: string }> {
-    const { windows, raised, hidden } = await this.reveal(owner)
-    const list = numbered(await this.#win.monitors().catch(() => []))
+  async captureFor(owner: { pid: number | undefined; processes: readonly string[] }, desk: Desk = 'main'): Promise<{ png: Buffer; raised: string[]; hidden: string[]; area: string }> {
+    const { windows, raised, hidden } = await this.reveal(owner, desk)
+    const win = this.#win(desk)
+    if (desk === 'back') return { png: (await win.capture(0)).png, raised, hidden, area: '后台桌面' }
+    const list = numbered(await win.monitors().catch(() => []))
     const shown = windows.map(s => s.window).filter(w => !w.minimized)
     const anchor = shown.find(w => w.dialog === true && w.transparent !== true) ?? mainWindow(shown)
     const n = list.length > 1 && anchor !== undefined ? monitorOf(anchor, list) : undefined
     if (n !== undefined) {
       const monitor = list[n - 1]!
-      return { png: await this.#win.captureRect(monitor), raised, hidden, area: `${monitorLabel(n, monitor, list.length)}，「${anchor!.title}」在这块屏幕上` }
+      return { png: await win.captureRect(monitor), raised, hidden, area: `${monitorLabel(n, monitor, list.length)}，「${anchor!.title}」在这块屏幕上` }
     }
-    return { png: (await this.#win.capture(0)).png, raised, hidden, area: '桌面' }
+    return { png: (await win.capture(0)).png, raised, hidden, area: '桌面' }
   }
 
-  async focus(title: string): Promise<WinWindow> {
-    const found = await this.findWindow(title)
-    await this.#win.focus(found.hwnd)
+  async focus(title: string, desk: Desk = 'main'): Promise<WinWindow> {
+    const found = await this.findWindow(title, desk)
+    await this.#win(desk).focus(found.hwnd)
     return found
   }
 
   /** @throws Error when the window would not take the keyboard (keys would go elsewhere). */
   async #focusFor(frame: Frame, keyboard: boolean): Promise<void> {
     if (frame.hwnd === undefined) return
-    const focused = await this.#win.focus(frame.hwnd)
+    const focused = await this.#win(deskOf(frame.target)).focus(frame.hwnd)
     if (keyboard && !focused) throw new Error(`没能把${frame.label}切到最前（按键会落到别的窗口上）；先点一下这个窗口再试`)
   }
 
@@ -236,8 +280,8 @@ export class Screens {
    * @throws Error when it closed, was minimized or changed size: the screenshot no longer matches.
    */
   async #now(frame: Frame): Promise<Frame> {
-    if (frame.target !== 'window' || frame.hwnd === undefined || frame.deviceWidth === undefined || frame.deviceHeight === undefined) return frame
-    const rect = await this.#win.rect(frame.hwnd)
+    if ((frame.target !== 'window' && frame.target !== 'background_window') || frame.hwnd === undefined || frame.deviceWidth === undefined || frame.deviceHeight === undefined) return frame
+    const rect = await this.#win(deskOf(frame.target)).rect(frame.hwnd)
     if (rect === undefined) throw new Error(`${frame.label}已经关掉或最小化了：先用 screen_capture 重新截图`)
     if (Math.abs(rect.width - frame.deviceWidth) > 2 || Math.abs(rect.height - frame.deviceHeight) > 2) throw new Error(`${frame.label}的大小变了（${frame.deviceWidth}×${frame.deviceHeight} → ${rect.width}×${rect.height}）：先用 screen_capture 重新截图`)
     return rect.x === frame.originX && rect.y === frame.originY ? frame : { ...frame, originX: rect.x, originY: rect.y }
@@ -252,7 +296,7 @@ export class Screens {
       return
     }
     await this.#focusFor(frame, false)
-    await this.#win.call('click', { x: at.x, y: at.y, button: options.button ?? 'left', double: options.double === true })
+    await this.#win(deskOf(frame.target)).call('click', { x: at.x, y: at.y, button: options.button ?? 'left', double: options.double === true })
   }
 
   async swipe(frame: Frame, x1: number, y1: number, x2: number, y2: number, ms: number): Promise<void> {
@@ -262,7 +306,7 @@ export class Screens {
     const duration = Math.max(50, Math.min(5000, Math.round(ms)))
     if (frame.target === 'emulator') return void await this.#shell(frame, ['input', 'swipe', String(a.x), String(a.y), String(b.x), String(b.y), String(duration)])
     await this.#focusFor(frame, false)
-    await this.#win.call('drag', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, ms: duration }, duration + 10_000)
+    await this.#win(deskOf(frame.target)).call('drag', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, ms: duration }, duration + 10_000)
   }
 
   async scroll(frame: Frame, x: number, y: number, notches: number): Promise<void> {
@@ -273,7 +317,7 @@ export class Screens {
       const dy = Math.round(-notches * 120 / frame.scale)
       return void await this.#shell(frame, ['input', 'swipe', String(at.x), String(at.y), String(at.x), String(Math.max(0, at.y + dy)), '300'])
     }
-    await this.#win.call('scroll', { x: at.x, y: at.y, notches: Math.round(notches) })
+    await this.#win(deskOf(frame.target)).call('scroll', { x: at.x, y: at.y, notches: Math.round(notches) })
   }
 
   async key(frame: Frame, key: string): Promise<void> {
@@ -283,7 +327,7 @@ export class Screens {
       return void await this.#shell(frame, ['input', 'keyevent', String(code)])
     }
     await this.#focusFor(frame, true)
-    await this.#win.call('keys', { keys: key })
+    await this.#win(deskOf(frame.target)).call('keys', { keys: key })
   }
 
   async type(frame: Frame, text: string): Promise<void> {
@@ -293,7 +337,7 @@ export class Screens {
       return void await this.#shell(frame, ['input', 'text', `'${text.replace(/ /g, '%s').replace(/'/g, `'\\''`)}'`])
     }
     await this.#focusFor(frame, true)
-    await this.#win.call('type', { text })
+    await this.#win(deskOf(frame.target)).call('type', { text })
   }
 
   async #shell(frame: Frame, args: string[]): Promise<void> {

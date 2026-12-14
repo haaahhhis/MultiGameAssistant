@@ -25,16 +25,26 @@ export const DEFAULT_LAUNCH: LaunchSettings = { mode: 'auto' }
 
 export class LaunchStore {
   readonly #root: string
+  /** The settings as last read or written, for callers that cannot wait (the pipeline check). */
+  readonly #seen = new Map<string, LaunchSettings>()
   constructor(dataDir: string) {
     this.#root = join(dataDir, 'configs')
   }
 
   async get(scriptId: string): Promise<LaunchSettings> {
+    let settings: LaunchSettings
     try {
-      return { ...DEFAULT_LAUNCH, ...JSON.parse(await readFile(join(this.#root, scriptId, 'launch.json'), 'utf8')) as Partial<LaunchSettings> }
+      settings = { ...DEFAULT_LAUNCH, ...JSON.parse(await readFile(join(this.#root, scriptId, 'launch.json'), 'utf8')) as Partial<LaunchSettings> }
     } catch {
-      return DEFAULT_LAUNCH
+      settings = DEFAULT_LAUNCH
     }
+    this.#seen.set(scriptId, settings)
+    return settings
+  }
+
+  /** The settings as last read or written here; undefined before the first read. */
+  peek(scriptId: string): LaunchSettings | undefined {
+    return this.#seen.get(scriptId)
   }
 
   async set(scriptId: string, patch: { [K in keyof LaunchSettings]?: LaunchSettings[K] | null | undefined }): Promise<LaunchSettings> {
@@ -48,6 +58,7 @@ export class LaunchStore {
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'launch.json.tmp'), `${JSON.stringify(next, null, 2)}\n`)
     await rename(join(dir, 'launch.json.tmp'), join(dir, 'launch.json'))
+    this.#seen.set(scriptId, next as LaunchSettings)
     return next as LaunchSettings
   }
 }
@@ -141,6 +152,8 @@ export interface GameStart {
   readonly stopProgram?: (name: string, force: boolean) => Promise<void>
   readonly launchMaaEnd?: (start: GameStart) => Promise<void>
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** Run a program to its end somewhere else (the background desktop); execFile here otherwise. */
+  readonly exec?: (file: string, args: readonly string[], options: { cwd: string; timeoutMs: number; signal?: AbortSignal | undefined }) => Promise<{ code: number | null; stdout: string; stderr: string }>
 }
 
 /** How long a PC game may take to close after being asked before it is ended. */
@@ -266,8 +279,16 @@ export function launchMaaEnd(start: GameStart): Promise<void> {
     ...(launcher === undefined ? {} : { LaunchGamePCLauncherExe: { LauncherExe: launcher } }),
     LaunchGamePCGameSetting: 'No',
   }
+  const program = join(start.scriptDir, 'agent', 'go-service.exe')
+  const args = ['--pretask', 'LaunchGamePC', JSON.stringify(options)]
+  if (start.exec !== undefined) {
+    return start.exec(program, args, { cwd: start.scriptDir, timeoutMs: 240_000, signal: start.signal }).then(result => {
+      if (result.code !== 0) throw new Error(`MaaEnd LaunchGamePC 启动失败（退出码 ${result.code}）${result.stderr.trim() ? `\n${result.stderr.trim().slice(-2000)}` : ''}`)
+      start.line('MaaEnd LaunchGamePC 完成，游戏窗口已就绪')
+    })
+  }
   return new Promise((resolve, reject) => {
-    execFile(join(start.scriptDir, 'agent', 'go-service.exe'), ['--pretask', 'LaunchGamePC', JSON.stringify(options)], {
+    execFile(program, args, {
       cwd: start.scriptDir, signal: start.signal, timeout: 240_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
     }, (error, _stdout, stderr) => {
       if (error !== null) {

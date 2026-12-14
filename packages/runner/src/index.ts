@@ -12,12 +12,12 @@ import type {} from '@adg/gateway'
 import type {} from '@adg/script-registry'
 import { RUNS_CAPABILITY, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
-import { Runner, type EmulatorBridge, type LibraryView } from './runs.ts'
+import { Runner, type BackdeskBridge, type EmulatorBridge, type LibraryView } from './runs.ts'
 import { configStatus, importConfig, readConfig } from './config.ts'
 import { runnerTools } from './tools.ts'
 import { runLogsPart } from './export.ts'
 
-export { Runner, killTree, parseDuration, type EmulatorBridge, type LibraryView, type RunListener, type RunnerOptions } from './runs.ts'
+export { Runner, killTree, parseDuration, type BackdeskBridge, type EmulatorBridge, type RunChild, type LibraryView, type RunListener, type RunnerOptions } from './runs.ts'
 export { applyPatches, editText, setIn } from './patch.ts'
 export { ConfigProfiles, declaredFiles, type Injection, type ProfileStatus } from './profiles.ts'
 export { BusyError, ResourceLocks, describe as describeResource, type Holder } from './locks.ts'
@@ -30,6 +30,8 @@ declare module '@deepseek-ai/cordis' {
     adgRunner: AdgRunner
     /** Provided by `@adg/emulator`; declared here so the runner can use it without depending on it. */
     adgEmulators?: EmulatorBridge
+    /** Provided by `@adg/backdesk` (the background desktop); declared here for the same reason. */
+    adgBackdesk?: BackdeskBridge
   }
 }
 
@@ -55,6 +57,7 @@ export class AdgRunner extends Service {
       library: { get: id => scripts.library.get(id), packOf: id => scripts.library.packOf(id) },
       dataDir: spec.dataDir,
       emulators: () => ctx.get('adgEmulators'),
+      backdesk: () => ctx.get('adgBackdesk'),
       onState: run => {
         ctx.get('adgGateway')?.broadcast('runs/state', run)
         // One more clean run of the script to learn from (优化脚本).

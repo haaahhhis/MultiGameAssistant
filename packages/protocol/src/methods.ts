@@ -7,6 +7,7 @@
  */
 import { z } from 'zod'
 import { LiveAttempt, LiveFrame, SessionEvent } from './events.ts'
+import { BackdeskNotifications, BackdeskRequests } from './backdesk.ts'
 import { EmulatorNotifications, EmulatorRequests } from './emulators.ts'
 import { PackNotifications, PackRequests } from './packs.ts'
 import { GuardNotifications, GuardRequests } from './guard.ts'
@@ -744,6 +745,7 @@ export const Requests = {
   ...RunRequests,
   ...GuardRequests,
   ...EmulatorRequests,
+  ...BackdeskRequests,
   ...PackRequests,
   ...MonitorRequests,
   ...NotifyRequests,
@@ -814,6 +816,7 @@ export const Notifications = {
   ...RunNotifications,
   ...GuardNotifications,
   ...EmulatorNotifications,
+  ...BackdeskNotifications,
   ...PackNotifications,
   ...MonitorNotifications,
   ...NotifyNotifications,

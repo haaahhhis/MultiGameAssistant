@@ -71,6 +71,7 @@ export class AdgOrchestrator extends Service {
       packOf: (id: string) => scripts.library.packOf(id),
       // 子流水线 nodes call saved pipelines.
       pipeline: (id: string) => (pipelines?.has(id) ? pipelines.get(id) : undefined),
+      background: (id: string) => ctx.adgRunner.runner.launch.peek(id)?.background === true,
     }
     const conversations = () => {
       const sessions = ctx.get('sessionController')

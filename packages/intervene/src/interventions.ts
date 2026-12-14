@@ -28,8 +28,8 @@ import { fitPng } from './png.ts'
 
 export interface InterventionDeps {
   readonly runner: Pick<Runner, 'get' | 'processId' | 'restart' | 'stop' | 'note'>
-  /** Suspend or resume a process tree. @returns how many processes changed. */
-  readonly suspend: (pid: number, resume: boolean) => Promise<number>
+  /** Suspend or resume a process tree (the run's: it may be in the background desktop). @returns how many processes changed. */
+  readonly suspend: (pid: number, resume: boolean, runId: string) => Promise<number>
   /**
    * Settle the incident the way a person would (the monitor's 重试 / 继续 /
    * 忽略), for a conclusion that comes after the intervention ended.
@@ -42,7 +42,7 @@ export interface InterventionDeps {
   /** Why the agent cannot look at screenshots now (no image-capable model), if so. */
   readonly visionProblem: () => Promise<string | undefined>
   /** Where the agent can act, in words, for the prompt (e.g. "模拟器 127.0.0.1:16384（target=emulator）"). */
-  readonly describeTargets: (run: { resources: readonly string[] }) => string
+  readonly describeTargets: (run: { resources: readonly string[]; background?: boolean | undefined }) => string
   /**
    * The run's windows on the desktop (its processes' and its game's), topmost
    * first, after bringing any out of sight (an error box behind another
@@ -302,14 +302,15 @@ export class Interventions {
     if (mode === 'act' && alive) {
       const pid = this.#deps.runner.processId(incident.runId)
       if (pid !== undefined) {
-        const changed = await this.#deps.suspend(pid, false).catch(error => { this.#deps.log.warn(`pausing ${incident.runId} failed: ${String(error)}`); return 0 })
+        const changed = await this.#deps.suspend(pid, false, incident.runId).catch(error => { this.#deps.log.warn(`pausing ${incident.runId} failed: ${String(error)}`); return 0 })
         this.#setPaused(item, changed > 0)
         if (item.paused) this.#deps.runner.note(incident.runId, 'agent 正在处理异常，脚本已暂停')
       }
     }
     const active: Active = {
       id: item.id, runId: incident.runId, mode, controller: new AbortController(),
-      allowedKeys: new Set(mode === 'act' && alive ? (run?.resources ?? []).filter(r => r === 'desktop' || r.startsWith('adb:')) : []),
+      // A run in the background desktop: the agent acts there (its lock, also for window tasks that hold none).
+      allowedKeys: new Set(mode === 'act' && alive ? [...(run?.resources ?? []).filter(r => r === 'desktop' || r === 'backdesk' || r.startsWith('adb:')), ...(run?.background === true ? ['backdesk'] : [])] : []),
     }
     this.#active.set(item.id, active)
 
@@ -327,7 +328,7 @@ export class Interventions {
       const reply = await conversations.handOff({
         to: { id: INTERVENE_ROLE.id, name: INTERVENE_ROLE.name }, by: '监控', title: incident.title, focus, relay: true,
         onWorker: id => { worker = active.workerId = id; this.#bySession.set(id, [item.id]) },
-        task: this.#prompt(incident, mode, item.paused, alive, run?.resources ?? [], windows, related),
+        task: this.#prompt(incident, mode, item.paused, alive, { resources: run?.resources ?? [], background: run?.background }, windows, related),
         signal: AbortSignal.any([active.controller.signal, timeout]),
         ...(screenshot === undefined ? {} : { images: [overview(screenshot)] }),
       })
@@ -414,13 +415,13 @@ export class Interventions {
   async #resume(item: Intervention): Promise<void> {
     if (!item.paused || item.runId === undefined) return
     const pid = this.#deps.runner.processId(item.runId)
-    if (pid !== undefined) await this.#deps.suspend(pid, true)
+    if (pid !== undefined) await this.#deps.suspend(pid, true, item.runId)
     this.#setPaused(item, false)
     try { this.#deps.runner.note(item.runId, '异常已处理，脚本继续运行') } catch { /* the run is gone */ }
   }
 
-  #prompt(incident: Incident, mode: 'diagnose' | 'act', paused: boolean, alive: boolean, resources: readonly string[], windows: readonly RunWindow[] = [], related: readonly Incident[] = []): string {
-    const targets = this.#deps.describeTargets({ resources })
+  #prompt(incident: Incident, mode: 'diagnose' | 'act', paused: boolean, alive: boolean, run: { resources: readonly string[]; background?: boolean | undefined }, windows: readonly RunWindow[] = [], related: readonly Incident[] = []): string {
+    const targets = this.#deps.describeTargets(run)
     const clock = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
     return [
       `自动脚本运行中出了问题，需要你看一下。（发现于 ${clock(incident.createdAt)}；你可能是排队之后才开始处理的。）`,

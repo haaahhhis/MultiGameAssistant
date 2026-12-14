@@ -9,7 +9,7 @@
  * rule, else the exit code. The runner never decides success on its own
  * signals (the black-box rule).
  */
-import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { launchCommand, renderTask, type LaunchCommand, type LogRule, type ScriptManifest } from '@adg/pack-schema'
@@ -64,6 +64,48 @@ export interface EmulatorBridge {
   appInfo?(pkg: string, live?: boolean): Promise<{ label?: string | undefined; icon?: { mediaType: string; data: string } | undefined } | undefined>
 }
 
+/** A program a run follows: a Node child process, or one in the background desktop (@adg/backdesk). */
+export interface RunChild {
+  readonly pid?: number | undefined
+  readonly exitCode: number | null
+  readonly stdout: NodeJS.ReadableStream | null
+  readonly stderr: NodeJS.ReadableStream | null
+  once(event: 'exit', listener: (code: number | null) => void): unknown
+  once(event: 'spawn', listener: () => void): unknown
+  once(event: 'error', listener: (error: Error) => void): unknown
+  kill(signal?: NodeJS.Signals | number): boolean
+}
+
+/**
+ * What the runner needs from the background desktop plugin (@adg/backdesk):
+ * a Windows child session where a script's desktop tasks run without taking
+ * the person's mouse and keyboard.
+ */
+export interface BackdeskBridge {
+  /**
+   * Make sure it is signed in and its helper answers (signing in when needed).
+   * @returns its session number. @throws Error saying what to do (set it up, save the password…).
+   */
+  prepare(options: { signal: AbortSignal; onStatus: (text: string) => void }): Promise<{ session: number }>
+  /** Start a program there with its output followed, like spawn. */
+  spawn(file: string, args: readonly string[], options: { cwd: string; verbatim?: boolean }): RunChild
+  /** Start a program there on its own (a game): it outlives the run. */
+  startProgram(exe: string): Promise<void>
+  /** Is a program with this image name (StarRail.exe) running there? */
+  processRunning(name: string): Promise<boolean>
+  /** Run a program there to its end. */
+  exec(file: string, args: readonly string[], options: { cwd: string; timeoutMs: number; signal?: AbortSignal | undefined }): Promise<{ code: number | null; stdout: string; stderr: string }>
+  /**
+   * One operation of the desktop helper inside it (`windows`, `capture`, `click`… as the main desktop's).
+   * @throws Error when it is not running.
+   */
+  call<T = unknown>(op: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<T>
+  /** It is signed in and its helper answers. */
+  readonly ready: boolean
+  /** A run uses it until the returned release: it is not signed out under the run. */
+  hold(runId: string): () => void
+}
+
 /** Live feed of runs for other plugins (the monitor). Listener errors are ignored. */
 export interface RunListener {
   state?(run: RunInfo): void
@@ -76,6 +118,8 @@ export interface RunnerOptions {
   /** Where run records, logs and config backups go (`<dataDir>/runs/<id>/`). */
   readonly dataDir: string
   readonly emulators?: () => EmulatorBridge | undefined
+  /** The background desktop, for scripts set to run there. */
+  readonly backdesk?: () => BackdeskBridge | undefined
   readonly onState: (run: RunInfo) => void
   readonly onLog: (runId: string, lines: RunLogLine[]) => void
   /** Map the pack's program to what is actually spawned (tests run fake scripts through Node). Default: launchCommand (a .bat through cmd.exe). */
@@ -104,7 +148,7 @@ export interface RunnerOptions {
 interface ActiveRun {
   info: RunInfo
   mode: 'task' | 'settings'
-  child?: ChildProcess
+  child?: RunChild
   stopRequested: boolean
   /** Why it was stopped, when not by a plain user request. */
   stopReason?: string
@@ -446,11 +490,13 @@ export class Runner {
         lines.push(`使用模拟器 ${emulator.label}（${emulator.address}）`)
       } else {
         if (settings.pcExe === undefined && settings.pcLaunch !== 'maaend') throw new Error(`还没有设置${name}的程序位置：在脚本页「启动游戏」里点「自动查找」或「选择文件」`)
-        release = this.locks.acquire(['desktop'], holder)
+        release = this.locks.acquire([settings.background === true ? 'backdesk' : 'desktop'], holder)
       }
+      const desk = where === 'pc' && settings.background === true ? await this.#prepareDesk(signal, text => lines.push(text)) : undefined
       await ensureGame({
         manifest, settings: { ...settings, mode: 'platform' }, input: where === 'emulator' ? 'adb' : 'desktop', scriptDir: script.dir ?? '', address,
-        android: this.#options.emulators?.(), signal, line: text => lines.push(text), ...this.#options.game,
+        android: this.#options.emulators?.(), signal, line: text => lines.push(text),
+        ...(desk === undefined ? {} : deskGame(desk, text => lines.push(text))), ...this.#options.game,
       })
       return lines
     } finally {
@@ -482,7 +528,7 @@ export class Runner {
         if (address === undefined) return ['模拟器没有在运行，游戏也就没开着']
         release = this.locks.acquire([`adb:${address}`], holder)
       } else {
-        release = this.locks.acquire(['desktop'], holder)
+        release = this.locks.acquire([settings.background === true ? 'backdesk' : 'desktop'], holder)
       }
       await closeGame({
         manifest, settings, input: where === 'emulator' ? 'adb' : 'desktop', address,
@@ -494,10 +540,26 @@ export class Runner {
     }
   }
 
+  /** A desktop or window task of a script set to run in the background desktop. */
+  async #inBackground(scriptId: string, input: string): Promise<boolean> {
+    if (input !== 'desktop' && input !== 'window') return false
+    return (await this.launch.get(scriptId)).background === true
+  }
+
+  /** The background desktop signed in and its helper answering. @throws Error when it is not loaded or cannot start. */
+  async #prepareDesk(signal: AbortSignal, onStatus: (text: string) => void): Promise<BackdeskBridge> {
+    const desk = this.#options.backdesk?.()
+    if (desk === undefined) throw new Error('这个脚本设成在后台桌面运行，但后台桌面没有加载（Windows 才有）；在脚本页「启动游戏」里关掉「在后台桌面运行」')
+    onStatus('准备后台桌面…')
+    const { session } = await desk.prepare({ signal, onStatus })
+    onStatus(`后台桌面已就绪（子会话 ${session}）`)
+    return desk
+  }
+
   async #keys(scriptId: string, resources: { input: string; account?: string | undefined }): Promise<string[]> {
     // Most telling first: a busy desktop says more than "the same script" (both are true).
     const keys: string[] = []
-    if (resources.input === 'desktop') keys.push('desktop')
+    if (resources.input === 'desktop') keys.push(await this.#inBackground(scriptId, resources.input) ? 'backdesk' : 'desktop')
     if (resources.input === 'adb') {
       const expected = await this.#options.emulators?.()?.expectedAddress?.().catch(() => undefined)
       if (expected !== undefined) keys.push(`adb:${expected}`)
@@ -551,6 +613,8 @@ export class Runner {
     const keys = await this.#keys(scriptId, resources)
     run.release.push(this.locks.acquire(keys, { runId, label: `${script.name} · ${run.info.taskTitle}` }))
     run.info.resources = keys.filter(k => !k.startsWith('script:'))
+    const background = await this.#inBackground(scriptId, resources.input)
+    if (background) run.info.background = true
     this.#runs.set(runId, run)
     if (adopted !== undefined) {
       this.#successors.set(adopted, Promise.resolve(run.info))
@@ -580,6 +644,13 @@ export class Runner {
       if (mode === 'task' && options.retryOf === undefined && this.#options.updateFirst !== undefined) dir = await this.#updateFirst(run, scriptId)
       const vars: Record<string, string> = { dir }
       let emulatorManaged = false
+      // Desktop tasks of a script set so: in the background desktop, its game and the script both.
+      let desk: BackdeskBridge | undefined
+      if (background) {
+        desk = await this.#prepareDesk(run.controller.signal, text => this.#line(run, 'adg', text))
+        run.release.push(desk.hold(runId))
+        this.#line(run, 'adg', '这次在后台桌面运行，不占用鼠标键盘')
+      }
       if (resources.input === 'adb') {
         const bridge = this.#options.emulators?.()
         if (bridge === undefined) throw new Error('这个任务需要安卓模拟器，但模拟器插件没有加载')
@@ -624,6 +695,7 @@ export class Runner {
           manifest, settings: await this.launch.get(scriptId), input: resources.input, scriptDir: dir, params: rendered.params, address: vars['adb'],
           android: this.#options.emulators?.(), signal: run.controller.signal, line: text => this.#line(run, 'adg', text),
           launched: where => { launchedGame = where },
+          ...(desk === undefined ? {} : deskGame(desk, text => this.#line(run, 'adg', text))),
           ...this.#options.game,
         })
         run.controller.signal.throwIfAborted()
@@ -633,7 +705,9 @@ export class Runner {
       const cwd = rendered.cwd === undefined ? dir : inside(dir, rendered.cwd)
       const command = (this.#options.command ?? ((file, args): LaunchCommand => launchCommand(file, args, process.platform, process.env['ComSpec'])))(exe, rendered.args)
       run.info.command = [exe, ...rendered.args]
-      const child = spawn(command.file, [...command.args], { cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: command.verbatim === true })
+      const child: RunChild = desk === undefined
+        ? spawn(command.file, [...command.args], { cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: command.verbatim === true })
+        : desk.spawn(command.file, command.args, { cwd, verbatim: command.verbatim === true })
       run.child = child
       await new Promise<void>((resolve, reject) => {
         child.once('spawn', () => resolve())
@@ -1081,8 +1155,17 @@ export function parseDuration(value: string | undefined): number | undefined {
   return Number(match[1]) * ({ s: 1000, m: 60_000, h: 3_600_000 } as const)[match[2] as 's' | 'm' | 'h']
 }
 
-/** End a process and everything it started. */
-export function killTree(child: ChildProcess): Promise<void> {
+/** The game start hooks for the background desktop: the game is started, looked for and launched there. */
+function deskGame(desk: BackdeskBridge, line: (text: string) => void): Pick<GameStart, 'processRunning' | 'startProgram' | 'exec'> {
+  return {
+    processRunning: name => desk.processRunning(name),
+    startProgram: exe => { void desk.startProgram(exe).catch(error => line(`在后台桌面启动 ${exe} 失败：${error instanceof Error ? error.message : String(error)}`)) },
+    exec: (file, args, options) => desk.exec(file, args, options),
+  }
+}
+
+/** End a process and everything it started (also one in the background desktop: the same user's). */
+export function killTree(child: RunChild): Promise<void> {
   return new Promise(resolve => {
     if (child.pid === undefined || child.exitCode !== null) return resolve()
     child.once('exit', () => resolve())

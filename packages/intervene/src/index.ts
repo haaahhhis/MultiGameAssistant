@@ -23,20 +23,37 @@ import { sessionConversations } from '@adg/notify'
 import { INTERVENE_CAPABILITY, type Incident, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
 import { INTERVENE_ROLE, Interventions, type Outcome } from './interventions.ts'
-import { Screens } from './screens.ts'
+import { Screens, type Desk } from './screens.ts'
 import { screenTools } from './tools.ts'
-import { WinHelper } from './winhelper.ts'
+import { WinHelper, WinOps } from './winhelper.ts'
 
 export { Interventions, type Active, type InterventionDeps, type Outcome } from './interventions.ts'
-export { Screens, toDevice, type AdbPort, type Frame, type Shot, type TargetKind } from './screens.ts'
+export { deskOf, Screens, toDevice, type AdbPort, type Desk, type Frame, type Shot, type TargetKind } from './screens.ts'
 export { screenTools, type ScreenToolDeps } from './tools.ts'
-export { WinHelper, type WinWindow } from './winhelper.ts'
+export { compileCSharp, cscPath, sourceHash, WIN_CSHARP, WinHelper, WinOps, type WinMonitor, type WinWindow } from './winhelper.ts'
 export { coveredShare, ownedBy, runWindows, toRaise, unseen, type RunOwner, type RunWindow } from './hidden.ts'
 export { decodePng, encodePng, fitPng, pngSize, shrink, type Raster } from './png.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     adgIntervene: AdgIntervene
+  }
+}
+
+/** The background desktop's helper (@adg/backdesk) behind the same operations as the desktop helper. */
+class RemoteWin extends WinOps {
+  private readonly send: <T>(op: string, args?: Record<string, unknown>, timeoutMs?: number) => Promise<T>
+  constructor(send: <T>(op: string, args?: Record<string, unknown>, timeoutMs?: number) => Promise<T>) {
+    super()
+    this.send = send
+  }
+
+  call<T = unknown>(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
+    return this.send<T>(op, args, timeoutMs)
+  }
+
+  dispose(): void {
+    this.disposeTemp()
   }
 }
 
@@ -52,6 +69,7 @@ export type Config = z.input<typeof ConfigSchema>
 
 export class AdgIntervene extends Service {
   static inject = ['adgRunner']
+  private readonly runner: Context['adgRunner']['runner']
   readonly interventions: Interventions
   readonly ready: Promise<void>
   readonly screens: Screens
@@ -62,12 +80,24 @@ export class AdgIntervene extends Service {
     super(ctx, 'adgIntervene')
     const spec = ConfigSchema.parse(config)
     const log = ctx.logger('adg-intervene')
-    const runner = ctx.adgRunner.runner
+    const runner = this.runner = ctx.adgRunner.runner
     // The compiled desktop helper is kept with the plugin's data, so it is built once.
     const helper = new WinHelper({ cacheDir: join(spec.dataDir, 'intervene', 'bin') })
     ctx.effect(() => () => helper.dispose(), 'adg-intervene helper')
 
-    const screens = this.screens = new Screens({ adb: () => ctx.get('adgEmulators'), win: helper, maxEdge: () => spec.maxEdge })
+    // The background desktop, while it is running (ctx.adgBackdesk is declared by @adg/runner).
+    const remote = new RemoteWin((op, args, timeoutMs) => {
+      const desk = ctx.get('adgBackdesk')
+      return desk === undefined ? Promise.reject(new Error('后台桌面没有加载')) : desk.call(op, args, timeoutMs)
+    })
+    ctx.effect(() => () => remote.dispose(), 'adg-intervene background desktop')
+    const back = () => (ctx.get('adgBackdesk')?.ready === true ? remote : undefined)
+    /** Where a run's windows are: the background desktop for runs there. */
+    const deskOfRun = (runId: string): Desk => {
+      try { return runner.get(runId).background === true ? 'back' : 'main' } catch { return 'main' }
+    }
+
+    const screens = this.screens = new Screens({ adb: () => ctx.get('adgEmulators'), win: helper, back, maxEdge: () => spec.maxEdge })
     const ownerOf = this.runOwner = async runId => {
       let pid: number | undefined
       try { pid = runner.processId(runId) } catch { pid = undefined }
@@ -86,7 +116,7 @@ export class AdgIntervene extends Service {
 
     const interventions = new Interventions({
       runner,
-      suspend: (pid, resume) => helper.call<number>('suspend', { pid, resume }),
+      suspend: (pid, resume, runId) => (deskOfRun(runId) === 'back' ? remote : helper).call<number>('suspend', { pid, resume }),
       conversations: () => {
         const sessions = ctx.get('sessionController')
         return sessions === undefined ? undefined : sessionConversations(sessions, () => ctx.get('adgGateway')?.workspaceDir(), (id, f) => ctx.get('adgGateway')?.skillScope.setFocus(id, f) ?? Promise.resolve(), () => ctx.get('adgGateway'))
@@ -103,9 +133,10 @@ export class AdgIntervene extends Service {
         if (sub !== undefined && !(await sees(sub.provider, sub.model))) return `「干预助手」的子 agent 用的 ${sub.model} 不能看图片，没法截图看画面；${fix}`
         return undefined
       },
-      revealWindows: async runId => process.platform === 'win32' ? (await screens.reveal(await ownerOf(runId))).windows : [],
+      revealWindows: async runId => process.platform === 'win32' ? (await screens.reveal(await ownerOf(runId), deskOfRun(runId))).windows : [],
       describeTargets: run => {
         const parts = run.resources.flatMap(r => r.startsWith('adb:') ? [`模拟器 ${r.slice(4)}（target=emulator）`] : r === 'desktop' ? ['桌面（target=desktop；用 window_list 找到游戏窗口后也可以 target=window 只截这个窗口）'] : [])
+        if (run.background === true) parts.push('后台桌面（这个脚本在后台桌面里运行：target=background；用 window_list 并设 background=true 找到游戏窗口后也可以 target=background_window 只截这个窗口。操作它不占用用户的鼠标键盘）')
         return parts.length > 0 ? parts.join('；') : '没有（这个任务不用模拟器也不用桌面，只能截图查看、更新或重新运行脚本）'
       },
       parentOf: sessionId => ctx.get('adgGateway')?.parentSession(sessionId),
@@ -194,7 +225,11 @@ export class AdgIntervene extends Service {
    * @throws Error off Windows or when the desktop cannot be captured.
    */
   captureDesktop(runId: string): Promise<{ png: Buffer; raised: string[]; hidden: string[]; area: string }> {
-    return this.runOwner(runId).then(owner => this.screens.captureFor(owner))
+    return this.runOwner(runId).then(owner => {
+      let desk: Desk = 'main'
+      try { desk = this.runner.get(runId).background === true ? 'back' : 'main' } catch { /* an unknown run: the person's desktop */ }
+      return this.screens.captureFor(owner, desk)
+    })
   }
 
   /** The monitor hands over an incident. Never throws. */

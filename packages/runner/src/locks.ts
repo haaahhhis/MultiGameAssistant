@@ -59,6 +59,7 @@ export class ResourceLocks {
 
 export function describe(key: string): string {
   if (key === 'desktop') return '桌面鼠标键盘'
+  if (key === 'backdesk') return '后台桌面的鼠标键盘'
   if (key.startsWith('adb:')) return `模拟器 ${key.slice(4)} `
   if (key.startsWith('account:')) return `游戏账号 ${key.slice(8)} `
   if (key.startsWith('script:')) return `脚本 ${key.slice(7)} `

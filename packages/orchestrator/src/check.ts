@@ -13,6 +13,8 @@ export interface CheckLibrary {
   packOf(id: string): { manifest: ScriptManifest } | undefined
   /** Saved pipelines, for 子流水线 nodes (absent: none can be called). */
   pipeline?(id: string): Pipeline | undefined
+  /** The script's desktop tasks run in the background desktop (as far as known now). */
+  background?(scriptId: string): boolean
 }
 
 /**
@@ -117,14 +119,14 @@ function resourcesOf(node: PipelineNode, library: CheckLibrary, depth = 0): stri
   if (task === undefined) return []
   // Most telling first: a shared desktop says more than "the same script".
   return [
-    ...(task.resources.input === 'desktop' ? ['desktop'] : []),
+    ...(task.resources.input === 'desktop' ? [library.background?.(node.scriptId) === true ? 'backdesk' : 'desktop'] : []),
     ...(task.resources.input === 'adb' ? ['adb'] : []),
     ...(task.resources.account === undefined ? [] : [`account:${task.resources.account}`]),
     `script:${node.scriptId}`,
   ]
 }
 
-const RESOURCE: Readonly<Record<string, string>> = { desktop: '桌面鼠标键盘', adb: '同一台模拟器' }
+const RESOURCE: Readonly<Record<string, string>> = { desktop: '桌面鼠标键盘', backdesk: '后台桌面的鼠标键盘', adb: '同一台模拟器' }
 const describe = (key: string) => RESOURCE[key] ?? (key.startsWith('account:') ? `游戏账号 ${key.slice(8)}` : key.startsWith('script:') ? '同一个脚本' : key)
 
 function minutesOf(node: PipelineNode, library: CheckLibrary, called: ReadonlyMap<string, PipelineCheck>): number | undefined {

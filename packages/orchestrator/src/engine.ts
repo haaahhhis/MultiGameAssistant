@@ -568,7 +568,7 @@ export class Engine {
       for (const runId of run.nodes[node.id]!.runIds) {
         let resources: readonly string[]
         try { resources = runner.get(runId).resources } catch { continue }
-        const where = resources.some(r => r.startsWith('adb:')) ? 'emulator' : resources.includes('desktop') ? 'pc' : undefined
+        const where = resources.some(r => r.startsWith('adb:')) ? 'emulator' : resources.includes('desktop') || resources.includes('backdesk') ? 'pc' : undefined
         if (where === undefined || (where === 'emulator' && active.pipeline.stopEmulatorAfter)) continue
         games.set(`${node.scriptId} ${where}`, { scriptId: node.scriptId, where })
       }

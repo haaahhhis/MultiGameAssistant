@@ -76,7 +76,7 @@ export function RunsPage({ client, openSettings, openSession }: PageProps) {
       <button key={r.id} className={`script-row ${r.id === run?.id ? 'active' : ''}`} onClick={() => setSelected(r.id)}>
         <span className="script-row-main">
           <span className="script-row-name">{r.scriptName} · {r.taskTitle}</span>
-          <span className="muted small">{r.kind === 'settings' ? '设置会话 · ' : ''}{relativeTime(r.startedAt, now)}{r.retryOf === undefined ? '' : ' · 重新运行'}</span>
+          <span className="muted small">{r.kind === 'settings' ? '设置会话 · ' : ''}{relativeTime(r.startedAt, now)}{r.retryOf === undefined ? '' : ' · 重新运行'}{r.background === true ? ' · 后台桌面' : ''}</span>
         </span>
         {count > 0 ? <span className="badge warn">异常 {count}</span> : <span className={`badge ${tone}`}>{label}</span>}
       </button>
@@ -140,7 +140,7 @@ function RunCard({ client, run, incidents, now, openRun }: { client: AdgClient; 
           <p className="muted small">
             {new Date(run.startedAt).toLocaleString('zh-CN', { hour12: false })}
             {run.endedAt === undefined ? '' : ` → ${new Date(run.endedAt).toLocaleTimeString('zh-CN', { hour12: false })}`}
-            {run.resources.length > 0 ? ` · ${run.resources.join(' · ')}` : ''}
+            {run.resources.length > 0 ? ` · ${run.resources.join(' · ')}` : ''}{run.background === true ? ' · 在后台桌面运行' : ''}
           </p>
         </div>
         <div className="key-actions">

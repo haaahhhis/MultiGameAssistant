@@ -111,7 +111,8 @@ export class AdgScheduler extends Service {
       port: windowsPower({ log: { warn: m => log.warn(m) }, ...(spec.powerDryRun ? { dryRun: m => log.info(m) } : {}) }),
       activity: () => {
         const runs = ctx.get('adgRunner')?.runner.list().filter(r => r.endedAt === undefined) ?? []
-        if (runs.some(r => r.resources.includes('desktop'))) return 'display'
+        // The background desktop too, until it is known to work with the screen off.
+        if (runs.some(r => r.resources.includes('desktop') || r.background === true)) return 'display'
         if (runs.length > 0 || orchestrator.engine.active().length > 0) return 'system'
         // Woken for a scheduled time: stay up until it comes.
         const next = scheduler.upcoming(1)[0]

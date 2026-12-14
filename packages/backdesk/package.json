@@ -1,0 +1,39 @@
+{
+  "name": "@adg/backdesk",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Cordis host plugin: the background desktop (后台桌面) — a Windows child session where desktop scripts, their games and the screen tools run without taking the person's mouse and keyboard",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@adg/installer": "workspace:*",
+    "@adg/intervene": "workspace:*",
+    "@adg/protocol": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "devDependencies": {
+    "@adg/gateway": "workspace:*",
+    "@adg/runner": "workspace:*",
+    "@deepseek-ai/cordis": "4.1.0",
+    "@types/node": "^24.13.3"
+  }
+}

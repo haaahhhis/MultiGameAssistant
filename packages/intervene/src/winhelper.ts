@@ -11,6 +11,10 @@
  *
  * Coordinates are physical screen pixels (the process is per-monitor DPI
  * aware), the same as the screenshots it takes.
+ *
+ * The same class serves the background desktop's helper (@adg/backdesk),
+ * which answers the same operations from inside the child session: both are
+ * driven through `WinOps`.
  */
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -20,7 +24,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-const CSHARP = String.raw`
+/** The Win32 calls (windows, screenshots, input, pausing), as C# 5 for the .NET Framework's csc.exe. */
+export const WIN_CSHARP = String.raw`
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -270,6 +275,19 @@ public static class AdgWin {
     if (h == IntPtr.Zero) return false;
     try { return (resume ? NtResumeProcess(h) : NtSuspendProcess(h)) == 0; } finally { CloseHandle(h); }
   }
+
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
+
+  /** Where the mouse pointer is (physical pixels); null when the desktop cannot be read (locked). */
+  public static int[] CursorPos() {
+    POINT p;
+    if (!GetCursorPos(out p)) return null;
+    return new int[] { p.X, p.Y };
+  }
+
+  /** The window that has the keyboard (0 when none). */
+  public static long ForegroundWindow() { return GetForegroundWindow().ToInt64(); }
 }
 `
 
@@ -317,6 +335,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'keys' { [AdgWin]::Keys([uint16[]]@(([string]$req.keys).Split('+') | ForEach-Object { Get-Vk $_ })); $true }
       'type' { [AdgWin]::Type([string]$req.text); $true }
       'suspend' { $n = 0; foreach ($p in (Get-Tree ([int]$req.pid))) { if ([AdgWin]::Suspend([uint32]$p, [bool]$req.resume)) { $n++ } }; $n }
+      'cursor' { $c = [AdgWin]::CursorPos(); if ($null -eq $c) { $null } else { @{ x = $c[0]; y = $c[1] } } }
+      'foreground' { [AdgWin]::ForegroundWindow() }
       default { throw "unknown op $($req.op)" }
     }
     [Console]::Out.WriteLine((@{ id = $id; ok = $true; result = $result } | ConvertTo-Json -Compress -Depth 6))
@@ -354,29 +374,17 @@ export interface WinMonitor {
   readonly primary: boolean
 }
 
-/** One PowerShell helper, started on first use and kept for the life of the plugin. */
-export class WinHelper {
-  /** Where the compiled DLL is kept (the plugin's data folder); a temp folder when absent. */
-  readonly #cacheDir: string | undefined
-  #child: ChildProcessWithoutNullStreams | undefined
-  #ready: Promise<void> | undefined
+/**
+ * The desktop operations, whoever answers them: the PowerShell helper here
+ * (`WinHelper`), or the background desktop's helper inside its child session
+ * (@adg/backdesk). Only `call` differs.
+ */
+export abstract class WinOps {
   #dir: string | undefined
   #seq = 0
-  readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
 
-  constructor(options: { cacheDir?: string } = {}) {
-    this.#cacheDir = options.cacheDir
-  }
-
-  async call<T = unknown>(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
-    await this.#start()
-    const id = ++this.#seq
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`桌面操作超时（${op}）`)) }, timeoutMs)
-      this.#pending.set(id, { resolve: v => { clearTimeout(timer); resolve(v as T) }, reject: e => { clearTimeout(timer); reject(e) } })
-      this.#child!.stdin.write(`${JSON.stringify({ id, op, ...args })}\n`)
-    })
-  }
+  /** One operation (`windows`, `capture`, `click`, …) with its arguments. */
+  abstract call<T = unknown>(op: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<T>
 
   windows(): Promise<WinWindow[]> {
     return this.call<WinWindow[] | WinWindow | null>('windows').then(r => (r === null ? [] : Array.isArray(r) ? r : [r]))
@@ -407,10 +415,14 @@ export class WinHelper {
     return this.call<{ x: number; y: number; width: number; height: number } | null>('rect', { hwnd }).then(r => r ?? undefined)
   }
 
+  /** Where the mouse pointer is; undefined when the desktop cannot be read (locked). */
+  cursor(): Promise<{ x: number; y: number } | undefined> {
+    return this.call<{ x: number; y: number } | null>('cursor').then(r => r ?? undefined)
+  }
+
   /** A PNG of what is on the screen in a rectangle (one monitor). */
   async captureRect(rect: { x: number; y: number; width: number; height: number }): Promise<Buffer> {
-    const dir = await this.#tmp()
-    const path = join(dir, `shot-${Date.now()}-${++this.#seq}.png`)
+    const path = await this.#shotPath()
     try {
       await this.call('captureRect', { ...rect, path })
       return await readFile(path)
@@ -423,8 +435,7 @@ export class WinHelper {
 
   /** A PNG of the desktop (hwnd 0) or one window, with where it is on the screen. */
   async capture(hwnd = 0): Promise<{ png: Buffer; x: number; y: number; width: number; height: number }> {
-    const dir = await this.#tmp()
-    const path = join(dir, `shot-${Date.now()}-${++this.#seq}.png`)
+    const path = await this.#shotPath()
     try {
       const at = await this.call<{ x: number; y: number; width: number; height: number }>('capture', { hwnd, path })
       return { png: await readFile(path), ...at }
@@ -435,56 +446,67 @@ export class WinHelper {
     }
   }
 
+  /** Remove the screenshots' temporary folder. */
+  protected disposeTemp(): void {
+    if (this.#dir !== undefined) void rm(this.#dir, { recursive: true, force: true }).catch(() => {})
+    this.#dir = undefined
+  }
+
+  /** A temporary folder of this helper's own. */
+  protected async tempDir(): Promise<string> {
+    this.#dir ??= await mkdtemp(join(tmpdir(), 'adg-win-'))
+    return this.#dir
+  }
+
+  async #shotPath(): Promise<string> {
+    return join(await this.tempDir(), `shot-${Date.now()}-${++this.#seq}.png`)
+  }
+}
+
+/** One PowerShell helper, started on first use and kept for the life of the plugin. */
+export class WinHelper extends WinOps {
+  /** Where the compiled DLL is kept (the plugin's data folder); a temp folder when absent. */
+  readonly #cacheDir: string | undefined
+  #child: ChildProcessWithoutNullStreams | undefined
+  #ready: Promise<void> | undefined
+  #seq = 0
+  readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+
+  constructor(options: { cacheDir?: string } = {}) {
+    super()
+    this.#cacheDir = options.cacheDir
+  }
+
+  async call<T = unknown>(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
+    await this.#start()
+    const id = ++this.#seq
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`桌面操作超时（${op}）`)) }, timeoutMs)
+      this.#pending.set(id, { resolve: v => { clearTimeout(timer); resolve(v as T) }, reject: e => { clearTimeout(timer); reject(e) } })
+      this.#child!.stdin.write(`${JSON.stringify({ id, op, ...args })}\n`)
+    })
+  }
+
   dispose(): void {
     this.#child?.kill()
     this.#child = undefined
     this.#ready = undefined
     for (const p of this.#pending.values()) p.reject(new Error('桌面助手已退出'))
     this.#pending.clear()
-    if (this.#dir !== undefined) void rm(this.#dir, { recursive: true, force: true }).catch(() => {})
-  }
-
-  async #tmp(): Promise<string> {
-    this.#dir ??= await mkdtemp(join(tmpdir(), 'adg-win-'))
-    return this.#dir
-  }
-
-  /** The DLL of the C# class, compiled on first use. @throws Error with csc's output when it cannot be built. */
-  async #compiled(): Promise<string> {
-    const hash = createHash('sha256').update(CSHARP).digest('hex').slice(0, 12)
-    const dir = this.#cacheDir ?? join(tmpdir(), 'adg-win-cache')
-    const dll = join(dir, `AdgWin-${hash}.dll`)
-    if (existsSync(dll)) return dll
-    await mkdir(dir, { recursive: true })
-    const source = join(dir, `AdgWin-${hash}.cs`)
-    const out = join(dir, `AdgWin-${hash}.${process.pid}.tmp`)
-    await writeFile(source, CSHARP, 'utf8')
-    try {
-      await new Promise<void>((resolve, reject) => {
-        execFile(cscPath(), ['/nologo', '/target:library', '/optimize+', `/out:${out}`, '/r:System.Drawing.dll', source], { windowsHide: true, timeout: 120_000 }, (error, stdout, stderr) => {
-          if (error === null) resolve()
-          else reject(new Error(`编译桌面助手失败：${`${stdout}\n${stderr}`.trim() || error.message}`))
-        })
-      })
-      // Another process may have finished the same DLL first.
-      await rename(out, dll).catch(error => { if (!existsSync(dll)) throw error })
-    } finally {
-      await rm(source, { force: true }).catch(() => {})
-      await rm(out, { force: true }).catch(() => {})
-    }
-    return dll
+    this.disposeTemp()
   }
 
   #start(): Promise<void> {
     if (process.platform !== 'win32') return Promise.reject(new Error('桌面操作目前只支持 Windows'))
     this.#ready ??= (async () => {
       let compileError: string | undefined
-      const file = join(await this.#tmp(), 'helper.ps1')
+      const file = join(await this.tempDir(), 'helper.ps1')
       await writeFile(file, `﻿${SCRIPT}`, 'utf8')
       // A compiler problem is not fatal yet: Add-Type gets its chance, and its error is reported.
-      const dll = await this.#compiled().catch(error => { compileError = error instanceof Error ? error.message : String(error); return undefined })
+      const dll = await compileCSharp({ sources: [WIN_CSHARP], target: 'library', references: ['System.Drawing.dll'], dir: this.#cacheDir ?? join(tmpdir(), 'adg-win-cache'), name: 'AdgWin' })
+        .catch(error => { compileError = error instanceof Error ? error.message : String(error); return undefined })
       const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], {
-        windowsHide: true, env: { ...process.env, ...(dll === undefined ? { ADG_WIN_CS: CSHARP } : { ADG_WIN_DLL: dll }) }, stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true, env: { ...process.env, ...(dll === undefined ? { ADG_WIN_CS: WIN_CSHARP } : { ADG_WIN_DLL: dll }) }, stdio: ['pipe', 'pipe', 'pipe'],
       })
       this.#child = child
       let stderr = ''
@@ -516,8 +538,55 @@ export class WinHelper {
   }
 }
 
+/**
+ * C# sources compiled once with the .NET Framework's csc.exe into `dir`,
+ * named by a hash of everything that goes in (a new version builds a new
+ * file; one already built is only reused).
+ * @returns the DLL or EXE. @throws Error with csc's output when it cannot be built.
+ */
+export async function compileCSharp(options: {
+  readonly sources: readonly string[]
+  readonly target: 'library' | 'winexe' | 'exe'
+  /** Framework assemblies, e.g. System.Drawing.dll. */
+  readonly references: readonly string[]
+  readonly dir: string
+  /** The file's name before the hash, e.g. `AdgWin`. */
+  readonly name: string
+}): Promise<string> {
+  const hash = sourceHash(options)
+  const extension = options.target === 'library' ? 'dll' : 'exe'
+  const out = join(options.dir, `${options.name}-${hash}.${extension}`)
+  if (existsSync(out)) return out
+  await mkdir(options.dir, { recursive: true })
+  const sources = options.sources.map((_, i) => join(options.dir, `${options.name}-${hash}.${process.pid}.${i}.cs`))
+  const temp = join(options.dir, `${options.name}-${hash}.${process.pid}.tmp`)
+  try {
+    await Promise.all(options.sources.map((source, i) => writeFile(sources[i]!, source, 'utf8')))
+    await new Promise<void>((resolve, reject) => {
+      const args = ['/nologo', `/target:${options.target}`, '/optimize+', '/utf8output', `/out:${temp}`, ...options.references.map(r => `/r:${r}`), ...sources]
+      execFile(cscPath(), args, { windowsHide: true, timeout: 120_000 }, (error, stdout, stderr) => {
+        if (error === null) resolve()
+        else reject(new Error(`编译桌面助手失败：${`${stdout}\n${stderr}`.trim() || error.message}`))
+      })
+    })
+    // Another process may have finished the same file first.
+    await rename(temp, out).catch(error => { if (!existsSync(out)) throw error })
+  } finally {
+    for (const source of sources) await rm(source, { force: true }).catch(() => {})
+    await rm(temp, { force: true }).catch(() => {})
+  }
+  return out
+}
+
+/** The first 12 hex digits of a hash of what a compiled file is made from. */
+export function sourceHash(options: { readonly sources: readonly string[]; readonly target: string; readonly references: readonly string[] }): string {
+  const hash = createHash('sha256')
+  for (const part of [options.target, ...options.references, ...options.sources]) hash.update(part).update('\0')
+  return hash.digest('hex').slice(0, 12)
+}
+
 /** The .NET Framework 4 C# compiler that every Windows 10/11 has. */
-function cscPath(): string {
+export function cscPath(): string {
   const root = process.env['SystemRoot'] ?? process.env['windir'] ?? 'C:\\Windows'
   const x64 = join(root, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
   return existsSync(x64) ? x64 : join(root, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')

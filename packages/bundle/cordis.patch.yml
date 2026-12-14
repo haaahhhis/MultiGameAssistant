@@ -84,6 +84,15 @@
       config:
         dataDir: !!js "process.env.ADG_DATA_DIR || dshHomePath('adg/data')"
 
+    # The background desktop (后台桌面): a Windows child session where scripts
+    # set so run with their games without taking the person's mouse and
+    # keyboard; the runner starts runs there, the screen tools reach it as the
+    # `background` targets; the `backdesk` capability (设置 → 后台桌面).
+    - id: adg-backdesk
+      name: '@adg/backdesk'
+      config:
+        dataDir: !!js "process.env.ADG_DATA_DIR || dshHomePath('adg/data')"
+
     # The built-in browser's `browser_*` tools: web pages the agent operates and
     # the user watches in the browser panel. The browser itself is the desktop
     # app's (apps/desktop/browser.mjs), which hands dsh its bridge:
