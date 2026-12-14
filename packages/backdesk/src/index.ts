@@ -13,7 +13,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@adg/gateway'
 import type { BackdeskBridge } from '@adg/runner'
 import { WinHelper } from '@adg/intervene'
-import { BACKDESK_CAPABILITY, type RequestParams } from '@adg/protocol'
+import { BACKDESK_CAPABILITY, type BackdeskStatus, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
 import { Backdesk, message } from './backdesk.ts'
 import { runSelfTest } from './selftest.ts'
@@ -107,7 +107,7 @@ export class AdgBackdesk extends Service implements BackdeskBridge {
             const logs = join(backdesk.dir, 'logs')
             const newest = (await readdir(logs).catch(() => [] as string[])).filter(name => /^selftest-.*\.log$/.test(name)).sort().pop()
             const file = backdesk.selfTest?.file ?? (newest === undefined ? backdesk.logFile : join(logs, newest))
-            const text = await readFile(file, 'utf8').catch(() => '')
+            const text = (await readFile(file, 'utf8').catch(() => '')).replace(/^\uFEFF/, '')
             return { path: file, text: file === backdesk.logFile ? text.split(/\r?\n/).slice(-200).join('\n') : text }
           },
         },
@@ -119,7 +119,7 @@ export class AdgBackdesk extends Service implements BackdeskBridge {
     return this.backdesk.ready
   }
 
-  prepare(options: { signal: AbortSignal; onStatus: (text: string) => void }): Promise<{ session: number }> {
+  prepare(options: { signal: AbortSignal; onStatus: (text: string) => void; resolution?: { width: number; height: number } | undefined }): Promise<{ session: number }> {
     return this.backdesk.prepare(options)
   }
 
@@ -127,8 +127,12 @@ export class AdgBackdesk extends Service implements BackdeskBridge {
     return this.backdesk.spawn(file, args, options)
   }
 
-  async startProgram(exe: string): Promise<void> {
-    await this.backdesk.startProgram(exe)
+  startProgram(exe: string, options?: { args?: string; cwd?: string }): Promise<number> {
+    return this.backdesk.startProgram(exe, options)
+  }
+
+  status(): Promise<BackdeskStatus> {
+    return this.backdesk.status()
   }
 
   processRunning(name: string): Promise<boolean> {

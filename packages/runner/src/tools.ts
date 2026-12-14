@@ -28,6 +28,7 @@ export const TOOL_NAMES = {
   profiles: 'script_profiles',
   gameLocate: 'game_locate',
   gamePathSet: 'game_path_set',
+  backgroundSet: 'script_background_set',
 } as const
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -493,6 +494,23 @@ export function runnerTools(runner: Runner, config: {
         if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`找不到 ${path}`)
         const settings = await runner.launch.set(a.id, { pcExe: path, ...(a.android_package === undefined ? {} : { androidPackage: a.android_package }) })
         return { saved: settings.pcExe, process: settings.pcProcess ?? basename(path), ...(settings.androidPackage === undefined ? {} : { android_package: settings.androidPackage }), note: '已保存，下次运行生效' }
+      },
+    }),
+    tool({
+      name: TOOL_NAMES.backgroundSet,
+      description: '设置这个脚本要操作电脑桌面的任务是不是「在后台桌面运行」（脚本页「启动游戏」里的同一个开关）：打开后，这些任务连同游戏在后台桌面（Windows 子会话）里运行，不占用用户的鼠标键盘，和用户桌面上的运行互不排队。只在用户同意后调用；后台桌面要先在「设置 → 后台桌面」开启（background_desktop_status 可查）。',
+      properties: { id, on: { type: 'boolean', description: 'true 打开，false 关掉。' } },
+      required: ['id', 'on'],
+      kind: 'other',
+      title: a => `${a['on'] === false ? '关掉' : '打开'}「在后台桌面运行」：${String(a['id'] ?? '')}`,
+      execute: async args => {
+        const a = parse(z.object({ id: ScriptId, on: z.boolean() }), args)
+        const view = await runner.launchView(a.id)
+        if (!view.uses.desktop) throw new Error('这个脚本没有要操作电脑桌面的任务：模拟器里的任务本来就不占用鼠标键盘')
+        if (a.on && view.background?.support === 'no') throw new Error(`脚本包说明它在后台桌面不能用${view.background.note === undefined ? '' : `：${view.background.note}`}`)
+        const settings = await runner.launch.set(a.id, { background: a.on })
+        const pack = view.background === undefined ? '脚本包还没说明它在后台桌面能不能用：先试一次，有问题看运行记录' : `脚本包说明它在后台桌面可以用${view.background.resolution === undefined ? '' : `（游戏要 ${view.background.resolution}）`}${view.background.note === undefined ? '' : `：${view.background.note}`}`
+        return { background: settings.background === true, ...(a.on ? { pack } : {}), note: '已保存，下次运行生效' }
       },
     }),
   ]

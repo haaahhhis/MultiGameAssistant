@@ -178,6 +178,7 @@ export class AdgIntervene extends Service {
           if (approval === undefined || exec.agent === undefined) return false
           return (await approval.request({ agent: exec.agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal })) === 'allowed-once'
         },
+        backdesk: () => ctx.get('adgBackdesk'),
         sendToSession: async (session, title, png) => {
           // A sub-agent's picture goes where its parent is talking.
           const sessionId = gateway.adgGateway.parentSession(session) ?? session

@@ -12442,6 +12442,28 @@
             "desktop"
           ],
           "additionalProperties": false
+        },
+        "background": {
+          "type": "object",
+          "properties": {
+            "support": {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "resolution": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "support"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -12631,6 +12653,28 @@
           "required": [
             "adb",
             "desktop"
+          ],
+          "additionalProperties": false
+        },
+        "background": {
+          "type": "object",
+          "properties": {
+            "support": {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "resolution": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "support"
           ],
           "additionalProperties": false
         }

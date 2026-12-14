@@ -52,21 +52,23 @@ function fakeDesk() {
   const spawned: string[][] = []
   const held = new Set<string>()
   let prepared = 0
+  const sizes: Array<{ width: number; height: number } | undefined> = []
   const desk: BackdeskBridge = {
     ready: true,
-    prepare: async ({ onStatus }) => { prepared++; onStatus('登录后台桌面…'); return { session: 7 } },
+    prepare: async ({ onStatus, resolution }) => { prepared++; sizes.push(resolution); onStatus('登录后台桌面…'); return { session: 7 } },
     spawn: (file, args, options) => { spawned.push([file, ...args]); return spawn(file, [...args], { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'] }) },
-    startProgram: async () => {},
+    startProgram: async () => 1,
+    status: async () => { throw new Error('not here') },
     processRunning: async () => false,
     exec: async () => ({ code: 0, stdout: '', stderr: '' }),
     call: async () => { throw new Error('not here') },
     hold: runId => { held.add(runId); return () => held.delete(runId) },
   }
-  return { desk, spawned, held, prepared: () => prepared }
+  return { desk, spawned, held, sizes, prepared: () => prepared }
 }
 
-function setup(dirs: Record<string, string>, desk?: BackdeskBridge) {
-  const manifest = parseManifest(PACK)
+function setup(dirs: Record<string, string>, desk?: BackdeskBridge, pack = PACK) {
+  const manifest = parseManifest(pack)
   const runner = new Runner({
     library: {
       get: id => ({ id, name: id, source: { kind: 'local', path: dirs[id]! }, dir: dirs[id], versions: [], addedAt: 0 }) as ScriptInfo,
@@ -151,4 +153,21 @@ test('a background desktop that cannot sign in fails the run with its reason', a
   assert.equal(done.state, 'failed')
   assert.match(done.outcome ?? '', /密码不对/)
   assert.equal(fake.spawned.length, 0)
+})
+
+test('what the script pack says about the background desktop: a game that needs a size gets it, one that does not work there is not started', async () => {
+  const fake = fakeDesk()
+  const sized = setup({ tool: scriptDir() }, fake.desk, PACK.replace('logs:', "background: { support: yes, resolution: 1600x900 }\nlogs:"))
+  await sized.launch.set('tool', { background: true })
+  const done = await sized.finished((await sized.start('tool', 'desk')).id)
+  assert.equal(done.state, 'succeeded', done.outcome)
+  assert.deepEqual(fake.sizes, [{ width: 1600, height: 900 }])
+  assert.deepEqual((await sized.launchView('tool')).background, { support: 'yes', resolution: '1600x900' })
+
+  const refusing = setup({ tool: scriptDir() }, fake.desk, PACK.replace('logs:', "background: { support: no, note: 游戏检测到远程桌面会退出 }\nlogs:"))
+  await refusing.launch.set('tool', { background: true })
+  const refused = await refusing.finished((await refusing.start('tool', 'desk')).id)
+  assert.equal(refused.state, 'failed')
+  assert.match(refused.outcome ?? '', /脚本包说明它在后台桌面不能用：游戏检测到远程桌面会退出/)
+  assert.equal(fake.spawned.length, 1, 'nothing more was started')
 })

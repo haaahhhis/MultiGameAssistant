@@ -9,7 +9,9 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { Holder } from '@adg/runner'
+import { existsSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
+import type { BackdeskBridge, Holder } from '@adg/runner'
 import { z } from 'zod'
 import { coveredShare } from './hidden.ts'
 import type { Interventions } from './interventions.ts'
@@ -27,6 +29,8 @@ export interface ScreenToolDeps {
   readonly approve: (exec: ToolRunContext, reason: string) => Promise<boolean>
   /** Send a screenshot to the person whose chat this session is. @returns false when it is not a chat conversation. */
   readonly sendToSession: (sessionId: string, title: string, png: Buffer) => Promise<boolean>
+  /** The background desktop (@adg/backdesk), when loaded. */
+  readonly backdesk?: () => BackdeskBridge | undefined
 }
 
 function parse<T>(schema: z.ZodType<T>, args: unknown): T {
@@ -260,6 +264,73 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
       execute: async (args, exec) => {
         const a = parse(z.object({ result: z.enum(['resolved', 'retry', 'give-up']), summary: z.string().min(1).max(2000) }), args)
         return { ok: true, message: await deps.interventions.done(sessionOf(exec), a.result, a.summary) }
+      },
+    }),
+    tool({
+      name: 'background_desktop_status',
+      description: '后台桌面（Windows 子会话）的状态：开没开、登没登录、会话号、分辨率，以及里面开着的窗口。后台桌面里的程序不占用用户的鼠标键盘：设成「在后台桌面运行」的脚本连同游戏在这里运行；也可以用 background_program_start 在这里打开程序。看窗口用 window_list（background=true），截图用 screen_capture（target=background 或 background_window）。',
+      properties: {},
+      readOnly: true,
+      title: () => '查看后台桌面',
+      execute: async () => {
+        const desk = deps.backdesk?.()
+        if (desk === undefined) return { available: false, why: '后台桌面没有加载（只有 Windows 有）' }
+        const status = await desk.status()
+        const windows = desk.ready ? (await deps.screens.windows('back').catch(() => [])).filter(w => !w.minimized || w.title !== '').slice(0, 20).map(w => ({ title: w.title, process: w.process, pid: w.pid, minimized: w.minimized })) : []
+        return {
+          available: status.state !== 'unsupported',
+          state: status.state,
+          text: status.text,
+          ...(status.session === undefined ? {} : { session: status.session }),
+          size: `${status.settings.width}x${status.settings.height}`,
+          signed_in: desk.ready,
+          ...(desk.ready ? { windows } : { note: status.state === 'off' ? '用户还没开启后台桌面：请他在「设置 → 后台桌面」点「开启后台桌面」' : 'background_program_start 会先登录（没保存密码时要用户在弹出的窗口里输入）' }),
+        }
+      },
+    }),
+    tool({
+      name: 'background_program_start',
+      description: '在后台桌面（Windows 子会话）里打开一个程序（游戏、启动器、脚本的界面），不占用用户的鼠标键盘；没登录时先登录。程序自己运行，不等它结束，返回进程号。之后用 window_list（background=true）看它的窗口、screen_capture（target=background）截图、background_window 目标点击输入。跑脚本的任务不要用它：用 script_run（脚本设成「在后台桌面运行」时会自动在这里运行，见 script_background_set）。',
+      properties: {
+        path: { type: 'string', description: '程序的完整路径（.exe），例如 E:\\Games\\March7thAssistant\\March7th Assistant.exe。' },
+        arguments: { type: 'string', description: '命令行参数，照在命令行里写的样子（可选）。' },
+        working_dir: { type: 'string', description: '工作目录（可选，默认是程序所在的文件夹）。' },
+      },
+      required: ['path'],
+      timeoutMs: 240_000,
+      title: a => `在后台桌面打开：${String(a['path'] ?? '')}`,
+      execute: async (args, exec) => {
+        const a = parse(z.object({ path: z.string().min(1), arguments: z.string().nullish(), working_dir: z.string().nullish() }), args)
+        const desk = deps.backdesk?.()
+        if (desk === undefined) throw new Error('后台桌面没有加载（只有 Windows 有）')
+        if (!existsSync(a.path) || !statSync(a.path).isFile()) throw new Error(`找不到程序：${a.path}`)
+        const cwd = a.working_dir ?? dirname(a.path)
+        if (!existsSync(cwd)) throw new Error(`找不到工作目录：${cwd}`)
+        const steps: string[] = []
+        const { session } = await desk.prepare({ signal: exec.signal ?? AbortSignal.timeout(240_000), onStatus: text => steps.push(text) })
+        const pid = await desk.startProgram(a.path, { ...(a.arguments == null ? {} : { args: a.arguments }), cwd })
+        return { pid, session, ...(steps.length === 0 ? {} : { steps }), next: '过几秒用 window_list（background=true）看它的窗口出来没有，再用 screen_capture（target=background）截图确认' }
+      },
+    }),
+    tool({
+      name: 'background_program_stop',
+      description: '结束后台桌面里的一个程序（连同它开的子进程），用 background_program_start 返回的进程号或 window_list（background=true）里的 pid。只能结束后台桌面里的程序；正在运行的脚本任务用 script_stop。',
+      properties: {
+        pid: { type: 'number', description: '进程号。' },
+        force: { type: 'boolean', description: '直接强制结束（默认先请它退出）。' },
+      },
+      required: ['pid'],
+      title: a => `结束后台桌面里的程序：${String(a['pid'] ?? '')}`,
+      execute: async args => {
+        const a = parse(z.object({ pid: z.number().int().positive(), force: z.boolean().nullish() }), args)
+        const desk = deps.backdesk?.()
+        if (desk === undefined || !desk.ready) throw new Error('后台桌面没有在运行')
+        const there = await desk.call<Array<{ pid: number; name: string }> | null>('processes', {})
+        const found = (there ?? []).find(p => p.pid === a.pid)
+        if (found === undefined) throw new Error(`后台桌面里没有进程 ${a.pid}`)
+        const code = await desk.call<number>('kill', { pid: a.pid, force: a.force === true }, 20_000)
+        if (code === 0) return { stopped: a.pid, process: found.name }
+        return { stopped: false, pid: a.pid, process: found.name, note: a.force === true ? `没能结束（taskkill 退出码 ${code}）` : '它没有退出（可能在问要不要保存）：截图看看，或者 force=true 强制结束' }
       },
     }),
   ]

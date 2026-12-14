@@ -153,8 +153,13 @@ export function GameCard({ client, scriptId, scriptName, openSession }: { client
       </div>
       {uses.desktop && (
         <>
-          <label className="check-label"><input type="checkbox" checked={settings.background === true} disabled={busy} onChange={e => void set({ background: e.target.checked })} />在后台桌面运行（不占用鼠标键盘）</label>
+          <label className="check-label"><input type="checkbox" checked={settings.background === true} disabled={busy || (view.background?.support === 'no' && settings.background !== true)} onChange={e => void set({ background: e.target.checked })} />在后台桌面运行（不占用鼠标键盘）</label>
           <p className="muted small">要操作桌面的任务会连同游戏在另一个 Windows 桌面里运行，你可以照常用电脑。第一次用先在「设置 → 后台桌面」开启并自检；Windows 家庭版用不了。</p>
+          {view.background === undefined
+            ? <p className="muted small">脚本包还没说明它在后台桌面能不能用：先试一次，有问题看运行记录。</p>
+            : view.background.support === 'yes'
+              ? <p className="muted small">脚本包说明：可以在后台桌面运行{view.background.resolution === undefined ? '' : `，游戏要 ${view.background.resolution.replace('x', '×')}（后台桌面会自动调成这个分辨率）`}{view.background.note === undefined ? '' : `。${view.background.note}`}</p>
+              : <div className="notice error left small"><Icon name="alert" /><span>脚本包说明它在后台桌面不能用{view.background.note === undefined ? '' : `：${view.background.note}`}</span></div>}
         </>
       )}
       <label className="field-label" htmlFor={`launch-mode-${scriptId}`}>运行前由谁启动游戏</label>

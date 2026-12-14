@@ -52,6 +52,8 @@ const LaunchView = z.object({
   }),
   /** The script has tasks that use the emulator / the desktop. */
   uses: z.object({ adb: z.boolean(), desktop: z.boolean() }),
+  /** What the script pack says about the background desktop (absent: not known yet). */
+  background: z.object({ support: z.enum(['yes', 'no']), resolution: z.string().optional(), note: z.string().optional() }).optional(),
 })
 
 export const TaskInfo = z.object({

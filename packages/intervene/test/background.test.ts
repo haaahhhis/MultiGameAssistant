@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { test } from 'node:test'
 import { encodePng } from '../src/png.ts'
 import { Screens } from '../src/screens.ts'
@@ -70,4 +71,50 @@ test('without the background desktop running, its targets say so', async () => {
   const screens = new Screens({ adb: () => undefined, win: main, maxEdge: () => 1280 })
   assert.equal(screens.backReady, false)
   await assert.rejects(screens.capture('background', { signal: AbortSignal.timeout(5000) }), /后台桌面没有在运行/)
+})
+
+test('the agent opens and ends programs in the background desktop (signing in first), and sees its state', async () => {
+  const { screenTools } = await import('../src/tools.ts')
+  const main = new FakeDesk({ hwnd: 1, title: '记事本', pid: 10 })
+  const back = new FakeDesk({ hwnd: 2, title: 'March7th Assistant', pid: 4242 })
+  const started: unknown[] = []
+  const killed: unknown[] = []
+  const desk = {
+    ready: true,
+    prepare: async ({ onStatus }: { onStatus: (text: string) => void }) => { onStatus('登录后台桌面…'); return { session: 3 } },
+    startProgram: async (exe: string, options: unknown) => { started.push([exe, options]); return 4242 },
+    status: async () => ({ state: 'ready', text: '已登录，子会话 3', session: 3, settings: { width: 1920, height: 1080 } }),
+    call: async (op: string, args: Record<string, unknown>) => {
+      if (op === 'processes') return [{ pid: 4242, name: 'March7th Assistant' }]
+      if (op === 'kill') { killed.push(args); return 0 }
+      throw new Error(`unexpected ${op}`)
+    },
+  }
+  const screens = new Screens({ adb: () => undefined, win: main, back: () => back, maxEdge: () => 1280 })
+  const tools = screenTools({
+    screens, interventions: {} as never, locks: { held: () => new Map(), acquire: () => () => {} },
+    saveImage: async () => ({}), checkVision: async () => {}, approve: async () => true, sendToSession: async () => false,
+    backdesk: () => desk as never,
+  })
+  const run = (name: string, args: Record<string, unknown>) => tools.find(t => t.name === name)!.execute(args as never, { signal: AbortSignal.timeout(5000) } as never) as Promise<Record<string, unknown>>
+  try {
+    const status = await run('background_desktop_status', {})
+    assert.equal(status['signed_in'], true)
+    assert.equal(status['size'], '1920x1080')
+    assert.deepEqual((status['windows'] as Array<{ title: string }>).map(w => w.title), ['March7th Assistant'])
+
+    const program = process.execPath
+    const result = await run('background_program_start', { path: program, arguments: '--version' })
+    assert.equal(result['pid'], 4242)
+    assert.deepEqual(result['steps'], ['登录后台桌面…'])
+    assert.deepEqual(started, [[program, { args: '--version', cwd: dirname(program) }]])
+    await assert.rejects(run('background_program_start', { path: 'Z:\\nowhere\\game.exe' }), /找不到程序/)
+
+    assert.deepEqual(await run('background_program_stop', { pid: 4242 }), { stopped: 4242, process: 'March7th Assistant' })
+    assert.deepEqual(killed, [{ pid: 4242, force: false }])
+    await assert.rejects(run('background_program_stop', { pid: 999 }), /后台桌面里没有进程 999/)
+  } finally {
+    main.dispose()
+    back.dispose()
+  }
 })

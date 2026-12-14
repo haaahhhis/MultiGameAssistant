@@ -13,7 +13,7 @@ import { spawn, execFile } from 'node:child_process'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { launchCommand, renderTask, type LaunchCommand, type LogRule, type ScriptManifest } from '@adg/pack-schema'
-import type { AndroidAppCandidate, LaunchSettings, RunInfo, RunLogLine, ScriptInfo, TaskInfo } from '@adg/protocol'
+import type { AndroidAppCandidate, LaunchSettings, RunInfo, RunLogLine, ScriptInfo, TaskInfo, BackdeskStatus } from '@adg/protocol'
 import { listWithNew, readChoices } from './choices.ts'
 import { closeGame, describeSelfLaunch, ensureGame, LaunchStore, type GameStart } from './game.ts'
 import { BusyError, ResourceLocks } from './locks.ts'
@@ -86,11 +86,13 @@ export interface BackdeskBridge {
    * Make sure it is signed in and its helper answers (signing in when needed).
    * @returns its session number. @throws Error saying what to do (set it up, save the password…).
    */
-  prepare(options: { signal: AbortSignal; onStatus: (text: string) => void }): Promise<{ session: number }>
+  prepare(options: { signal: AbortSignal; onStatus: (text: string) => void; resolution?: { width: number; height: number } | undefined }): Promise<{ session: number }>
   /** Start a program there with its output followed, like spawn. */
   spawn(file: string, args: readonly string[], options: { cwd: string; verbatim?: boolean }): RunChild
-  /** Start a program there on its own (a game): it outlives the run. */
-  startProgram(exe: string): Promise<void>
+  /** Start a program there on its own (a game, a script's window): it outlives the run. @returns its pid. */
+  startProgram(exe: string, options?: { args?: string; cwd?: string }): Promise<number>
+  /** What people see on 设置 → 后台桌面: set up, signed in, the session, the size. */
+  status(): Promise<BackdeskStatus>
   /** Is a program with this image name (StarRail.exe) running there? */
   processRunning(name: string): Promise<boolean>
   /** Run a program there to its end. */
@@ -287,7 +289,7 @@ export class Runner {
   }
 
   /** Who starts the game before this script's runs, and what its pack says. */
-  async launchView(scriptId: string): Promise<{ settings: LaunchSettings; game: { name?: string; androidPackage?: string; pcProcess?: string; selfLaunch: string }; uses: { adb: boolean; desktop: boolean } }> {
+  async launchView(scriptId: string): Promise<{ settings: LaunchSettings; game: { name?: string; androidPackage?: string; pcProcess?: string; selfLaunch: string }; uses: { adb: boolean; desktop: boolean }; background?: { support: 'yes' | 'no'; resolution?: string; note?: string } }> {
     const manifest = this.#options.library.packOf(scriptId)?.manifest
     const game = manifest?.game
     return {
@@ -302,6 +304,13 @@ export class Runner {
         adb: manifest?.tasks.some(t => t.resources.input === 'adb') ?? false,
         desktop: manifest?.tasks.some(t => t.resources.input === 'desktop' || t.resources.input === 'window') ?? false,
       },
+      ...(manifest?.background === undefined ? {} : {
+        background: {
+          support: manifest.background.support,
+          ...(manifest.background.resolution === undefined ? {} : { resolution: manifest.background.resolution }),
+          ...(manifest.background.note === undefined ? {} : { note: manifest.background.note }),
+        },
+      }),
     }
   }
 
@@ -492,7 +501,7 @@ export class Runner {
         if (settings.pcExe === undefined && settings.pcLaunch !== 'maaend') throw new Error(`还没有设置${name}的程序位置：在脚本页「启动游戏」里点「自动查找」或「选择文件」`)
         release = this.locks.acquire([settings.background === true ? 'backdesk' : 'desktop'], holder)
       }
-      const desk = where === 'pc' && settings.background === true ? await this.#prepareDesk(signal, text => lines.push(text)) : undefined
+      const desk = where === 'pc' && settings.background === true ? await this.#prepareDesk(signal, text => lines.push(text), manifest) : undefined
       await ensureGame({
         manifest, settings: { ...settings, mode: 'platform' }, input: where === 'emulator' ? 'adb' : 'desktop', scriptDir: script.dir ?? '', address,
         android: this.#options.emulators?.(), signal, line: text => lines.push(text),
@@ -547,11 +556,15 @@ export class Runner {
   }
 
   /** The background desktop signed in and its helper answering. @throws Error when it is not loaded or cannot start. */
-  async #prepareDesk(signal: AbortSignal, onStatus: (text: string) => void): Promise<BackdeskBridge> {
+  async #prepareDesk(signal: AbortSignal, onStatus: (text: string) => void, manifest: ScriptManifest): Promise<BackdeskBridge> {
     const desk = this.#options.backdesk?.()
     if (desk === undefined) throw new Error('这个脚本设成在后台桌面运行，但后台桌面没有加载（Windows 才有）；在脚本页「启动游戏」里关掉「在后台桌面运行」')
+    // What its pack says: it does not work there, or the screen size its game needs.
+    const spec = manifest.background
+    if (spec?.support === 'no') throw new Error(`脚本包说明它在后台桌面不能用${spec.note === undefined ? '' : `：${spec.note}`}；在脚本页「启动游戏」里关掉「在后台桌面运行」`)
+    const [width, height] = (spec?.resolution ?? '').split('x').map(Number)
     onStatus('准备后台桌面…')
-    const { session } = await desk.prepare({ signal, onStatus })
+    const { session } = await desk.prepare({ signal, onStatus, ...(width !== undefined && height !== undefined && width > 0 && height > 0 ? { resolution: { width, height } } : {}) })
     onStatus(`后台桌面已就绪（子会话 ${session}）`)
     return desk
   }
@@ -647,7 +660,7 @@ export class Runner {
       // Desktop tasks of a script set so: in the background desktop, its game and the script both.
       let desk: BackdeskBridge | undefined
       if (background) {
-        desk = await this.#prepareDesk(run.controller.signal, text => this.#line(run, 'adg', text))
+        desk = await this.#prepareDesk(run.controller.signal, text => this.#line(run, 'adg', text), manifest)
         run.release.push(desk.hold(runId))
         this.#line(run, 'adg', '这次在后台桌面运行，不占用鼠标键盘')
       }

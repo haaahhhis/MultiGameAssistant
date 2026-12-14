@@ -122,6 +122,10 @@ game:                           # 脚本玩的游戏：脚本自己不启动游�
                                 #   { file: config/mxu-X.json, path: [instances, { where: { field: name, equals: '{instance}' } }, tasks],
                                 #     some: { enabled: true, taskName: { match: '^OpenGame$' } }, note: 实例里勾选了「启动游戏」 }
   startupSeconds: 30
+background:                     # 后台桌面（Windows 子会话，desktop / window 任务在那里跑不占用户鼠标键盘）：不知道就不写
+  support: yes                  # yes：在后台桌面试过、能用；no：不能用（note 写原因）
+  resolution: 1920x1080         # 游戏要的分辨率：后台桌面运行前自动调成这个
+  note: 游戏里要关掉「全屏」     # 给用户看的一句话：不能用的原因，或要先设置什么
 ```
 
 占位符：任务参数，以及 `{adb}`（模拟器地址）、`{dir}`（脚本目录）。
@@ -134,6 +138,7 @@ game:                           # 脚本玩的游戏：脚本自己不启动游�
 - 临时修改的路径里可以按字段找列表项：`path: [instances, { where: { field: name, equals: '{instance}' } }, address]`。
 - 脚本自己也会启动模拟器时（例如它有「启动后打开模拟器」），平台已经启动了模拟器，就用 `when: emulator-managed` 的临时修改把它关掉；用户填的是手动 ADB 地址时这条不生效，脚本照常自己启动模拟器。
 - 脚本会自己启动游戏，就在 `game.selfLaunch` 里写明，平台不再重复启动；平台也会先看游戏是否已经在运行。脚本有「启动游戏」这类可勾选的任务或选项时，写成配置条件而不是 `never`：用户勾上了，平台就不再启动。
+- `background` 只写确实知道的：用户在后台桌面跑通过（运行记录里看得到），或者脚本、游戏的文档写明不支持远程桌面、检测到远程桌面会退出、要独显全屏这类。游戏或脚本对分辨率有要求（文档里写的「必须 1920×1080」等）时写 `resolution`。没试过就不写这一段：脚本页会提示用户先试一次。
 
 日志规则只写在源码、文档或真实日志里确实出现过的原文；拿不准的错误先写成 `warning`。`recovery` 只给确定安全的情况写（重启任务会从头再跑一遍）；脚本自己会重试的警告上不要写 stop / restart。
 

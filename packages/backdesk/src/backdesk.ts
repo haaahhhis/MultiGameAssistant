@@ -119,6 +119,9 @@ export class Backdesk {
   #viewer: Viewer | undefined
   #check: { raw: RawCheck; check: BackdeskCheck } | undefined
   #settings: BackdeskSettings | undefined
+  /** The screen size it is signed in at, and the one to sign in at next (a pack's). */
+  #size: { width: number; height: number } | undefined
+  #nextSize: { width: number; height: number } | undefined
   /** The account has no password (found when saving it), kept in `account.json`. */
   #noPassword: boolean | undefined
   #phase: 'idle' | 'starting' | 'ready' | 'error' = 'idle'
@@ -253,13 +256,52 @@ export class Backdesk {
    * Signed in with its helper answering, signing in when needed (at most one sign-in at a time).
    * @throws Error saying what to do.
    */
-  async prepare(options: { signal?: AbortSignal | undefined; onStatus?: (text: string) => void; show?: boolean } = {}): Promise<{ session: number }> {
-    if (this.ready && this.#rdpConnected && this.#session !== undefined) return { session: this.#session }
-    this.#preparing ??= this.#prepare(options.onStatus ?? (() => {}), options.show === true).finally(() => { this.#preparing = undefined })
+  async prepare(options: { signal?: AbortSignal | undefined; onStatus?: (text: string) => void; show?: boolean; resolution?: { width: number; height: number } | undefined } = {}): Promise<{ session: number }> {
+    const onStatus = options.onStatus ?? (() => {})
+    let ready: Promise<{ session: number }>
+    if (this.ready && this.#rdpConnected && this.#session !== undefined) ready = Promise.resolve({ session: this.#session })
+    else {
+      // A first sign-in at the size asked for.
+      if (options.resolution !== undefined && this.#preparing === undefined) this.#nextSize = options.resolution
+      ready = this.#preparing ??= this.#prepare(onStatus, options.show === true).finally(() => { this.#preparing = undefined })
+    }
     const signal = options.signal
-    if (signal === undefined) return this.#preparing
-    signal.throwIfAborted()
-    return Promise.race([this.#preparing, new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))])
+    const done = signal === undefined ? ready : (signal.throwIfAborted(), Promise.race([ready, new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]))
+    const result = await done
+    await this.#fit(options.resolution, onStatus)
+    return result
+  }
+
+  /**
+   * The background desktop at the screen size a script's pack asks for: changed while signed in (checked
+   * that it took), unless other runs use it; otherwise it is used at the next sign-in.
+   */
+  async #fit(want: { width: number; height: number } | undefined, onStatus: (text: string) => void): Promise<void> {
+    const viewer = this.#viewer
+    if (want === undefined || viewer === undefined) return
+    const now = this.#size
+    if (now !== undefined && now.width === want.width && now.height === want.height) return
+    const text = `${want.width}×${want.height}`
+    const was = now === undefined ? '另一个分辨率' : `${now.width}×${now.height}`
+    if (this.#holds.size > 0) {
+      onStatus(`后台桌面现在是 ${was}，这个脚本的游戏要 ${text}；有别的运行在用后台桌面，先不改`)
+      return
+    }
+    onStatus(`把后台桌面调成 ${text}（脚本包说明游戏要这个分辨率）`)
+    const asked = await viewer.request<{ resized: boolean; error?: string }>('resize', want, 20_000).catch((error: unknown) => ({ resized: false, error: message(error) }))
+    if (asked.resized) {
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      const monitors = await this.call<Array<{ width: number; height: number; primary: boolean }>>('monitors').catch(() => [])
+      const screen = monitors.find(m => m.primary) ?? monitors[0]
+      if (screen !== undefined && screen.width === want.width && screen.height === want.height) {
+        this.#size = want
+        this.#line(`resized to ${text}`)
+        return
+      }
+      this.#line(`asked for ${text}, the screen is ${screen === undefined ? 'unknown' : `${screen.width}x${screen.height}`}`)
+    }
+    this.#nextSize = want
+    onStatus(`没能直接把后台桌面调成 ${text}${asked.error === undefined ? '' : `（${asked.error}）`}：下次登录后台桌面时用这个分辨率`)
   }
 
   async #prepare(onStatus: (text: string) => void, show: boolean): Promise<{ session: number }> {
@@ -274,7 +316,16 @@ export class Backdesk {
       let status = await viewer.status()
       if (status.connected !== 1 || status.childSession === null) {
         say(status.savedPassword ? '登录后台桌面…' : '登录后台桌面：没有保存密码，请在弹出的「后台桌面」窗口里输入 Windows 密码')
-        await this.#connect(viewer, status.savedPassword, show)
+        try {
+          await this.#connect(viewer, status.savedPassword, show)
+        } catch (error) {
+          // An empty saved password (an account without one) that Windows would not take as it is: its
+          // own sign-in window then, where the person just confirms.
+          if (!status.savedPassword || !(await this.#readNoPassword())) throw error
+          this.#line(`signing in with the empty password failed (${message(error)}): Windows asks now`)
+          say('空密码没能直接登录：请在弹出的 Windows 登录窗口里点「确定」')
+          await this.#connect(viewer, false, true, true)
+        }
         status = await viewer.status()
       }
       if (status.childSession === null) throw new Error('后台桌面登录了，但 Windows 没有给出它的会话编号')
@@ -314,8 +365,9 @@ export class Backdesk {
   }
 
   /** Connect the window to the child session and wait until signed in. */
-  async #connect(viewer: Viewer, saved: boolean, show: boolean): Promise<void> {
+  async #connect(viewer: Viewer, saved: boolean, show: boolean, prompt = false): Promise<void> {
     const settings = await this.settings()
+    const size = this.#nextSize ?? { width: settings.width, height: settings.height }
     const waitMs = saved ? 90_000 : 180_000
     let cleanup = () => {}
     const signedIn = new Promise<void>((resolve, reject) => {
@@ -334,12 +386,14 @@ export class Backdesk {
       viewer.on('event', onEvent)
     })
     try {
-      await viewer.request('connect', { width: settings.width, height: settings.height, show }, 30_000)
+      await viewer.request('connect', { width: size.width, height: size.height, show, prompt }, 30_000)
     } catch (error) {
       cleanup()
       throw error
     }
     await signedIn
+    this.#size = size
+    this.#nextSize = undefined
     // Its shell starts after the sign-in; the helper is started in it next.
     await new Promise(resolve => setTimeout(resolve, 1500))
   }
@@ -446,8 +500,8 @@ export class Backdesk {
   }
 
   /** Start a program there on its own (a game). */
-  async startProgram(exe: string, args = ''): Promise<number> {
-    const pid = await this.call<number>('start', { file: exe, arguments: args, cwd: dirname(exe) }, 60_000)
+  async startProgram(exe: string, options: { args?: string; cwd?: string } = {}): Promise<number> {
+    const pid = await this.call<number>('start', { file: exe, arguments: options.args ?? '', cwd: options.cwd ?? dirname(exe) }, 60_000)
     this.#line(`started ${basename(exe)} on its own (pid ${pid}) in the background desktop`)
     return pid
   }
@@ -596,11 +650,13 @@ export class Backdesk {
     this.#logging = this.#logging.then(async () => {
       await mkdir(this.dir, { recursive: true })
       const size = await stat(this.logFile).then(s => s.size, () => 0)
-      if (size > LOG_MAX) {
+      const rotate = size > LOG_MAX
+      if (rotate) {
         await rm(`${this.logFile}.1`, { force: true }).catch(() => {})
         await rename(this.logFile, `${this.logFile}.1`).catch(() => {})
       }
-      await appendFile(this.logFile, `${stamp} ${text}\n`, 'utf8')
+      // A new file starts with a BOM: Windows PowerShell 5.1 reads it as UTF-8 then, not the ANSI code page.
+      await appendFile(this.logFile, `${size === 0 || rotate ? '\uFEFF' : ''}${stamp} ${text}\n`, 'utf8')
     }).catch(() => {})
   }
 
