@@ -176,6 +176,29 @@ static class BdNative {
     return null;
   }
 
+  [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSQuerySessionInformationW(IntPtr server, uint session, int infoClass, out IntPtr buffer, out uint bytes);
+  [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
+
+  /** The user signed in to a session: "" for a sign-in screen, null when the session is gone. */
+  public static string SessionUser(uint session) {
+    IntPtr buffer; uint bytes;
+    if (!WTSQuerySessionInformationW(IntPtr.Zero, session, 5, out buffer, out bytes)) return null;
+    try { return Marshal.PtrToStringUni(buffer) ?? ""; } finally { WTSFreeMemory(buffer); }
+  }
+
+  /** A session's connect state (0 active, 1 connected, 4 disconnected ...), -1 when it is gone. */
+  public static int SessionState(uint session) {
+    IntPtr buffer; uint bytes;
+    if (!WTSQuerySessionInformationW(IntPtr.Zero, session, 8, out buffer, out bytes)) return -1;
+    try { return Marshal.ReadInt32(buffer); } finally { WTSFreeMemory(buffer); }
+  }
+
+  /** A session in words, for the log. */
+  public static string SessionText(uint session) {
+    string user = SessionUser(session);
+    return user == null ? "session " + session + " is gone" : "session " + session + ": user '" + user + "', state " + SessionState(session);
+  }
+
   public static string ProcessPath(uint pid) {
     IntPtr handle = OpenProcess(0x1000, false, pid);
     if (handle == IntPtr.Zero) return null;
@@ -469,7 +492,7 @@ static class BdAgent {
     string name = BdPipe.Name(user.Value, session);
     bool created;
     using (var single = new Mutex(false, "Local\\" + name + ".agent", out created)) {
-      if (!created) return 0;
+      if (!created) { BdLog.Write("agent " + BdProgram.Build + ": another one is already running in session " + session); return 0; }
       BdLog.Write("agent " + BdProgram.Build + " listening in session " + session);
       BdProcs.Emit = message => { var io = current; if (io != null) io.Write(message); };
       PipeSecurity security = BdPipe.Security(user);
@@ -666,7 +689,8 @@ sealed class BdPasswordForm : Form {
 
 /** Starts a program in another of this user's sessions: a one-off scheduled task, run there, then deleted. */
 static class BdLauncher {
-  public static void Run(uint session, string exe, string arguments, string dir) {
+  /** Start a program in a session as this user, through a one-off task. @returns the program's pid when known, else 0. */
+  public static uint Run(uint session, string exe, string arguments, string dir) {
     Type type = Type.GetTypeFromProgID("Schedule.Service");
     if (type == null) throw new Exception("这台电脑没有任务计划程序服务");
     dynamic service = Activator.CreateInstance(type);
@@ -694,8 +718,17 @@ static class BdLauncher {
     string name = "MultiGameAssistant-Backdesk-" + Guid.NewGuid().ToString("N");
     dynamic task = folder.RegisterTaskDefinition(name, definition, 6, account, null, 3, null);
     try {
-      object running = task.RunEx(null, 4, (int)session, null);
+      dynamic running = task.RunEx(null, 4, (int)session, null);
       if (running == null) throw new Exception("任务计划程序没有启动它");
+      // The task is deleted once its program runs: deleted before, a start still queued may be dropped.
+      var clock = Stopwatch.StartNew();
+      uint pid = 0;
+      while (clock.ElapsedMilliseconds < 5000) {
+        try { running.Refresh(); pid = (uint)running.EnginePID; } catch { break; }
+        if (pid != 0) break;
+        Thread.Sleep(100);
+      }
+      return pid;
     } finally {
       try { folder.DeleteTask(name, 0); } catch { }
     }
@@ -899,26 +932,46 @@ static class BdViewer {
    * An agent of another build (the app was updated) is ended: it listens on another pipe.
    */
   static object EnsureAgent(long timeoutMs) {
-    uint? child = BdNative.ChildSessionId();
-    if (!child.HasValue) throw new Exception("后台桌面还没有登录（没有子会话）");
+    uint? first = BdNative.ChildSessionId();
+    if (!first.HasValue) throw new Exception("后台桌面还没有登录（没有子会话）");
     lock (agentGate) {
-      if (agent != null && agentPipe != null && agentPipe.IsConnected) return new Dictionary<string, object> { { "session", (long)child.Value }, { "started", false } };
+      if (agent != null && agentPipe != null && agentPipe.IsConnected) return new Dictionary<string, object> { { "session", (long)first.Value }, { "started", false } };
     }
-    string name = BdPipe.Name(BdPipe.User().Value, (int)child.Value);
-    bool started = false;
     var clock = Stopwatch.StartNew();
+    uint child = SettledChild(first.Value, 20000);
+    string user = BdPipe.User().Value;
+    string name = BdPipe.Name(user, (int)child);
+    bool started = false;
+    int attempts = 0;
     NamedPipeClientStream pipe = TryOpen(name, 1500);
     if (pipe == null) {
-      EndForeignAgents(child.Value);
-      BdLog.Write("starting the agent in session " + child.Value);
-      BdLauncher.Run(child.Value, BdNative.Own(), "-agent", Path.GetDirectoryName(BdNative.Own()));
+      EndForeignAgents(child);
       started = true;
-      while (pipe == null && clock.ElapsedMilliseconds < timeoutMs) pipe = TryOpen(name, 1000);
-      if (pipe == null) throw new Exception("后台桌面里的助手 " + (timeoutMs / 1000) + " 秒内没有响应（任务计划程序启动了它，但它没有开始工作）");
+      while (pipe == null && clock.ElapsedMilliseconds < timeoutMs) {
+        attempts++;
+        uint pid;
+        try {
+          pid = BdLauncher.Run(child, BdNative.Own(), "-agent", Path.GetDirectoryName(BdNative.Own()));
+        } catch (ArgumentException ex) {
+          // The session number changed under us (a sign-in passes through a short-lived session).
+          BdLog.Write("the task scheduler refused session " + child + " (" + ex.Message + "; " + BdNative.SessionText(child) + ")");
+          Thread.Sleep(1000);
+          uint? again = BdNative.ChildSessionId();
+          if (!again.HasValue) throw new Exception("后台桌面的登录断开了（没有子会话）");
+          child = SettledChild(again.Value, 10000);
+          name = BdPipe.Name(user, (int)child);
+          continue;
+        }
+        BdLog.Write("started the agent in session " + child + (pid == 0 ? "" : " (pid " + pid + ")") + (attempts > 1 ? ", attempt " + attempts : ""));
+        var wait = Stopwatch.StartNew();
+        while (pipe == null && wait.ElapsedMilliseconds < 12000 && clock.ElapsedMilliseconds < timeoutMs) pipe = TryOpen(name, 1000);
+        if (pipe == null) BdLog.Write("no answer from the agent " + wait.ElapsedMilliseconds + " ms after starting it (" + BdNative.SessionText(child) + "; agents there: " + AgentsIn(child) + ")");
+      }
+      if (pipe == null) throw new Exception("后台桌面里的助手 " + (timeoutMs / 1000) + " 秒内没有响应（用任务计划程序启动了 " + attempts + " 次，都没有开始工作）");
     }
     uint server;
     if (!BdNative.GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out server)) { pipe.Dispose(); throw new Win32Exception(Marshal.GetLastWin32Error()); }
-    if (BdNative.SessionOf(server) != (int)child.Value || !BdNative.SamePath(BdNative.ProcessPath(server), BdNative.Own())) {
+    if (BdNative.SessionOf(server) != (int)child || !BdNative.SamePath(BdNative.ProcessPath(server), BdNative.Own())) {
       pipe.Dispose();
       throw new Exception("后台桌面里应答的不是本程序的助手，已拒绝连接");
     }
@@ -931,8 +984,43 @@ static class BdViewer {
       node.Write(new Dictionary<string, object> { { "event", "agent" }, { "state", "lost" } });
     });
     forward.IsBackground = true; forward.Start();
-    BdLog.Write("agent connected in session " + child.Value + (started ? " (started)" : ""));
-    return new Dictionary<string, object> { { "session", (long)child.Value }, { "started", started }, { "ms", clock.ElapsedMilliseconds }, { "server", (long)server } };
+    BdLog.Write("agent connected in session " + child + (started ? " (started, " + attempts + " attempt" + (attempts == 1 ? "" : "s") + ")" : ""));
+    return new Dictionary<string, object> { { "session", (long)child }, { "started", started }, { "ms", clock.ElapsedMilliseconds }, { "server", (long)server }, { "attempts", (long)attempts } };
+  }
+
+  /**
+   * The child session once it is the person's own and in use: signing in again to a disconnected one passes
+   * through a short-lived sign-in session first (another number, no user) before theirs is reconnected.
+   */
+  static uint SettledChild(uint child, long timeoutMs) {
+    var clock = Stopwatch.StartNew();
+    uint? last = null;
+    for (;;) {
+      string user = BdNative.SessionUser(child);
+      if (!string.IsNullOrEmpty(user) && BdNative.SessionState(child) == 0 && last.HasValue && last.Value == child) {
+        if (clock.ElapsedMilliseconds > 600) BdLog.Write("child session settled as " + child + " after " + clock.ElapsedMilliseconds + " ms");
+        return child;
+      }
+      if (clock.ElapsedMilliseconds > timeoutMs) {
+        BdLog.Write("child session not settled after " + timeoutMs + " ms (" + BdNative.SessionText(child) + "), going on");
+        return child;
+      }
+      last = child;
+      Thread.Sleep(500);
+      uint? now = BdNative.ChildSessionId();
+      if (now.HasValue) child = now.Value;
+    }
+  }
+
+  /** This program's processes in a session, for the log. */
+  static string AgentsIn(uint session) {
+    var found = new List<string>();
+    foreach (var p in Process.GetProcesses()) {
+      using (p) {
+        try { if (p.SessionId == (int)session && p.ProcessName.StartsWith("AdgBackdesk", StringComparison.OrdinalIgnoreCase)) found.Add(p.Id.ToString(CultureInfo.InvariantCulture)); } catch { }
+      }
+    }
+    return found.Count == 0 ? "none" : string.Join(", ", found);
   }
 
   static NamedPipeClientStream TryOpen(string name, int timeoutMs) {
@@ -949,6 +1037,7 @@ static class BdViewer {
           string path = BdNative.ProcessPath((uint)p.Id);
           BdLog.Write("ending an earlier agent " + p.Id + " (" + path + ")");
           p.Kill();
+          if (!p.WaitForExit(5000)) BdLog.Write("agent " + p.Id + " has not ended yet");
         } catch (Exception ex) { BdLog.Write("could not end agent " + p.Id + ": " + ex.Message); }
       }
     }

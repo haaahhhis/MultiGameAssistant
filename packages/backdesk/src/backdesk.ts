@@ -278,9 +278,10 @@ export class Backdesk {
       this.#rdpConnected = status.connected === 1
       this.#visible = status.visible
       say(`启动后台桌面（子会话 ${status.childSession}）里的助手…`)
-      const agent = await viewer.request<{ session: number; started: boolean; ms?: number }>('agent', { timeoutMs: 45_000 }, 70_000)
+      const agent = await viewer.request<{ session: number; started: boolean; ms?: number; attempts?: number }>('agent', { timeoutMs: 60_000 }, 90_000)
       this.#agentReady = true
-      this.#line(`agent ready in session ${agent.session}${agent.started ? ` (started, ${agent.ms ?? '?'} ms)` : ''}`)
+      this.#session = agent.session
+      this.#line(`agent ready in session ${agent.session}${agent.started ? ` (started, ${agent.ms ?? '?'} ms, ${agent.attempts ?? 1} attempt${agent.attempts === 1 ? '' : 's'})` : ''}`)
       this.#set('ready', `已登录，子会话 ${agent.session}`)
       return { session: agent.session }
     } catch (error) {
