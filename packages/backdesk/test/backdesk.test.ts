@@ -102,7 +102,7 @@ test('screenshots: a flat one has nothing on it; a change is measured in changed
   assert.equal(changedPixels(text, encodePng({ width: 4, height: 4, data: Buffer.alloc(64) })), Infinity)
 })
 
-test('the helper compiles; checks the PC; answers in this session: hello, programs with their output and exit code, bad keys', { skip: process.platform !== 'win32', timeout: 240_000 }, async () => {
+test('the helper compiles; checks the PC; answers in this session: hello, programs with their output and exit code, bad keys', { skip: process.platform !== 'win32', timeout: 240_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'adg-bd-'))
   const exe = await compileCSharp({ sources: [WIN_CSHARP, BACKDESK_CS.replace(BUILD_PLACEHOLDER, 'testbuild')], target: 'winexe', references: BACKDESK_REFERENCES, dir, name: 'AdgBackdesk' })
   const check = await new Promise<RawCheck>((resolve, reject) => execFile(exe, ['-check'], { encoding: 'utf8' }, (error, stdout) => error === null ? resolve(JSON.parse(stdout) as RawCheck) : reject(error)))
@@ -132,9 +132,15 @@ test('the helper compiles; checks the PC; answers in this session: hello, progra
     const pid = reply(3)['result'] as number
     assert.ok(pid > 0)
     assert.equal(reply(4)['result'], '中文 ✓')
-    const shot = reply(5)['result'] as { png: string }
-    const picture = decodePng(Buffer.from(shot.png, 'base64'))
-    assert.deepEqual([picture.width, picture.height], [64, 48])
+    if (reply(5)['ok'] === true) {
+      const shot = reply(5)['result'] as { png: string }
+      const picture = decodePng(Buffer.from(shot.png, 'base64'))
+      assert.deepEqual([picture.width, picture.height], [64, 48])
+    } else {
+      // A session nobody is connected to (or locked) has no screen to grab: Windows says so, nothing else.
+      assert.match(String(reply(5)['error']), /handle is invalid|句柄无效/i)
+      t.diagnostic('this session has no screen now (disconnected or locked): the screenshot was not checked')
+    }
     const out = Buffer.concat(messages.filter(m => m['event'] === 'out' && m['pid'] === pid).map(m => Buffer.from(String(m['data']), 'base64'))).toString('latin1')
     assert.ok(out.includes('MGA'), out)
     assert.equal(messages.find(m => m['event'] === 'exit' && m['pid'] === pid)!['code'], 5)

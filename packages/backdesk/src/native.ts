@@ -81,7 +81,7 @@ static class BdLog {
       lock (gate) {
         var info = new FileInfo(file);
         if (info.Exists && info.Length > 2 * 1024 * 1024) File.Delete(file);
-        File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " [" + Process.GetCurrentProcess().SessionId + "] " + message + Environment.NewLine, new UTF8Encoding(false));
+        File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " [" + Process.GetCurrentProcess().SessionId + "] " + message + Environment.NewLine, new UTF8Encoding(true)); // a BOM on a new file only: PowerShell 5.1 reads it as UTF-8
       }
     } catch { }
   }
@@ -828,7 +828,7 @@ static class BdViewer {
     object id = req.ContainsKey("id") ? req["id"] : null;
     string op = BdJson.Str(req, "op");
     switch (op) {
-      case "connect": OnUi(id, () => Connect((int)BdJson.Long(req, "width", 1600), (int)BdJson.Long(req, "height", 900), BdJson.Bool(req, "show"))); return;
+      case "connect": OnUi(id, () => Connect((int)BdJson.Long(req, "width", 1600), (int)BdJson.Long(req, "height", 900), BdJson.Bool(req, "show"), BdJson.Bool(req, "prompt"))); return;
       case "disconnect": OnUi(id, () => { if (ocx != null && (int)ocx.Connected != 0) ocx.Disconnect(); return true; }); return;
       case "status": OnUi(id, () => Status()); return;
       case "show": OnUi(id, () => { form.Show(); form.WindowState = FormWindowState.Normal; form.Activate(); return true; }); return;
@@ -875,12 +875,13 @@ static class BdViewer {
     }
   }
 
-  static object Connect(int width, int height, bool show) {
+  /** askAnyway: let Windows ask for the password even with one saved (an empty one it would not take). */
+  static object Connect(int width, int height, bool show, bool askAnyway) {
     if (ocx != null && (int)ocx.Connected != 0) return Status();
     // The control starts only in a window on the screen. Without a saved password Windows asks for one in it.
     string password = BdCredential.Read();
-    bool prompt = password == null || password.Length == 0;
-    hideAfterLogin = !show && password != null;
+    bool prompt = password == null || askAnyway;
+    hideAfterLogin = !show && !prompt;
     form.Show();
     form.WindowState = show || prompt ? FormWindowState.Normal : FormWindowState.Minimized;
     if (show || prompt) form.Activate();
@@ -897,8 +898,8 @@ static class BdViewer {
     if (password != null) {
       ocx.UserName = BdCredential.Account();
       ocx.AdvancedSettings2.ClearTextPassword = password;
-      // An account without a password: should Windows still ask, the person just confirms.
-      try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(password.Length == 0); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
+      // Saved, also empty (an account without a password): signed in without asking, unless asked to.
+      try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(askAnyway); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
     } else {
       try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(true); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
     }
@@ -910,7 +911,7 @@ static class BdViewer {
     try { ocx.AdvancedSettings2.RedirectClipboard = false; } catch { }
     object child = true;
     ((IMsRdpExtendedSettings)form.Rdp.Ocx).put_Property("ConnectToChildSession", ref child);
-    BdLog.Write("connecting to the child session (" + width + "x" + height + ", saved password: " + (password == null ? "no" : password.Length == 0 ? "empty" : "yes") + ")");
+    BdLog.Write("connecting to the child session (" + width + "x" + height + ", saved password: " + (password == null ? "no" : password.Length == 0 ? "empty" : "yes") + (askAnyway ? ", Windows asks" : "") + ")");
     ocx.Connect();
     return Status();
   }

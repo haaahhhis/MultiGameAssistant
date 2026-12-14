@@ -86,7 +86,8 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
   const publish = () => backdesk.setSelfTest({ ...state, items: [...state.items] })
   const write = (text: string) => appendFile(file, text, 'utf8').catch(() => {})
 
-  await writeFile(file, [
+  // A BOM first: Windows PowerShell 5.1 reads it as UTF-8 then.
+  await writeFile(file, '\uFEFF' + [
     '多游戏助手 · 后台桌面自检',
     `开始：${started.toLocaleString('zh-CN', { hour12: false })}`,
     `选项：${options.disconnect === true ? '测断开连接' : '不测断开连接'}；${options.lockScreen === true ? '测锁屏' : '不测锁屏'}`,
