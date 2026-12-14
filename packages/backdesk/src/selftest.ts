@@ -14,7 +14,7 @@
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { decodePng, type WinOps } from '@adg/intervene'
+import { decodePng, pngSize, type WinOps } from '@adg/intervene'
 import type { BackdeskSelfTest, BackdeskSelfTestItem } from '@adg/protocol'
 import { message, unsupported, type Backdesk } from './backdesk.ts'
 
@@ -27,16 +27,39 @@ interface Win { hwnd: number; title: string; pid: number; x: number; y: number; 
 
 const MARK = 'MGA-BACKDESK-OK'
 
-/** How much two screenshots differ: the share of pixels that changed (0–1); 1 when their sizes differ. */
-export function difference(a: Buffer, b: Buffer): number {
+/** How many pixels differ between two screenshots; Infinity when their sizes differ. */
+export function changedPixels(a: Buffer, b: Buffer): number {
   const x = decodePng(a)
   const y = decodePng(b)
-  if (x.width !== y.width || x.height !== y.height) return 1
+  if (x.width !== y.width || x.height !== y.height) return Infinity
   let changed = 0
   for (let i = 0; i < x.data.length; i += 4) {
     if (Math.abs(x.data[i]! - y.data[i]!) + Math.abs(x.data[i + 1]! - y.data[i + 1]!) + Math.abs(x.data[i + 2]! - y.data[i + 2]!) > 24) changed++
   }
-  return changed / (x.width * x.height)
+  return changed
+}
+
+/** How much two screenshots differ: the share of pixels that changed (0–1); 1 when their sizes differ. */
+export function difference(a: Buffer, b: Buffer): number {
+  const pixels = changedPixels(a, b)
+  const size = pngSize(a)
+  return pixels === Infinity || size === undefined ? 1 : pixels / (size.width * size.height)
+}
+
+/**
+ * Whether typing showed: a few characters change some hundreds of pixels however big the window (a share of
+ * the picture misjudges a large one), a blinking or moved caret a few dozen.
+ */
+export const TYPED_PIXELS = 150
+
+/** A change between screenshots in words, and whether it shows typing. */
+function change(before: Buffer | undefined, after: Buffer): { typed: boolean; text: string } {
+  if (before === undefined) return { typed: true, text: '没有前一张可比' }
+  const pixels = changedPixels(before, after)
+  if (pixels === Infinity) return { typed: true, text: '画面大小变了' }
+  const size = pngSize(after)
+  const share = size === undefined ? 0 : pixels / (size.width * size.height)
+  return { typed: pixels >= TYPED_PIXELS, text: `画面变化 ${pixels} 个像素（${(share * 100).toFixed(2)}%）` }
 }
 
 /** Whether a screenshot shows anything: not one flat colour (a black or blank capture). */
@@ -205,9 +228,8 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
         await input('type', { text: '后台桌面输入测试 MGA 123' })
         await sleep(700)
         const shot = await capture('typed')
-        const share = last === undefined ? 1 : difference(last.png, shot.png)
-        const ok = share > 0.0005
-        return { state: ok ? 'pass' : 'fail', detail: `${focused ? '记事本拿到了键盘' : '没能把记事本切到最前'}；输入后画面变化 ${(share * 100).toFixed(2)}%${ok ? '' : '（没变：字没打进去）'}：${shot.path}`, value: shot }
+        const c = change(last?.png, shot.png)
+        return { state: c.typed ? 'pass' : 'fail', detail: `${focused ? '记事本拿到了键盘' : '没能把记事本切到最前'}；输入后${c.text}${c.typed ? '' : '（字没打进去）'}：${shot.path}`, value: shot }
       })
       if (typed !== undefined) last = typed
       const clicked = await step('点击和按键', async () => {
@@ -216,9 +238,8 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
         await input('type', { text: `${MARK} 点击后输入` })
         await sleep(700)
         const shot = await capture('clicked')
-        const share = last === undefined ? 1 : difference(last.png, shot.png)
-        const ok = share > 0.0005
-        return { state: ok ? 'pass' : 'fail', detail: `点击窗口中间、Ctrl+A、再输入：画面变化 ${(share * 100).toFixed(2)}%：${shot.path}`, value: shot }
+        const c = change(last?.png, shot.png)
+        return { state: c.typed ? 'pass' : 'fail', detail: `点击窗口中间、Ctrl+A、再输入：${c.text}：${shot.path}`, value: shot }
       })
       if (clicked !== undefined) last = clicked
 
@@ -236,12 +257,12 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
       const hidden = await step('窗口隐藏后还在画', async () => {
         await backdesk.window(false)
         await sleep(2000)
-        await backdesk.call('type', { text: ' 隐藏后输入' })
+        await backdesk.call('type', { text: ' 隐藏后输入 MGA-HIDDEN-OK' })
         await sleep(700)
         const shot = await capture('hidden')
-        const share = last === undefined ? 1 : difference(last.png, shot.png)
-        const ok = share > 0.0005 && hasContent(shot.png)
-        return { state: ok ? 'pass' : 'fail', detail: `后台桌面的窗口隐藏后输入：画面变化 ${(share * 100).toFixed(2)}%${hasContent(shot.png) ? '' : '，截到的是纯色'}：${shot.path}`, value: shot }
+        const c = change(last?.png, shot.png)
+        const ok = c.typed && hasContent(shot.png)
+        return { state: ok ? 'pass' : 'fail', detail: `后台桌面的窗口隐藏后输入：${c.text}${hasContent(shot.png) ? '' : '，截到的是纯色'}：${shot.path}`, value: shot }
       })
       if (hidden !== undefined) last = hidden
 
@@ -254,12 +275,12 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
           let works = false
           if (hello !== undefined) {
             try {
-              await backdesk.call('type', { text: ' 断开后输入' })
+              await backdesk.call('type', { text: ' 断开后输入 MGA-DISCONNECTED-OK' })
               await sleep(700)
               const shot = await capture('disconnected')
-              const share = last === undefined ? 1 : difference(last.png, shot.png)
-              works = share > 0.0005 && hasContent(shot.png)
-              lines.push(`断开后输入：画面变化 ${(share * 100).toFixed(2)}%${hasContent(shot.png) ? '' : '，截到的是纯色'}：${shot.path}`)
+              const c = change(last?.png, shot.png)
+              works = c.typed && hasContent(shot.png)
+              lines.push(`断开后输入：${c.text}${hasContent(shot.png) ? '' : '，截到的是纯色'}：${shot.path}`)
               last = shot
             } catch (error) {
               lines.push(`断开后截图或输入失败：${message(error)}`)
@@ -281,12 +302,12 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
           const lines = [`锁屏后读你的鼠标：${cursor === undefined ? '读不到（屏幕已锁）' : `(${cursor.x}, ${cursor.y})`}`]
           let works = false
           try {
-            await backdesk.call('type', { text: ' 锁屏后输入' })
+            await backdesk.call('type', { text: ' 锁屏后输入 MGA-LOCKED-OK' })
             await sleep(700)
             const shot = await capture('locked')
-            const share = last === undefined ? 1 : difference(last.png, shot.png)
-            works = share > 0.0005 && hasContent(shot.png)
-            lines.push(`锁屏后输入：画面变化 ${(share * 100).toFixed(2)}%${hasContent(shot.png) ? '' : '，截到的是纯色'}：${shot.path}`)
+            const c = change(last?.png, shot.png)
+            works = c.typed && hasContent(shot.png)
+            lines.push(`锁屏后输入：${c.text}${hasContent(shot.png) ? '' : '，截到的是纯色'}：${shot.path}`)
           } catch (error) {
             lines.push(`锁屏后截图或输入失败：${message(error)}`)
           }

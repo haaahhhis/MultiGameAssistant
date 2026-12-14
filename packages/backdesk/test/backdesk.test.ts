@@ -10,7 +10,7 @@ import { commandLine, quoteArg } from '../src/args.ts'
 import { disconnectText, toCheck, unsupported, type RawCheck } from '../src/backdesk.ts'
 import { BACKDESK_CS, BACKDESK_REFERENCES, BUILD_PLACEHOLDER } from '../src/native.ts'
 import { RemoteChild } from '../src/remote-child.ts'
-import { difference, hasContent } from '../src/selftest.ts'
+import { changedPixels, difference, hasContent } from '../src/selftest.ts'
 
 const RAW: RawCheck = {
   edition: 'Professional', product: 'Windows 11 Pro', build: '22631.4317', version: '23H2', home: false, session: 1, remoteSession: false, elevated: false, integrity: 'medium',
@@ -96,6 +96,10 @@ test('screenshots: a flat one has nothing on it; a change is measured in changed
   assert.equal(hasContent(text), true)
   assert.equal(difference(text, text), 0)
   assert.ok(difference(text, more) > 0.05)
+  // Two whole rows more are dark: 2 × 40 pixels, however big the picture (typing is judged by pixels, not share).
+  assert.equal(changedPixels(text, more), 80)
+  assert.equal(changedPixels(text, text), 0)
+  assert.equal(changedPixels(text, encodePng({ width: 4, height: 4, data: Buffer.alloc(64) })), Infinity)
 })
 
 test('the helper compiles; checks the PC; answers in this session: hello, programs with their output and exit code, bad keys', { skip: process.platform !== 'win32', timeout: 240_000 }, async () => {
