@@ -414,6 +414,16 @@ export class Backdesk {
   call<T = unknown>(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
     const viewer = this.#viewer
     if (viewer === undefined || !this.ready) return Promise.reject(new Error('后台桌面没有在运行：在「设置 → 后台桌面」点「启动」，或运行一个设成在后台桌面运行的脚本'))
+    // Screenshots come back in the answer and are written here: the background desktop need not see this
+    // app's folders (it does not, for one: those of an app started from a packaged app such as Claude's).
+    if ((op === 'capture' || op === 'captureRect') && typeof args['path'] === 'string') {
+      const { path, ...rest } = args as Record<string, unknown> & { path: string }
+      return viewer.agent<{ png?: unknown; x?: number; y?: number; width?: number; height?: number }>(op, rest, timeoutMs).then(async answer => {
+        if (typeof answer?.png !== 'string') throw new Error('后台桌面的助手没有送回截图')
+        await writeFile(path, Buffer.from(answer.png, 'base64'))
+        return (op === 'capture' ? { x: answer.x, y: answer.y, width: answer.width, height: answer.height } : true) as T
+      })
+    }
     return viewer.agent<T>(op, args, timeoutMs)
   }
 

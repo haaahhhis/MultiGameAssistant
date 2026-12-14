@@ -352,6 +352,24 @@ static class BdProcs {
 static class BdOps {
   static Dictionary<string, object> Box(int[] r) { return new Dictionary<string, object> { { "x", r[0] }, { "y", r[1] }, { "width", r[2] }, { "height", r[3] } }; }
 
+  /**
+   * A screenshot: saved where asked, or (no path) handed back in the answer as base64 PNG. The app asks for
+   * the latter: this session need not see the app's folders (another user's view of AppData, a folder only
+   * a packaged app sees, a drive mapped in one session only).
+   */
+  static object Shot(Dictionary<string, object> req, Func<string, object> take) {
+    string path = BdJson.Str(req, "path");
+    if (!string.IsNullOrEmpty(path)) return take(path);
+    string temp = Path.Combine(Path.GetTempPath(), "adg-backdesk-" + Guid.NewGuid().ToString("N") + ".png");
+    try {
+      var answer = take(temp) as Dictionary<string, object> ?? new Dictionary<string, object>();
+      answer["png"] = Convert.ToBase64String(File.ReadAllBytes(temp));
+      return answer;
+    } finally {
+      try { File.Delete(temp); } catch { }
+    }
+  }
+
   public static object Handle(Dictionary<string, object> req) {
     string op = BdJson.Str(req, "op");
     switch (op) {
@@ -376,8 +394,8 @@ static class BdOps {
       }
       case "tree": return BdNative.Tree((int)BdJson.Long(req, "pid", 0)).ToArray();
       case "raise": AdgWin.Raise(BdJson.Longs(req, "hwnds")); return true;
-      case "capture": return Box(AdgWin.Capture(BdJson.Long(req, "hwnd", 0), BdJson.Str(req, "path")));
-      case "captureRect": AdgWin.CaptureRect((int)BdJson.Long(req, "x", 0), (int)BdJson.Long(req, "y", 0), (int)BdJson.Long(req, "width", 1), (int)BdJson.Long(req, "height", 1), BdJson.Str(req, "path")); return true;
+      case "capture": return Shot(req, p => Box(AdgWin.Capture(BdJson.Long(req, "hwnd", 0), p)));
+      case "captureRect": return Shot(req, p => { AdgWin.CaptureRect((int)BdJson.Long(req, "x", 0), (int)BdJson.Long(req, "y", 0), (int)BdJson.Long(req, "width", 1), (int)BdJson.Long(req, "height", 1), p); return true; });
       case "monitors": {
         var list = new List<object>();
         foreach (var m in AdgWin.Monitors()) list.Add(new Dictionary<string, object> { { "x", m[0] }, { "y", m[1] }, { "width", m[2] }, { "height", m[3] }, { "primary", m[4] == 1 } });

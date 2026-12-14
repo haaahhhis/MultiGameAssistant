@@ -333,6 +333,9 @@
     "backdesk/logs/open": {
       "capability": "backdesk"
     },
+    "backdesk/logs/read": {
+      "capability": "backdesk"
+    },
     "packs/history": {
       "capability": "packs"
     },
@@ -14361,6 +14364,29 @@
       },
       "required": [
         "path"
+      ],
+      "additionalProperties": false
+    },
+    "backdesk/logs/read.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "backdesk/logs/read.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "text"
       ],
       "additionalProperties": false
     },

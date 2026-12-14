@@ -150,6 +150,15 @@ export const BackdeskRequests = {
     params: z.object({}),
     result: z.object({ path: z.string() }),
   },
+  /**
+   * The newest self-check log (before any, the end of the everyday log), to copy and send: also when its
+   * folder cannot be opened on the PC.
+   */
+  'backdesk/logs/read': {
+    capability: BACKDESK_CAPABILITY,
+    params: z.object({}),
+    result: z.object({ path: z.string(), text: z.string() }),
+  },
 } as const
 
 export const BackdeskNotifications = {

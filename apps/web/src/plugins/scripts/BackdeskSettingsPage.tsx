@@ -37,6 +37,7 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
   const [error, setError] = useState<string | null>(null)
   const [testDisconnect, setTestDisconnect] = useState(false)
   const [testLock, setTestLock] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => client.connection.on('backdesk/changed', next => setData(next)), [client])
   useEffect(() => {
@@ -127,8 +128,17 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
           <label className="check-label"><input type="checkbox" checked={testLock} disabled={testing} onChange={e => setTestLock(e.target.checked)} />也测锁屏后还能不能用（会锁住你的屏幕，之后要重新登录 Windows）</label>
           <div className="button-row">
             <button className="small-button primary" disabled={busy !== null || testing} onClick={() => void act('selftest', () => client.connection.call('backdesk/selftest', { disconnect: testDisconnect, lockScreen: testLock }))}>{testing ? '正在自检…' : '开始自检'}</button>
+            <button className="small-button" disabled={busy !== null || testing} onClick={() => void act('copy', async () => {
+              const { text } = await client.connection.call('backdesk/logs/read', {})
+              if (text === '') throw new Error('还没有日志')
+              await navigator.clipboard.writeText(text)
+              setCopied(true)
+              setTimeout(() => setCopied(false), 2500)
+              return null
+            })}>{copied ? '已复制' : '复制自检日志'}</button>
             <button className="small-button" disabled={busy !== null} onClick={() => void act('logs', () => client.connection.call('backdesk/logs/open', {}))}>打开日志文件夹</button>
           </div>
+          <p className="muted small">把复制的日志直接粘贴发给开发者就行；文件夹打不开时也能复制。</p>
           {data.selfTest !== undefined && (
             <>
               <ul className="version-list">

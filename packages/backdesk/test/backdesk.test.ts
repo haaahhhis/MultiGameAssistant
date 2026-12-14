@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
-import { compileCSharp, encodePng, WIN_CSHARP } from '@adg/intervene'
+import { compileCSharp, decodePng, encodePng, WIN_CSHARP } from '@adg/intervene'
 import { commandLine, quoteArg } from '../src/args.ts'
 import { disconnectText, toCheck, unsupported, type RawCheck } from '../src/backdesk.ts'
 import { BACKDESK_CS, BACKDESK_REFERENCES, BUILD_PLACEHOLDER } from '../src/native.ts'
@@ -118,7 +118,9 @@ test('the helper compiles; checks the PC; answers in this session: hello, progra
     send({ id: 2, op: 'keys', keys: 'ctrl+nope' })
     send({ id: 3, op: 'spawn', file: `${process.env['SystemRoot']}\\System32\\cmd.exe`, arguments: '/d /c echo 后台 MGA& exit 5', cwd: process.env['SystemRoot'] })
     send({ id: 4, op: 'echo', text: '中文 ✓' })
-    await until(() => [1, 2, 3, 4].every(id => messages.some(m => m['id'] === id)) && messages.some(m => m['event'] === 'exit'))
+    // No path: the picture comes back in the answer (the two sessions need not see the same folders).
+    send({ id: 5, op: 'captureRect', x: 0, y: 0, width: 64, height: 48 })
+    await until(() => [1, 2, 3, 4, 5].every(id => messages.some(m => m['id'] === id)) && messages.some(m => m['event'] === 'exit'))
     const reply = (id: number) => messages.find(m => m['id'] === id)!
     assert.equal((reply(1)['result'] as { build: string }).build, 'testbuild')
     assert.equal(reply(2)['ok'], false)
@@ -126,6 +128,9 @@ test('the helper compiles; checks the PC; answers in this session: hello, progra
     const pid = reply(3)['result'] as number
     assert.ok(pid > 0)
     assert.equal(reply(4)['result'], '中文 ✓')
+    const shot = reply(5)['result'] as { png: string }
+    const picture = decodePng(Buffer.from(shot.png, 'base64'))
+    assert.deepEqual([picture.width, picture.height], [64, 48])
     const out = Buffer.concat(messages.filter(m => m['event'] === 'out' && m['pid'] === pid).map(m => Buffer.from(String(m['data']), 'base64'))).toString('latin1')
     assert.ok(out.includes('MGA'), out)
     assert.equal(messages.find(m => m['event'] === 'exit' && m['pid'] === pid)!['code'], 5)

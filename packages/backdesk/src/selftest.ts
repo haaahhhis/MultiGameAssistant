@@ -129,8 +129,6 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
     await record('一次性设置', { state: 'pass', detail: existsSync(backdesk.stateFile) ? '已由本应用开启（可以还原）' : '子会话功能已经开着' })
 
     // 2. Signed in, with the helper inside.
-    const before = await main.cursor().catch(() => undefined)
-    const foregroundBefore = await main.call<number>('foreground').catch(() => undefined)
     const session = await step('登录后台桌面并启动助手', async () => {
       const lines: string[] = []
       const r = await backdesk.prepare({ onStatus: text => lines.push(text) })
@@ -173,6 +171,24 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
 
     if (notepad !== undefined) {
       const target = notepad
+      // Each input there, with your cursor read just before and after it: only a jump to the very point
+      // clicked there is ours; other moves (milliseconds apart) are your own hand.
+      const foregroundBefore = await main.call<number>('foreground').catch(() => undefined)
+      const leaks: string[] = []
+      const moved: string[] = []
+      let inputs = 0
+      const input = async <T>(op: string, args: Record<string, unknown>): Promise<T> => {
+        const a = await main.cursor().catch(() => undefined)
+        const result = await backdesk.call<T>(op, args)
+        const b = await main.cursor().catch(() => undefined)
+        inputs++
+        if (a !== undefined && b !== undefined && (a.x !== b.x || a.y !== b.y)) {
+          const clicked = op === 'click' && Math.abs(b.x - Number(args['x'])) <= 1 && Math.abs(b.y - Number(args['y'])) <= 1
+          if (clicked) leaks.push(`后台点击后，你的鼠标跳到了点击的位置 (${b.x}, ${b.y})`)
+          else moved.push(`${op}：(${a.x}, ${a.y}) → (${b.x}, ${b.y})`)
+        }
+        return result
+      }
       const capture = async (label: string) => {
         const path = join(shots, `${++shotNo}-${label}.png`)
         const shot = await backdesk.call<{ x: number; y: number; width: number; height: number }>('capture', { hwnd: target.hwnd, path })
@@ -185,8 +201,8 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
         return { state: ok ? 'pass' : 'fail', detail: `${shot.size}，${ok ? '有画面' : '一片纯色（截到的是黑屏或空白）'}：${shot.path}`, value: shot }
       })
       const typed = await step('输入文字', async () => {
-        const focused = await backdesk.call<boolean>('focus', { hwnd: target.hwnd })
-        await backdesk.call('type', { text: '后台桌面输入测试 MGA 123' })
+        const focused = await input<boolean>('focus', { hwnd: target.hwnd })
+        await input('type', { text: '后台桌面输入测试 MGA 123' })
         await sleep(700)
         const shot = await capture('typed')
         const share = last === undefined ? 1 : difference(last.png, shot.png)
@@ -195,9 +211,9 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
       })
       if (typed !== undefined) last = typed
       const clicked = await step('点击和按键', async () => {
-        await backdesk.call('click', { x: Math.round(target.x + target.width / 2), y: Math.round(target.y + target.height / 2), button: 'left', double: false })
-        await backdesk.call('keys', { keys: 'ctrl+a' })
-        await backdesk.call('type', { text: `${MARK} 点击后输入` })
+        await input('click', { x: Math.round(target.x + target.width / 2), y: Math.round(target.y + target.height / 2), button: 'left', double: false })
+        await input('keys', { keys: 'ctrl+a' })
+        await input('type', { text: `${MARK} 点击后输入` })
         await sleep(700)
         const shot = await capture('clicked')
         const share = last === undefined ? 1 : difference(last.png, shot.png)
@@ -207,15 +223,14 @@ export async function runSelfTest(backdesk: Backdesk, main: WinOps, options: Sel
       if (clicked !== undefined) last = clicked
 
       await step('你的鼠标和窗口没被动', async () => {
-        const after = await main.cursor().catch(() => undefined)
         const foregroundAfter = await main.call<number>('foreground').catch(() => undefined)
-        const cursorSame = before !== undefined && after !== undefined && before.x === after.x && before.y === after.y
         const windowSame = foregroundBefore === foregroundAfter
-        const where = (p: { x: number; y: number } | undefined) => (p === undefined ? '读不到' : `(${p.x}, ${p.y})`)
-        return {
-          state: cursorSame && windowSame ? 'pass' : 'fail',
-          detail: `鼠标位置：之前 ${where(before)}，之后 ${where(after)}；当前窗口${windowSame ? '没变' : `变了（${foregroundBefore} → ${foregroundAfter}）`}${cursorSame ? '' : '。如果测试时你动了鼠标或切了窗口，这一项不算数'}`,
-        }
+        const lines = [
+          leaks.length > 0 ? leaks.join('；') : `后台的 ${inputs} 次输入都没有动到你的鼠标`,
+          ...(moved.length > 0 ? [`其间你的鼠标动过 ${moved.length} 次，但没有跳到后台点击的位置，是你自己动的：${moved.join('；')}`] : []),
+          `你桌面上的当前窗口${windowSame ? '没变' : `变了（${foregroundBefore} → ${foregroundAfter}）；如果测试时你自己切了窗口，这一项不算数`}`,
+        ]
+        return { state: leaks.length === 0 && windowSame ? 'pass' : 'fail', detail: lines.join('\n') }
       })
 
       const hidden = await step('窗口隐藏后还在画', async () => {

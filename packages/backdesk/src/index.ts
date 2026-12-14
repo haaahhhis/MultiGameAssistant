@@ -7,6 +7,7 @@
  * Contributes the `backdesk@1` capability (设置 → 后台桌面).
  */
 import { execFile } from 'node:child_process'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@adg/gateway'
@@ -96,6 +97,14 @@ export class AdgBackdesk extends Service implements BackdeskBridge {
           'backdesk/logs/open': async () => {
             await new Promise<void>(resolve => execFile('explorer.exe', [backdesk.dir], { windowsHide: false }, () => resolve()))
             return { path: backdesk.dir }
+          },
+          'backdesk/logs/read': async () => {
+            await backdesk.flushLog()
+            const logs = join(backdesk.dir, 'logs')
+            const newest = (await readdir(logs).catch(() => [] as string[])).filter(name => /^selftest-.*\.log$/.test(name)).sort().pop()
+            const file = backdesk.selfTest?.file ?? (newest === undefined ? backdesk.logFile : join(logs, newest))
+            const text = await readFile(file, 'utf8').catch(() => '')
+            return { path: file, text: file === backdesk.logFile ? text.split(/\r?\n/).slice(-200).join('\n') : text }
           },
         },
       })
