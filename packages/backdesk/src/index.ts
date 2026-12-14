@@ -79,7 +79,11 @@ export class AdgBackdesk extends Service implements BackdeskBridge {
             await backdesk.logoff((params as RequestParams<'backdesk/logoff'>).force === true)
             return backdesk.status()
           },
-          'backdesk/password': async params => ({ saved: await backdesk.password((params as RequestParams<'backdesk/password'>).forget === true) }),
+          'backdesk/password': async params => backdesk.password((params as RequestParams<'backdesk/password'>).forget === true),
+          'backdesk/blank/set': async params => {
+            await backdesk.allowBlank((params as RequestParams<'backdesk/blank/set'>).allow)
+            return backdesk.status()
+          },
           'backdesk/settings/set': async params => backdesk.setSettings(params as RequestParams<'backdesk/settings/set'>),
           'backdesk/selftest': async params => {
             if (!this.selfTesting) {

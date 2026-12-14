@@ -61,6 +61,7 @@ public static class BdProgram {
       if (mode == "-stdio") return BdAgent.RunStdio();
       if (mode == "-setup" && args.Length > 1) return BdSetup.Apply(args[1]);
       if (mode == "-restore" && args.Length > 1) return BdSetup.Restore(args[1]);
+      if (mode == "-allowblank" && args.Length > 2) return BdSetup.AllowBlank(args[1], args[2] == "1");
       if (mode == "-check") { BdIO.WriteStdout(BdCheck.Collect()); return 0; }
       return 2;
     } catch (Exception ex) {
@@ -641,6 +642,13 @@ static class BdCredential {
 
   public static string Account() { return Environment.MachineName + "\\" + Environment.UserName; }
 
+  /**
+   * Whether this account signs in with an empty password: 0 it does (no password, and Windows lets it sign in
+   * remotely), 1327 it has none but Windows allows that at the screen only, 1326 it has a password. A refused try
+   * can count toward the account's lockout: asked only when the person leaves the password empty.
+   */
+  public static int Blank() { return Check(""); }
+
   /** Windows' own check of a typed password (a network sign-in), before it is saved. @returns 0, or the Win32 error. */
   public static int Check(string password) {
     IntPtr token;
@@ -654,30 +662,41 @@ sealed class BdPasswordForm : Form {
   readonly TextBox box = new TextBox();
   readonly Label error = new Label();
   string refused;
+  /** saved, saved-blank (an account without a password), blocked (no password, and Windows refuses that), cancelled. */
+  public string Outcome = "cancelled";
 
   public BdPasswordForm() {
     Text = "多游戏助手 · 后台桌面";
     FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
     Font = new Font("Microsoft YaHei UI", 9f); AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96);
-    ClientSize = new Size(440, 210);
+    ClientSize = new Size(440, 236);
     var title = new Label { Text = "保存后台桌面的登录密码", Left = 20, Top = 16, AutoSize = true, Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold) };
     var info = new Label {
-      Text = "后台桌面用 Windows 账户「" + BdCredential.Account() + "」登录，要填这个账户的密码（不是 PIN）。密码先交给 Windows 核对，再存进本机的 Windows 凭据管理器，只有你这个账户能读。",
-      Left = 20, Top = 46, Width = 400, Height = 58, UseMnemonic = false,
+      Text = "后台桌面用 Windows 账户「" + BdCredential.Account() + "」登录，要填这个账户的密码（不是 PIN）；账户没有设密码就留空，直接点「保存」。密码先交给 Windows 核对，再存进本机的 Windows 凭据管理器，只有你这个账户能读。",
+      Left = 20, Top = 46, Width = 400, Height = 62, UseMnemonic = false,
     };
-    box.UseSystemPasswordChar = true; box.Left = 20; box.Top = 108; box.Width = 400;
-    error.Left = 20; error.Top = 138; error.Width = 400; error.Height = 20; error.ForeColor = Color.Firebrick; error.UseMnemonic = false;
-    var ok = new Button { Text = "保存", Left = 252, Top = 166, Width = 80, Height = 30 };
-    var cancel = new Button { Text = "取消", Left = 340, Top = 166, Width = 80, Height = 30, DialogResult = DialogResult.Cancel };
+    box.UseSystemPasswordChar = true; box.Left = 20; box.Top = 112; box.Width = 400;
+    error.Left = 20; error.Top = 142; error.Width = 400; error.Height = 44; error.ForeColor = Color.Firebrick; error.UseMnemonic = false;
+    var ok = new Button { Text = "保存", Left = 252, Top = 192, Width = 80, Height = 30 };
+    var cancel = new Button { Text = "取消", Left = 340, Top = 192, Width = 80, Height = 30, DialogResult = DialogResult.Cancel };
     ok.Click += delegate {
       string text = box.Text;
-      if (text.Length == 0) { error.Text = "没有设密码的账户不能登录后台桌面：请先在 Windows 设置里给账户设一个密码。"; return; }
+      if (text.Length == 0) {
+        int blank = BdCredential.Blank();
+        BdLog.Write("empty password: " + (blank == 0 ? "signs in" : "error " + blank));
+        if (blank == 1326) { error.Text = "这个账户有密码：请填上它（不是 PIN）。"; return; }
+        if (blank == 1327) { Outcome = "blocked"; error.Text = "这个账户没有密码，Windows 默认不让这样的账户登录后台桌面。关掉这个窗口，在「后台桌面」设置页上选择怎么办。"; return; }
+        if (blank != 0) { error.Text = "Windows 没有接受空密码（错误 " + blank + "）。"; return; }
+        try { BdCredential.Save(BdCredential.Account(), ""); Outcome = "saved-blank"; DialogResult = DialogResult.OK; }
+        catch (Exception ex) { error.Text = "没能存进凭据管理器：" + ex.Message; }
+        return;
+      }
       if (text != refused) {
         int check = BdCredential.Check(text);
         if (check == 1326) { refused = text; error.Text = "Windows 说这个密码不对。改好再保存；确定没错就再点一次「保存」。"; box.SelectAll(); box.Focus(); return; }
         if (check != 0) BdLog.Write("password check: error " + check + " (saved anyway)");
       }
-      try { BdCredential.Save(BdCredential.Account(), text); DialogResult = DialogResult.OK; }
+      try { BdCredential.Save(BdCredential.Account(), text); Outcome = "saved"; DialogResult = DialogResult.OK; }
       catch (Exception ex) { error.Text = "没能存进凭据管理器：" + ex.Message; }
     };
     box.TextChanged += delegate { if (box.Text != refused) error.Text = ""; };
@@ -814,7 +833,8 @@ static class BdViewer {
       case "status": OnUi(id, () => Status()); return;
       case "show": OnUi(id, () => { form.Show(); form.WindowState = FormWindowState.Normal; form.Activate(); return true; }); return;
       case "hide": OnUi(id, () => { form.WindowState = FormWindowState.Minimized; form.Hide(); return true; }); return;
-      case "password": OnUi(id, () => { using (var dialog = new BdPasswordForm()) return dialog.ShowDialog() == DialogResult.OK; }); return;
+      case "password": OnUi(id, () => { using (var dialog = new BdPasswordForm()) { dialog.ShowDialog(); return dialog.Outcome; } }); return;
+      case "resize": OnUi(id, () => Resize((int)BdJson.Long(req, "width", 1920), (int)BdJson.Long(req, "height", 1080))); return;
       case "forgetPassword": OnUi(id, () => { BdCredential.Delete(); return true; }); return;
       case "logoff": OnUi(id, () => Logoff()); return;
       case "lock": OnUi(id, () => BdNative.LockWorkStation()); return;
@@ -842,11 +862,25 @@ static class BdViewer {
     };
   }
 
+  /** Ask the signed-in session for another screen size without signing in again (the app checks it took). */
+  static object Resize(int width, int height) {
+    if (ocx == null || (int)ocx.Connected == 0) return new Dictionary<string, object> { { "resized", false }, { "error", "没有连着" } };
+    try {
+      ocx.UpdateSessionDisplaySettings((uint)width, (uint)height, (uint)width, (uint)height, (uint)0, (uint)100, (uint)100);
+      BdLog.Write("asked the child session for " + width + "x" + height);
+      return new Dictionary<string, object> { { "resized", true } };
+    } catch (Exception ex) {
+      BdLog.Write("resize to " + width + "x" + height + ": " + ex.Message);
+      return new Dictionary<string, object> { { "resized", false }, { "error", ex.Message } };
+    }
+  }
+
   static object Connect(int width, int height, bool show) {
     if (ocx != null && (int)ocx.Connected != 0) return Status();
     // The control starts only in a window on the screen. Without a saved password Windows asks for one in it.
-    bool prompt = !BdCredential.Exists();
-    hideAfterLogin = !show && !prompt;
+    string password = BdCredential.Read();
+    bool prompt = password == null || password.Length == 0;
+    hideAfterLogin = !show && password != null;
     form.Show();
     form.WindowState = show || prompt ? FormWindowState.Normal : FormWindowState.Minimized;
     if (show || prompt) form.Activate();
@@ -859,12 +893,12 @@ static class BdViewer {
       catch (Exception ex) { BdLog.Write("rdp events: " + ex.Message); }
     }
     ocx.Server = "localhost";
-    string password = BdCredential.Read();
     usedSavedPassword = password != null;
     if (password != null) {
       ocx.UserName = BdCredential.Account();
       ocx.AdvancedSettings2.ClearTextPassword = password;
-      try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(false); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
+      // An account without a password: should Windows still ask, the person just confirms.
+      try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(password.Length == 0); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
     } else {
       try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(true); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
     }
@@ -876,7 +910,7 @@ static class BdViewer {
     try { ocx.AdvancedSettings2.RedirectClipboard = false; } catch { }
     object child = true;
     ((IMsRdpExtendedSettings)form.Rdp.Ocx).put_Property("ConnectToChildSession", ref child);
-    BdLog.Write("connecting to the child session (" + width + "x" + height + ", saved password: " + usedSavedPassword + ")");
+    BdLog.Write("connecting to the child session (" + width + "x" + height + ", saved password: " + (password == null ? "no" : password.Length == 0 ? "empty" : "yes") + ")");
     ocx.Connect();
     return Status();
   }
@@ -1048,6 +1082,26 @@ static class BdViewer {
 static class BdSetup {
   const string TsClient = @"HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client";
   const string TsPolicy = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
+  const string Lsa = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Lsa";
+
+  /**
+   * Let accounts without a password sign in remotely, the background desktop included (Windows allows them at
+   * the screen only), or put that back. The value found first is recorded so 「还原」 restores it.
+   */
+  public static int AllowBlank(string stateFile, bool allow) {
+    var state = Load(stateFile);
+    if (allow) {
+      if (!state.ContainsKey("limitBlankPasswordUse")) { state["limitBlankPasswordUse"] = Registry.GetValue(Lsa, "LimitBlankPasswordUse", null); Save(stateFile, state); }
+      Registry.SetValue(Lsa, "LimitBlankPasswordUse", 0, RegistryValueKind.DWord);
+      BdLog.Write("blank-password sign-in allowed");
+    } else {
+      // Recorded: as found (absent means Windows' default, limited); not recorded: limited.
+      Put(Lsa, "LimitBlankPasswordUse", state.ContainsKey("limitBlankPasswordUse") ? state["limitBlankPasswordUse"] : 1);
+      if (state.Remove("limitBlankPasswordUse")) { if (state.Count == 0) File.Delete(stateFile); else Save(stateFile, state); }
+      BdLog.Write("blank-password sign-in limited again");
+    }
+    return 0;
+  }
 
   public static int Apply(string stateFile) {
     var state = Load(stateFile);
@@ -1071,8 +1125,10 @@ static class BdSetup {
     var state = Load(stateFile);
     if (state.Count == 0) return 0;
     if (state.ContainsKey("childSessions") && !(state["childSessions"] is bool && (bool)state["childSessions"])) BdNative.WTSEnableChildSessions(false);
-    Put(TsClient, "RemoteDesktop_SuppressWhenMinimized", state.ContainsKey("suppressWhenMinimized") ? state["suppressWhenMinimized"] : null);
-    Put(TsPolicy, "bEnumerateHWBeforeSW", state.ContainsKey("hardwareGraphics") ? state["hardwareGraphics"] : null);
+    // Only what this app changed (and recorded): a value it found absent is deleted again.
+    if (state.ContainsKey("suppressWhenMinimized")) Put(TsClient, "RemoteDesktop_SuppressWhenMinimized", state["suppressWhenMinimized"]);
+    if (state.ContainsKey("hardwareGraphics")) Put(TsPolicy, "bEnumerateHWBeforeSW", state["hardwareGraphics"]);
+    if (state.ContainsKey("limitBlankPasswordUse")) Put(Lsa, "LimitBlankPasswordUse", state["limitBlankPasswordUse"]);
     File.Delete(stateFile);
     BdLog.Write("setup undone");
     return 0;

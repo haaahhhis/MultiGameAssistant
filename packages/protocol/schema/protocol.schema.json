@@ -324,6 +324,9 @@
     "backdesk/password": {
       "capability": "backdesk"
     },
+    "backdesk/blank/set": {
+      "capability": "backdesk"
+    },
     "backdesk/settings/set": {
       "capability": "backdesk"
     },
@@ -13147,6 +13150,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13164,7 +13170,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -13195,6 +13202,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -13266,6 +13276,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],
@@ -13349,6 +13360,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13366,7 +13380,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -13397,6 +13412,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -13468,6 +13486,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],
@@ -13551,6 +13570,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13568,7 +13590,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -13599,6 +13622,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -13670,6 +13696,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],
@@ -13756,6 +13783,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13773,7 +13803,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -13804,6 +13835,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -13875,6 +13909,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],
@@ -13958,6 +13993,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13975,7 +14013,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -14006,6 +14045,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -14077,6 +14119,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],
@@ -14098,10 +14141,230 @@
       "properties": {
         "saved": {
           "type": "boolean"
+        },
+        "blank": {
+          "type": "string",
+          "enum": [
+            "allowed",
+            "blocked"
+          ]
         }
       },
       "required": [
         "saved"
+      ],
+      "additionalProperties": false
+    },
+    "backdesk/blank/set.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "additionalProperties": false
+    },
+    "backdesk/blank/set.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "unsupported",
+            "off",
+            "idle",
+            "starting",
+            "ready",
+            "error"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "check": {
+          "type": "object",
+          "properties": {
+            "os": {
+              "type": "string"
+            },
+            "home": {
+              "type": "boolean"
+            },
+            "api": {
+              "type": "boolean"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "remoteSession": {
+              "type": "boolean"
+            },
+            "elevated": {
+              "type": "boolean"
+            },
+            "integrity": {
+              "type": "string"
+            },
+            "connectionsDenied": {
+              "type": "boolean"
+            },
+            "termsrvNative": {
+              "type": "boolean"
+            },
+            "termService": {
+              "type": "string"
+            },
+            "drawsMinimized": {
+              "type": "boolean"
+            },
+            "hardwareGraphics": {
+              "type": "boolean"
+            },
+            "adapters": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "account": {
+              "type": "string"
+            },
+            "savedPassword": {
+              "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "os",
+            "home",
+            "api",
+            "enabled",
+            "remoteSession",
+            "elevated",
+            "integrity",
+            "connectionsDenied",
+            "termsrvNative",
+            "termService",
+            "drawsMinimized",
+            "hardwareGraphics",
+            "adapters",
+            "account",
+            "savedPassword",
+            "blankPasswordAllowed"
+          ],
+          "additionalProperties": false
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 800,
+              "maximum": 3840
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 600,
+              "maximum": 2160
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        },
+        "session": {
+          "type": "number"
+        },
+        "windowVisible": {
+          "type": "boolean"
+        },
+        "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
+          "type": "boolean"
+        },
+        "runs": {
+          "type": "number"
+        },
+        "selfTest": {
+          "type": "object",
+          "properties": {
+            "running": {
+              "type": "boolean"
+            },
+            "startedAt": {
+              "type": "number"
+            },
+            "endedAt": {
+              "type": "number"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "skip",
+                      "info"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "ms": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "state",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "running",
+            "startedAt",
+            "items",
+            "file"
+          ],
+          "additionalProperties": false
+        },
+        "logFile": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "text",
+        "settings",
+        "windowVisible",
+        "setupDone",
+        "noPassword",
+        "runs",
+        "logFile"
       ],
       "additionalProperties": false
     },
@@ -14224,6 +14487,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -14241,7 +14507,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -14272,6 +14539,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -14343,6 +14613,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],
@@ -30265,6 +30536,9 @@
             },
             "savedPassword": {
               "type": "boolean"
+            },
+            "blankPasswordAllowed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -30282,7 +30556,8 @@
             "hardwareGraphics",
             "adapters",
             "account",
-            "savedPassword"
+            "savedPassword",
+            "blankPasswordAllowed"
           ],
           "additionalProperties": false
         },
@@ -30313,6 +30588,9 @@
           "type": "boolean"
         },
         "setupDone": {
+          "type": "boolean"
+        },
+        "noPassword": {
           "type": "boolean"
         },
         "runs": {
@@ -30384,6 +30662,7 @@
         "settings",
         "windowVisible",
         "setupDone",
+        "noPassword",
         "runs",
         "logFile"
       ],

@@ -263,6 +263,23 @@ export const Game = z.object({
 })
 export type Game = z.infer<typeof Game>
 
+/**
+ * How the script, with its game, does in the background desktop (后台桌面: a Windows child session where
+ * `desktop` and `window` tasks run without taking the person's mouse and keyboard). Absent: not known yet.
+ */
+export const Background = z.object({
+  /** `yes`: tried there and works; `no`: does not (say why in `note`). */
+  support: z.enum(['yes', 'no']),
+  /** The screen size the game needs, like `1920x1080`: the background desktop is set to it for these runs. */
+  resolution: z.string().regex(/^\d{3,4}x\d{3,4}$/, 'a size like 1920x1080').refine(size => {
+    const [width, height] = size.split('x').map(Number)
+    return width! >= 800 && width! <= 3840 && height! >= 600 && height! <= 2160
+  }, 'between 800x600 and 3840x2160').optional(),
+  /** For people, short: why not, or what to set first (in the game or the script) for it to work there. */
+  note: z.string().min(1).max(300).optional(),
+})
+export type Background = z.infer<typeof Background>
+
 export const Recovery = z.object({
   /** A log rule tag, `stalled`, or `failed`. */
   on: z.string().min(1),
@@ -460,6 +477,8 @@ export const ScriptManifest = z.object({
   /** The game's 日常 / 周常 this script does, and how a run shows each was done (routine.ts). */
   routines: z.array(ScriptRoutine).default([]),
   game: Game.optional(),
+  /** How it does in the background desktop (后台桌面). */
+  background: Background.optional(),
   /** The user guide shown on the 脚本 page. */
   guide: Guide.optional(),
   /** The script's MCP servers and how the agent drives the script through them. */

@@ -74,6 +74,7 @@ export function toCheck(raw: RawCheck): BackdeskCheck {
     adapters: [...raw.adapters],
     account: raw.account,
     savedPassword: raw.savedPassword,
+    blankPasswordAllowed: raw.limitBlankPasswordUse === 0,
   }
 }
 
@@ -85,10 +86,11 @@ export function unsupported(check: BackdeskCheck): string | undefined {
   return undefined
 }
 
-/** A failed sign-in, for people. */
-export function disconnectText(event: Extract<ViewerEvent, { event: 'rdp' }>): string {
+/** A failed sign-in, for people (`noPassword`: the account is known to have none). */
+export function disconnectText(event: Extract<ViewerEvent, { event: 'rdp' }>, noPassword = false): string {
   if (event.signIn !== undefined) {
-    return `登录后台桌面被 Windows 拒绝：${event.signIn}${event.passwordForgotten === true ? '。保存的密码已删除，请在「设置 → 后台桌面」重新保存' : ''}`
+    const after = event.passwordForgotten === true ? '。保存的密码已删除，请在「设置 → 后台桌面」重新保存' : ''
+    return `登录后台桌面被 Windows 拒绝：${event.signIn}${after}${noPassword ? '。这个账户没有密码：在「设置 → 后台桌面 → 登录密码」里看怎么办' : ''}`
   }
   const why = event.text !== undefined && event.text.trim() !== '' ? event.text.trim() : `原因代码 ${event.reason ?? '?'}`
   return `后台桌面的连接断开了：${why}（代码 ${event.reason ?? '?'} / ${event.extended ?? 0}）`
@@ -117,6 +119,8 @@ export class Backdesk {
   #viewer: Viewer | undefined
   #check: { raw: RawCheck; check: BackdeskCheck } | undefined
   #settings: BackdeskSettings | undefined
+  /** The account has no password (found when saving it), kept in `account.json`. */
+  #noPassword: boolean | undefined
   #phase: 'idle' | 'starting' | 'ready' | 'error' = 'idle'
   #text = ''
   #session: number | undefined
@@ -214,7 +218,7 @@ export class Backdesk {
     }
     const settings = await this.settings()
     const base = {
-      settings, windowVisible: this.#visible, setupDone: existsSync(this.stateFile), runs: this.#holds.size, logFile: this.logFile,
+      settings, windowVisible: this.#visible, setupDone: existsSync(this.stateFile), runs: this.#holds.size, logFile: this.logFile, noPassword: await this.#readNoPassword(),
       ...(check === undefined ? {} : { check }), ...(this.#session === undefined ? {} : { session: this.#session }), ...(this.#selfTest === undefined ? {} : { selfTest: this.#selfTest }),
     }
     if (check === undefined) return { ...base, state: 'unsupported', text: problem ?? '读不出这台电脑的设置' }
@@ -318,7 +322,7 @@ export class Backdesk {
       const done = (fn: () => void) => { cleanup(); fn() }
       const onEvent = (event: ViewerEvent) => {
         if (event.event === 'rdp' && event.state === 'login') done(resolve)
-        else if (event.event === 'rdp' && event.state === 'disconnected') done(() => reject(new Error(disconnectText(event))))
+        else if (event.event === 'rdp' && event.state === 'disconnected') done(() => reject(new Error(disconnectText(event, this.#noPassword === true))))
       }
       // In case the sign-in event does not come: connected with a session for two looks in a row.
       let seen = 0
@@ -490,19 +494,57 @@ export class Backdesk {
     this.#changed()
   }
 
-  /** The person types the Windows password in a window of the helper (`forget`: delete it). @returns whether one is saved now. */
-  async password(forget = false): Promise<boolean> {
+  /**
+   * The person types the Windows password in a window of the helper (`forget`: delete it); left empty, the
+   * window finds out whether the account has none and Windows lets it sign in.
+   * @returns whether one is saved now, and what an empty one showed.
+   */
+  async password(forget = false): Promise<{ saved: boolean; blank?: 'allowed' | 'blocked' }> {
     const viewer = await this.#startViewer()
+    let blank: 'allowed' | 'blocked' | undefined
     if (forget) {
       await viewer.request('forgetPassword')
       this.#line('saved password deleted')
     } else {
-      const saved = await viewer.request<boolean>('password', {}, 30 * 60_000)
-      this.#line(saved ? 'password saved' : 'password dialog closed without saving')
+      const outcome = await viewer.request<string>('password', {}, 30 * 60_000)
+      this.#line(outcome === 'saved' ? 'password saved' : outcome === 'saved-blank' ? 'no password on the account: saved empty' : outcome === 'blocked' ? 'no password on the account, and Windows limits such accounts to the screen' : 'password dialog closed without saving')
+      if (outcome === 'saved-blank') blank = 'allowed'
+      else if (outcome === 'blocked') blank = 'blocked'
+      if (outcome === 'saved') await this.#writeNoPassword(false)
+      else if (blank !== undefined) await this.#writeNoPassword(true)
     }
     await this.check(true).catch(() => undefined)
     this.#changed()
-    return this.#check?.check.savedPassword ?? false
+    return { saved: this.#check?.check.savedPassword ?? false, ...(blank === undefined ? {} : { blank }) }
+  }
+
+  /**
+   * Let accounts without a password sign in remotely (as administrator, recorded for 「还原」), or limit
+   * that again. @throws Error when it was refused or failed.
+   */
+  async allowBlank(allow: boolean): Promise<void> {
+    const exe = await this.exe()
+    await mkdir(this.dir, { recursive: true })
+    this.#line(`${allow ? 'allow' : 'limit'} blank-password sign-in: asking for administrator rights`)
+    const code = await (this.#options.runElevated ?? runElevated)(exe, ['-allowblank', this.stateFile, allow ? '1' : '0'])
+    this.#line(`blank-password sign-in: exit ${code}`)
+    await this.check(true).catch(() => undefined)
+    this.#changed()
+    if (code === 1223) throw new Error('没有得到管理员授权（取消了 Windows 的提示）')
+    if (code !== 0) throw new Error(`没有改成（退出码 ${code}），详情在后台桌面的日志里`)
+  }
+
+  async #readNoPassword(): Promise<boolean> {
+    if (this.#noPassword === undefined) {
+      try { this.#noPassword = (JSON.parse(await readFile(join(this.dir, 'account.json'), 'utf8')) as { noPassword?: boolean }).noPassword === true } catch { this.#noPassword = false }
+    }
+    return this.#noPassword
+  }
+
+  async #writeNoPassword(value: boolean): Promise<void> {
+    this.#noPassword = value
+    await mkdir(this.dir, { recursive: true })
+    await writeFile(join(this.dir, 'account.json'), `${JSON.stringify({ noPassword: value }, null, 2)}\n`)
   }
 
   /** Sign the background desktop out: what runs in it ends. @throws Error while runs use it (unless `force`). */

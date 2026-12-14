@@ -111,12 +111,30 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
       {usable && check !== undefined && (
         <section className="card">
           <h3>登录密码</h3>
-          <p className="muted small">后台桌面用 Windows 账户「{check.account}」登录，要这个账户的密码（不是 PIN）。不保存也能用：每次登录时 Windows 会弹窗让你输入。定时任务常在没人时运行，最好保存。密码在弹出的小窗口里输入，先交给 Windows 核对，再存进本机的 Windows 凭据管理器；它不经过本应用的界面，也不会发给模型。</p>
+          <p className="muted small">后台桌面用 Windows 账户「{check.account}」登录，要这个账户的密码（不是 PIN）；账户没有设密码就在弹出的窗口里留空，直接点「保存」。不保存也能用：每次登录时 Windows 会弹窗让你输入。定时任务常在没人时运行，最好保存。密码在弹出的小窗口里输入，先交给 Windows 核对，再存进本机的 Windows 凭据管理器；它不经过本应用的界面，也不会发给模型。</p>
           <div className="button-row">
-            <span className={`badge ${check.savedPassword ? 'ok' : ''}`}>{check.savedPassword ? '已保存' : '没有保存'}</span>
+            <span className={`badge ${check.savedPassword ? 'ok' : ''}`}>{check.savedPassword ? (data.noPassword ? '已保存（没有密码）' : '已保存') : '没有保存'}</span>
             <button className="small-button" disabled={busy !== null} onClick={() => void act('password', () => client.connection.call('backdesk/password', {}))}>{busy === 'password' ? '请在弹出的窗口里输入…' : check.savedPassword ? '重新保存…' : '保存登录密码…'}</button>
             {check.savedPassword && <button className="small-button" disabled={busy !== null} onClick={() => void act('forget', () => client.connection.call('backdesk/password', { forget: true }))}>删除</button>}
           </div>
+          {(data.noPassword || check.blankPasswordAllowed) && (
+            <>
+              <div className={`notice ${check.blankPasswordAllowed ? 'info' : 'error'} left small`}>
+                <Icon name={check.blankPasswordAllowed ? 'info' : 'alert'} />
+                <span>
+                  {check.blankPasswordAllowed
+                    ? `已允许没有密码的账户登录，后台桌面可以用空密码登录${check.savedPassword ? '' : '（再点「保存登录密码…」，密码留空保存）'}。`
+                    : '这个账户没有密码，Windows 默认不让没有密码的账户登录后台桌面。两个办法：给账户设一个密码（推荐：Windows 设置 → 账户 → 登录选项 → 密码），或者允许没有密码的账户登录。'}
+                  {' '}风险：允许后，能通过网络连到这台电脑的人（远程桌面、文件共享）不用密码就能登录这个账户；只在可信的网络里这样用。「还原」时会改回来。
+                </span>
+              </div>
+              <div className="button-row">
+                {check.blankPasswordAllowed
+                  ? <button className="small-button" disabled={busy !== null} onClick={() => void act('blank', () => client.connection.call('backdesk/blank/set', { allow: false }))}>{busy === 'blank' ? '正在改回…' : '改回：不允许没有密码的账户登录'}</button>
+                  : <button className="small-button" disabled={busy !== null} onClick={() => void act('blank', () => client.connection.call('backdesk/blank/set', { allow: true }))}>{busy === 'blank' ? '正在改…' : '允许没有密码的账户登录…'}</button>}
+              </div>
+            </>
+          )}
         </section>
       )}
 

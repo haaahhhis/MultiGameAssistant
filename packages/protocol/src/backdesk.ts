@@ -36,6 +36,8 @@ export const BackdeskCheck = z.object({
   /** The Windows account the background desktop signs in with. */
   account: z.string(),
   savedPassword: z.boolean(),
+  /** Windows lets accounts without a password sign in remotely (LimitBlankPasswordUse off; its default is on). */
+  blankPasswordAllowed: z.boolean(),
 })
 export type BackdeskCheck = z.infer<typeof BackdeskCheck>
 
@@ -80,6 +82,8 @@ export const BackdeskStatus = z.object({
   windowVisible: z.boolean(),
   /** The one-time setup was done by this app (and can be undone). */
   setupDone: z.boolean(),
+  /** The account turned out to have no password (found when the person left it empty when saving it). */
+  noPassword: z.boolean(),
   /** Runs in it now. */
   runs: z.number(),
   selfTest: BackdeskSelfTest.optional(),
@@ -119,11 +123,23 @@ export const BackdeskRequests = {
     params: z.object({ force: z.boolean().optional() }),
     result: BackdeskStatus,
   },
-  /** Ask for the Windows password in a window on the PC (`forget`: delete the saved one). */
+  /**
+   * Ask for the Windows password in a window on the PC (`forget`: delete the saved one). `blank`: the
+   * account has no password, and Windows lets it sign in (`allowed`, saved empty) or does not (`blocked`).
+   */
   'backdesk/password': {
     capability: BACKDESK_CAPABILITY,
     params: z.object({ forget: z.boolean().optional() }),
-    result: z.object({ saved: z.boolean() }),
+    result: z.object({ saved: z.boolean(), blank: z.enum(['allowed', 'blocked']).optional() }),
+  },
+  /**
+   * Let accounts without a password sign in remotely, the background desktop included (as administrator;
+   * recorded so 「还原」 puts it back), or limit that again.
+   */
+  'backdesk/blank/set': {
+    capability: BACKDESK_CAPABILITY,
+    params: z.object({ allow: z.boolean() }),
+    result: BackdeskStatus,
   },
   'backdesk/settings/set': {
     capability: BACKDESK_CAPABILITY,
