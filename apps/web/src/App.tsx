@@ -14,7 +14,7 @@ import { MAIN, MAIN_AGENT, sessionRoot, agentOf, useHome, useRoles } from './age
 import type { PageContribution } from './plugins.ts'
 import { UiSwitch } from './components/UiSwitch.tsx'
 import { TourHost } from './components/Tour.tsx'
-import { Icon, AdgMark } from './components/Icons.tsx'
+import { Icon, AdgMark, type IconName } from './components/Icons.tsx'
 import { readRoute, writeRoute, type Route } from './config.ts'
 import { useCredentials, useModelCatalog, usePages, useStore } from './hooks.ts'
 
@@ -107,6 +107,9 @@ export function App({ client }: { client: AdgClient }) {
   const tabAgent = view.kind === 'home' ? MAIN_AGENT : view.kind === 'agent' ? view.id
     : pageOwner
   const agentTab = (id: string, tab: string) => setRoute(tab === 'chat' ? { kind: 'agent', id } : { kind: 'page', id: tab })
+  // On 助手's bar, the other agents' pages too: buttons that only open them (each agent in the rail's order).
+  const jumps: readonly Jump[] = tabAgent !== MAIN_AGENT ? [] : roles.flatMap(role => pages.filter(p => ownerOf(p) === role.id)
+    .sort((a, b) => a.order - b.order).map(p => ({ id: p.id, title: p.title, icon: p.icon, agent: role.name })))
 
   const rail: RailTarget = view.kind === 'settings' ? { kind: 'settings' } : view.kind === 'schedule' ? { kind: 'schedule' }
     : tabAgent !== undefined ? { kind: 'agent', id: tabAgent }
@@ -116,7 +119,7 @@ export function App({ client }: { client: AdgClient }) {
   const agentTabs = tabAgent === undefined ? null : (
     <AgentTabs client={client} agentId={tabAgent} pages={pages.filter(p => ownerOf(p) === tabAgent)}
       current={shown.kind === 'page' ? shown.id : 'chat'}
-      onTab={tab => agentTab(tabAgent, tab)} />
+      onTab={tab => agentTab(tabAgent, tab)} jumps={jumps} onJump={openPage} />
   )
 
   return (
@@ -155,13 +158,27 @@ export function App({ client }: { client: AdgClient }) {
   )
 }
 
-/** The open agent's tabs: its conversation, the pages it owns (timed tasks are all on 定时, the rail's). */
-function AgentTabs({ client, agentId, pages, current, onTab }: {
+/** Another agent's page, as a button on 助手's bar that opens it (it is that agent's tab there). */
+interface Jump {
+  readonly id: string
+  readonly title: string
+  readonly icon: IconName
+  /** The agent it belongs to, by name. */
+  readonly agent: string
+}
+
+/**
+ * The open agent's tabs: its conversation, the pages it owns (timed tasks are all on 定时, the rail's);
+ * on 助手's, after them, buttons to the other agents' pages.
+ */
+function AgentTabs({ client, agentId, pages, current, onTab, jumps, onJump }: {
   client: AdgClient
   agentId: string
   pages: readonly PageContribution[]
   current: string
   onTab: (tab: string) => void
+  jumps: readonly Jump[]
+  onJump: (page: string) => void
 }) {
   const roles = useRoles(client)
   const role = roles.find(r => r.id === agentId)
@@ -170,15 +187,27 @@ function AgentTabs({ client, agentId, pages, current, onTab }: {
     { id: 'chat', title: '对话', icon: 'chat' as const },
     ...[...pages].sort((a, b) => a.order - b.order).map(p => ({ id: p.id, title: p.title, icon: p.icon })),
   ]
-  if (tabs.length === 1) return null
+  if (tabs.length === 1 && jumps.length === 0) return null
   // Up in the window's title bar, in its middle (elsewhere, the page's strip in its place, from the main column's edge).
   const nav = (
-    <nav className="agent-tabs in-title-bar" role="tablist" aria-label={agent.name}>
-      {tabs.map(tab => (
-        <button key={tab.id} role="tab" data-tour={`tab-${tab.id}`} aria-selected={tab.id === current} className={tab.id === current ? 'active' : ''} onClick={() => onTab(tab.id)}>
-          <Icon name={tab.icon} />{tab.title}
-        </button>
-      ))}
+    <nav className="agent-tabs in-title-bar" aria-label={agent.name}>
+      <div className="tab-group" role="tablist" aria-label={agent.name}>
+        {tabs.map(tab => (
+          <button key={tab.id} role="tab" data-tour={`tab-${tab.id}`} aria-selected={tab.id === current} className={tab.id === current ? 'active' : ''} onClick={() => onTab(tab.id)}>
+            <Icon name={tab.icon} />{tab.title}
+          </button>
+        ))}
+      </div>
+      {jumps.length > 0 && <>
+        <span className="tab-divider" aria-hidden="true" />
+        <div className="tab-group" role="group" aria-label="其他 agent 的功能">
+          {jumps.map(jump => (
+            <button key={jump.id} className="jump" data-tour={`jump-${jump.id}`} title={`「${jump.agent}」的${jump.title}：点一下跳过去`} onClick={() => onJump(jump.id)}>
+              <Icon name={jump.icon} /><span className="jump-label">{jump.title}</span>
+            </button>
+          ))}
+        </div>
+      </>}
     </nav>
   )
   return createPortal(nav, document.body)
