@@ -153,6 +153,10 @@ export class AdgBackdesk extends Service implements BackdeskBridge {
   hold(runId: string): () => void {
     return this.backdesk.hold(runId)
   }
+
+  logoff(force = false): Promise<void> {
+    return this.backdesk.logoff(force)
+  }
 }
 
 export default AdgBackdesk

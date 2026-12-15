@@ -99,6 +99,28 @@ export class AdgOrchestrator extends Service {
           try { await emulators.stop() } finally { release() }
         } }
       },
+      backdesk: () => {
+        const desk = ctx.get('adgBackdesk')
+        if (desk === undefined) return undefined
+        return { signOut: async () => {
+          const status = await desk.status()
+          if (status.session === undefined) return '没有登录，不用注销'
+          if (status.state === 'starting') return '正在登录或启动（不是流水线开的），没有注销'
+          // No run starts there while it signs out; one already in it keeps it signed in.
+          let release: () => void
+          try {
+            release = ctx.adgRunner.runner.locks.acquire(['backdesk'], { runId: 'pipeline-cleanup', label: '流水线收尾' })
+          } catch {
+            return '另一个运行正在用后台桌面，没有注销'
+          }
+          try {
+            await desk.logoff()
+            return '已注销'
+          } finally {
+            release()
+          }
+        } }
+      },
       onRun: run => {
         pipelines.recordRun(run)
         ctx.get('adgGateway')?.broadcast('pipelines/run', run)

@@ -396,6 +396,60 @@ test('closing games afterwards: each game where it played, none in an emulator t
   }
 })
 
+test('the background desktop is signed out after a pipeline whose tasks ran there: by default, not when turned off, not when none ran there', async () => {
+  const cases: Array<{ background: boolean; signOutBackdeskAfter?: boolean; expected: number }> = [
+    { background: true, expected: 1 },
+    { background: true, signOutBackdeskAfter: false, expected: 0 },
+    { background: false, expected: 0 },
+  ]
+  for (const { background, signOutBackdeskAfter, expected } of cases) {
+    const m7 = script('m7bd', 'desktop', { main: ok(200) })
+    const { runner, engine, signOuts } = setup([m7], { backdesk: true })
+    await runner.launch.set('m7bd', { background })
+    const p = pipeline({
+      nodes: [{ id: 'm7', kind: 'script-task', scriptId: 'm7bd', taskId: 'main' }],
+      ...(signOutBackdeskAfter === undefined ? {} : { signOutBackdeskAfter }),
+    })
+    assert.equal(p.signOutBackdeskAfter, signOutBackdeskAfter ?? true, 'on unless turned off')
+    const run = await engine.finished(engine.start(p, { kind: 'schedule' }).id)
+    assert.equal(run.state, 'succeeded', run.outcome)
+    assert.equal(signOuts(), expected, JSON.stringify({ background, signOutBackdeskAfter }))
+    engine.dispose()
+  }
+})
+
+test('the background desktop: a called pipeline leaves it to the one that called it; a cancelled run signs it out too', async () => {
+  const m7 = script('m7nest', 'desktop', { main: ok(200) })
+  const nested = setup([m7], { backdesk: true })
+  await nested.runner.launch.set('m7nest', { background: true })
+  nested.saved.set('child', pipeline({ id: 'child', name: '子', nodes: [{ id: 'm', kind: 'script-task', scriptId: 'm7nest', taskId: 'main' }] }))
+  const parent = pipeline({ id: 'parent', name: '父', nodes: [{ id: 'sub', kind: 'pipeline', pipelineId: 'child' }] })
+  const done = await nested.engine.finished(nested.engine.start(parent, { kind: 'schedule' }).id)
+  assert.equal(done.state, 'succeeded', done.outcome)
+  assert.equal(nested.signOuts(), 1, 'once, by the outer pipeline')
+  nested.engine.dispose()
+
+  const slow = script('m7slow', 'desktop', { main: ok(5000) })
+  const cancelled = setup([slow], { backdesk: true })
+  await cancelled.runner.launch.set('m7slow', { background: true })
+  const started = cancelled.engine.start(pipeline({ nodes: [{ id: 'm7', kind: 'script-task', scriptId: 'm7slow', taskId: 'main' }] }), { kind: 'manual' })
+  await waitFor(() => cancelled.runner.list('m7slow').some(r => r.state === 'running'))
+  cancelled.engine.cancel(started.id, '用户取消')
+  const end = await cancelled.engine.finished(started.id)
+  assert.equal(end.state, 'cancelled')
+  assert.equal(cancelled.signOuts(), 1)
+  assert.ok(cancelled.runs.some(r => r.id === started.id && r.stopping === '正在注销后台桌面…'), 'it said it was signing out')
+  cancelled.engine.dispose()
+})
+
+async function waitFor(condition: () => boolean, ms = 10_000): Promise<void> {
+  const until = Date.now() + ms
+  while (!condition()) {
+    if (Date.now() > until) throw new Error('timed out')
+    await delay(50)
+  }
+}
+
 test('a "wait for all" node starts only once every node not after it has finished, other branches too', async () => {
   const a = script('a', 'none', { t: ok(100) })
   const b = script('b', 'none', { t: ok(600) })

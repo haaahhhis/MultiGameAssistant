@@ -64,6 +64,7 @@ function fakeDesk() {
     exec: async () => ({ code: 0, stdout: '', stderr: '' }),
     call: async () => { throw new Error('not here') },
     hold: runId => { held.add(runId); return () => held.delete(runId) },
+    logoff: async () => {},
   }
   return { desk, spawned, held, sizes, prepared: () => prepared }
 }

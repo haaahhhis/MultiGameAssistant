@@ -106,6 +106,11 @@ export interface BackdeskBridge {
   readonly ready: boolean
   /** A run uses it until the returned release: it is not signed out under the run. */
   hold(runId: string): () => void
+  /**
+   * Sign it out: what runs there ends.
+   * @throws Error while runs use it (unless `force`).
+   */
+  logoff(force?: boolean): Promise<void>
 }
 
 /** Live feed of runs for other plugins (the monitor). Listener errors are ignored. */

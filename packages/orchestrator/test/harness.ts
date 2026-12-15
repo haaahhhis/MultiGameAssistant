@@ -3,13 +3,14 @@
  * scenario through the test kit's fake CLI), an engine wired to a real runner,
  * and small builders.
  */
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseManifest, type ScriptManifest } from '@adg/pack-schema'
 import { parseTask, Pipeline, type PipelineInput, type PipelineRun, type ScriptInfo } from '@adg/protocol'
-import { Runner } from '@adg/runner'
+import { Runner, type BackdeskBridge } from '@adg/runner'
 import { Engine, type EngineNotice } from '../src/engine.ts'
 
 const CLI = fileURLToPath(new URL('../../test-kit/src/fake-script-cli.ts', import.meta.url))
@@ -28,7 +29,23 @@ export function script(id: string, input: 'adb' | 'desktop' | 'none', scenarios:
 export const ok = (ms = 300) => [{ log: 'working' }, { sleepMs: ms }, { exit: 0 }]
 export const fail = (ms = 100) => [{ log: 'boom' }, { sleepMs: ms }, { exit: 2 }]
 
-export function setup(scripts: ReturnType<typeof script>[], options: { prepare?: () => Promise<{ address: string; label: string }>; now?: () => number } = {}) {
+/** A background desktop that runs programs here: `signOuts` counts the pipeline engine's sign-outs. */
+function fakeDesk(): BackdeskBridge {
+  return {
+    ready: true,
+    prepare: async () => ({ session: 7 }),
+    spawn: (file, args, options) => spawn(file, [...args], { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'] }),
+    startProgram: async () => 1,
+    status: async () => { throw new Error('not here') },
+    processRunning: async () => false,
+    exec: async () => ({ code: 0, stdout: '', stderr: '' }),
+    call: async () => { throw new Error('not here') },
+    hold: () => () => {},
+    logoff: async () => {},
+  }
+}
+
+export function setup(scripts: ReturnType<typeof script>[], options: { prepare?: () => Promise<{ address: string; label: string }>; now?: () => number; backdesk?: boolean } = {}) {
   const byId = new Map(scripts.map(s => [s.id, s]))
   /** Saved pipelines that 子流水线 nodes call. */
   const saved = new Map<string, Pipeline>()
@@ -45,6 +62,7 @@ export function setup(scripts: ReturnType<typeof script>[], options: { prepare?:
     library,
     dataDir: mkdtempSync(join(tmpdir(), 'adg-orch-data-')),
     emulators: () => ({ prepare: options.prepare ?? (async () => ({ address: '127.0.0.1:16384', label: 'MuMu 0' })), expectedAddress: async () => '127.0.0.1:16384' }),
+    ...(options.backdesk === true ? { backdesk: (desk => () => desk)(fakeDesk()) } : {}),
     onState: () => {},
     onLog: () => {},
     command: (_exe, args) => ({ file: process.execPath, args: [CLI, ...args] }),
@@ -55,6 +73,7 @@ export function setup(scripts: ReturnType<typeof script>[], options: { prepare?:
   const updates: string[] = []
   const runs: PipelineRun[] = []
   let emulatorStops = 0
+  let signOuts = 0
   const engine = new Engine({
     runner,
     library,
@@ -69,12 +88,13 @@ export function setup(scripts: ReturnType<typeof script>[], options: { prepare?:
     }),
     skills: async () => [{ name: 'game-arknights', description: '明日方舟的活动和进度' }],
     emulators: () => ({ stop: async () => { emulatorStops++ } }),
+    ...(options.backdesk === true ? { backdesk: () => ({ signOut: async () => { signOuts++; return '已注销' } }) } : {}),
     onRun: run => runs.push(run),
     retryWaitingMs: 100,
     ...(options.now === undefined ? {} : { now: options.now }),
     log: { info() {}, warn() {} },
   })
-  return { runner, engine, library, notices, updates, runs, saved, emulatorStops: () => emulatorStops }
+  return { runner, engine, library, notices, updates, runs, saved, emulatorStops: () => emulatorStops, signOuts: () => signOuts }
 }
 
 export const pipeline = (input: Omit<PipelineInput, 'id' | 'name'> & { id?: string; name?: string }) => Pipeline.parse({ id: 'p', name: '测试流水线', ...input })

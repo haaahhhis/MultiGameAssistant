@@ -23,6 +23,7 @@ const blank = (): Pipeline => ({
   schedule: { enabled: false, times: [], days: [], catchUpMinutes: 10 },
   stopEmulatorAfter: false,
   closeGameAfter: false,
+  signOutBackdeskAfter: true,
   powerAfter: 'none',
 })
 
@@ -197,7 +198,7 @@ export function PipelinesPage({ client, openSettings, arg }: PageProps) {
               {error !== null && <div className="notice error left"><Icon name="alert" /><span>{error}</span></div>}
               <PipelineEditor key={pipeline.id} client={client} pipeline={pipeline} onChange={update} run={run} check={check} others={list ?? []}
                 runFrom={activeRun !== undefined || busy !== null || check?.ok === false ? undefined : nodeId => void runNow(nodeId)}
-                idle={<PipelineSide pipeline={pipeline} check={check} runs={runs} shownRun={run?.id} onShowRun={setShownRun} others={list ?? []} onChange={update} now={now} startup={startup} onStartup={patch => void setStartupSettings(patch)} />} />
+                idle={<PipelineSide pipeline={pipeline} check={check} runs={runs} shownRun={run?.id} onShowRun={setShownRun} others={list ?? []} onChange={update} now={now} backdesk={capabilities.has('backdesk')} startup={startup} onStartup={patch => void setStartupSettings(patch)} />} />
             </>
           )}
       </div>
@@ -291,9 +292,11 @@ function PipelineSwitcher({ list, current, isNew, now, onPick }: { list: Pipelin
 type SideTab = 'check' | 'runs' | 'schedule'
 
 /** The pipeline's own panel beside the canvas: check, runs, schedule and failure handling. */
-function PipelineSide({ pipeline, check, runs, shownRun, onShowRun, others, onChange, now, startup, onStartup }: {
+function PipelineSide({ pipeline, check, runs, shownRun, onShowRun, others, onChange, now, backdesk, startup, onStartup }: {
   pipeline: Pipeline; check: PipelineCheck | null; runs: PipelineRun[]; shownRun: string | undefined; onShowRun: (id: string) => void
   others: PipelineSummary[]; onChange: (p: Pipeline) => void; now: number
+  /** This app has the background desktop (Windows). */
+  backdesk: boolean
   startup: ScheduleSettings | null; onStartup: (patch: Partial<ScheduleSettings>) => void
 }) {
   const [tab, setTab] = useState<SideTab>(runs.some(r => r.state === 'running') ? 'runs' : 'check')
@@ -307,7 +310,7 @@ function PipelineSide({ pipeline, check, runs, shownRun, onShowRun, others, onCh
       </nav>
       {tab === 'check' && (check === null ? <p className="muted small pad">加上步骤后会自动检查。</p> : <ChecksCard check={check} pipeline={pipeline} />)}
       {tab === 'runs' && <RunsList runs={runs} shown={shownRun} onShow={onShowRun} now={now} />}
-      {tab === 'schedule' && <ScheduleCard pipeline={pipeline} others={others} onChange={onChange} startup={startup} onStartup={onStartup} />}
+      {tab === 'schedule' && <ScheduleCard pipeline={pipeline} others={others} onChange={onChange} backdesk={backdesk} startup={startup} onStartup={onStartup} />}
       <p className="muted small pad">点画布上的节点或连线来修改它；选中后按 Delete 删除。Ctrl+点击或按住 Shift 拖动可以选多个节点，Ctrl+C / Ctrl+V 复制粘贴，Ctrl+Z 撤销、Ctrl+Y 重做。</p>
     </div>
   )
@@ -316,8 +319,8 @@ function PipelineSide({ pipeline, check, runs, shownRun, onShowRun, others, onCh
 const DAYS = ['日', '一', '二', '三', '四', '五', '六']
 const POWER_WORD = { sleep: '睡眠', hibernate: '休眠', shutdown: '关机' } as const
 
-function ScheduleCard({ pipeline, others, onChange, startup, onStartup }: {
-  pipeline: Pipeline; others: PipelineSummary[]; onChange: (p: Pipeline) => void
+function ScheduleCard({ pipeline, others, onChange, backdesk, startup, onStartup }: {
+  pipeline: Pipeline; others: PipelineSummary[]; onChange: (p: Pipeline) => void; backdesk: boolean
   startup: ScheduleSettings | null; onStartup: (patch: Partial<ScheduleSettings>) => void
 }) {
   const onStart = startup?.autostartPipelines.includes(pipeline.id) === true
@@ -369,6 +372,7 @@ function ScheduleCard({ pipeline, others, onChange, startup, onStartup }: {
       <div className="field-label">结束后</div>
       <label className="check-label"><input type="checkbox" checked={pipeline.closeGameAfter} onChange={e => onChange({ ...pipeline, closeGameAfter: e.target.checked })} />关闭游戏（任务玩过的电脑游戏和模拟器里的游戏）</label>
       <label className="check-label"><input type="checkbox" checked={pipeline.stopEmulatorAfter} onChange={e => onChange({ ...pipeline, stopEmulatorAfter: e.target.checked })} />关闭模拟器</label>
+      {backdesk && <label className="check-label"><input type="checkbox" checked={pipeline.signOutBackdeskAfter} onChange={e => onChange({ ...pipeline, signOutBackdeskAfter: e.target.checked })} />注销后台桌面（任务在后台桌面运行过时；里面还开着的程序一起关掉，下次有脚本要用时自动登录）</label>}
       <label className="field-label" htmlFor="pl-power">然后电脑</label>
       <Select id="pl-power" value={pipeline.powerAfter} onChange={power => onChange({ ...pipeline, powerAfter: power as Pipeline['powerAfter'] })} options={[
         { value: 'none', label: '保持开着' }, { value: 'sleep', label: '睡眠' }, { value: 'hibernate', label: '休眠', hint: '断电也不丢失进度，唤醒比睡眠慢' }, { value: 'shutdown', label: '关机' },

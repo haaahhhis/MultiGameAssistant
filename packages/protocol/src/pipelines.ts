@@ -203,6 +203,12 @@ export const Pipeline = z.object({
   stopEmulatorAfter: z.boolean().default(false),
   /** Close the games its script tasks played when the pipeline ends (PC programs, apps in the emulator). */
   closeGameAfter: z.boolean().default(false),
+  /**
+   * Sign the background desktop (后台桌面) out when the pipeline ends, if its script tasks ran there and
+   * no other run uses it then: what still runs there (the game) ends with it. It signs in again by itself
+   * the next time a script runs there. On by default: it was signed in for the pipeline's runs.
+   */
+  signOutBackdeskAfter: z.boolean().default(true),
   /** Then sleep, hibernate or shut down (see PowerAction). */
   powerAfter: PowerAction.default('none'),
   /** Written by the agent and not yet saved by the user: never runs on a schedule. */

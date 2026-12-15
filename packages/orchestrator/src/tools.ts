@@ -110,6 +110,7 @@ const DRAFT_SCHEMA: Record<string, JsonSchemaNode> = {
   then: { type: 'string', enum: ['continue', 'stop'], description: '整条流水线的默认失败处理（可选）。' },
   stop_emulator_after: { type: 'boolean', description: '结束后关闭模拟器（可选）。' },
   close_game_after: { type: 'boolean', description: '结束后关闭这些任务玩过的游戏（可选）。' },
+  sign_out_backdesk_after: { type: 'boolean', description: '结束后注销后台桌面（可选，默认 true）：任务在后台桌面运行过、又没有别的运行在用时注销，里面还开着的程序（游戏）一起关掉；下次有脚本要在后台桌面运行时会自动登录。用户要运行完后台桌面留着时才设 false。' },
   power_after: { type: 'string', enum: ['none', 'sleep', 'hibernate', 'shutdown'], description: '结束后（且没有别的任务在跑时）电脑睡眠 / 休眠 / 关机，先倒计时、可以取消；界面里手动运行时不执行。只有用户明确要求时才设置（可选）。' },
 }
 
@@ -143,6 +144,7 @@ const DraftArgs = z.object({
   then: z.enum(['continue', 'stop']).nullish(),
   stop_emulator_after: z.boolean().nullish(),
   close_game_after: z.boolean().nullish(),
+  sign_out_backdesk_after: z.boolean().nullish(),
   power_after: PowerAction.nullish(),
 })
 
@@ -185,6 +187,7 @@ export function draftToPipeline(args: z.infer<typeof DraftArgs>, library: CheckL
     ...(given(args.retries) || given(args.then) ? { onFailure: { retries: args.retries ?? 0, then: args.then ?? 'continue' } } : {}),
     ...(given(args.stop_emulator_after) ? { stopEmulatorAfter: args.stop_emulator_after } : {}),
     ...(given(args.close_game_after) ? { closeGameAfter: args.close_game_after } : {}),
+    ...(given(args.sign_out_backdesk_after) ? { signOutBackdeskAfter: args.sign_out_backdesk_after } : {}),
     ...(given(args.power_after) ? { powerAfter: args.power_after } : {}),
   })
 }
@@ -208,6 +211,7 @@ export function changeOf(args: z.infer<typeof DraftArgs>, existing: Pipeline, li
     ...(given(args.retries) || given(args.then) ? {} : { onFailure: existing.onFailure }),
     ...(given(args.stop_emulator_after) ? {} : { stopEmulatorAfter: existing.stopEmulatorAfter }),
     ...(given(args.close_game_after) ? {} : { closeGameAfter: existing.closeGameAfter }),
+    ...(given(args.sign_out_backdesk_after) ? {} : { signOutBackdeskAfter: existing.signOutBackdeskAfter }),
     ...(given(args.power_after) ? {} : { powerAfter: existing.powerAfter }),
     schedule: existing.schedule,
   }
@@ -260,7 +264,7 @@ export function pipelineTools(pipelines: Pipelines, engine: Engine, library: Che
     tool({
       name: 'pipeline_save',
       description: `保存一条流水线，直接生效，不用用户再确认：新建一条，或者按 id 修改已有的一条（用户保存过的、草稿都可以；草稿保存后就不再是草稿）。只是到点让某个 agent 做一件事、没有脚本步骤的，用 schedule_task_save 做成定时任务，不要做成流水线。
-修改已有的：先 pipeline_get 读出现在的定义，在它上面改；nodes 和 edges 要写全，没写的节点和连线会被去掉，节点原有的 retries、then、wait_for_all 也要照样写上。定时（用 schedule_set 改）和节点在画布上的位置保持不变；description、retries、then、stop_emulator_after、close_game_after、power_after 没填的保持原值。正在运行的那一次不受影响，下一次运行用新的定义。
+修改已有的：先 pipeline_get 读出现在的定义，在它上面改；nodes 和 edges 要写全，没写的节点和连线会被去掉，节点原有的 retries、then、wait_for_all 也要照样写上。定时（用 schedule_set 改）和节点在画布上的位置保持不变；description、retries、then、stop_emulator_after、close_game_after、sign_out_backdesk_after、power_after 没填的保持原值。正在运行的那一次不受影响，下一次运行用新的定义。
 返回运行前检查的结果和保存后的定义；有 error 时也已经保存，但运行会被拒绝，要修正后重新提交。\n${DRAFT_HELP}`,
       properties: DRAFT_SCHEMA,
       required: ['id', 'name', 'nodes'],

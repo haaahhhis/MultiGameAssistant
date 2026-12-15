@@ -17777,6 +17777,10 @@
           "default": false,
           "type": "boolean"
         },
+        "signOutBackdeskAfter": {
+          "default": true,
+          "type": "boolean"
+        },
         "powerAfter": {
           "default": "none",
           "type": "string",
@@ -17806,6 +17810,7 @@
         "schedule",
         "stopEmulatorAfter",
         "closeGameAfter",
+        "signOutBackdeskAfter",
         "powerAfter"
       ],
       "additionalProperties": false
@@ -18577,6 +18582,10 @@
               "default": false,
               "type": "boolean"
             },
+            "signOutBackdeskAfter": {
+              "default": true,
+              "type": "boolean"
+            },
             "powerAfter": {
               "default": "none",
               "type": "string",
@@ -18606,6 +18615,7 @@
             "schedule",
             "stopEmulatorAfter",
             "closeGameAfter",
+            "signOutBackdeskAfter",
             "powerAfter"
           ],
           "additionalProperties": false
@@ -19383,6 +19393,10 @@
               "default": false,
               "type": "boolean"
             },
+            "signOutBackdeskAfter": {
+              "default": true,
+              "type": "boolean"
+            },
             "powerAfter": {
               "default": "none",
               "type": "string",
@@ -19412,6 +19426,7 @@
             "schedule",
             "stopEmulatorAfter",
             "closeGameAfter",
+            "signOutBackdeskAfter",
             "powerAfter"
           ],
           "additionalProperties": false
@@ -20278,6 +20293,10 @@
               "default": false,
               "type": "boolean"
             },
+            "signOutBackdeskAfter": {
+              "default": true,
+              "type": "boolean"
+            },
             "powerAfter": {
               "default": "none",
               "type": "string",
@@ -20307,6 +20326,7 @@
             "schedule",
             "stopEmulatorAfter",
             "closeGameAfter",
+            "signOutBackdeskAfter",
             "powerAfter"
           ],
           "additionalProperties": false

@@ -34,6 +34,11 @@ export interface EngineDeps {
   /** The skills an agent step can call with `/name` (none: only the app's commands expand). */
   readonly skills?: () => Promise<readonly SlashSkill[]>
   readonly emulators: () => { stop(index?: number): Promise<void> } | undefined
+  /**
+   * The background desktop, when it is loaded: `signOut` signs it out unless a run uses it then
+   * (or it is not signed in), and says what it did.
+   */
+  readonly backdesk?: () => { signOut(): Promise<string> } | undefined
   readonly onRun: (run: PipelineRun) => void
   readonly now?: () => number
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
@@ -61,6 +66,8 @@ interface Active {
   executing: Set<string>
   gates: Map<string, (decision: 'continue' | 'stop') => void>
   usedEmulator: boolean
+  /** Its script tasks (or those of pipelines it called) ran in the background desktop. */
+  usedBackdesk: boolean
   cancelReason?: string
   /** `user`: cancelled; `failure`: stopped because a node failed (the run counts as failed). */
   cancelKind?: 'user' | 'failure'
@@ -198,7 +205,7 @@ export class Engine {
     const active: Active = {
       run, pipeline, passed, offDay: new Set(), day: parent?.active.day ?? new Date(now).getDay(), stack, children: [],
       ...(parent === undefined ? {} : { parent }),
-      controller: new AbortController(), executing: new Set(), gates: new Map(), usedEmulator: false, pumping: false, again: false, retryWaiting: false, finished, resolve,
+      controller: new AbortController(), executing: new Set(), gates: new Map(), usedEmulator: false, usedBackdesk: false, pumping: false, again: false, retryWaiting: false, finished, resolve,
     }
     parent?.active.children.push(active)
     this.#active.set(run.id, active)
@@ -465,6 +472,8 @@ export class Engine {
     if (!state.runIds.includes(run.id)) this.#set(active, nodeId, { runIds: [...state.runIds, run.id] })
     // The pipeline that called this one closes the emulator, if anyone does.
     if (run.resources.some(r => r.startsWith('adb:'))) for (let a: Active | undefined = active; a !== undefined; a = a.parent?.active) a.usedEmulator = true
+    // So does the background desktop.
+    if (run.resources.includes('backdesk')) for (let a: Active | undefined = active; a !== undefined; a = a.parent?.active) a.usedBackdesk = true
   }
 
   #cancel(active: Active, reason: string, kind: 'user' | 'failure' = 'user'): void {
@@ -505,6 +514,7 @@ export class Engine {
     const nested = active.parent !== undefined
     const closeGames = !nested && pipeline.closeGameAfter
     const closeEmulator = !nested && pipeline.stopEmulatorAfter && active.usedEmulator
+    const signOutDesk = !nested && pipeline.signOutBackdeskAfter && active.usedBackdesk
     if (active.cancelKind === 'user') {
       if (closeGames) {
         run.stopping = '正在关闭游戏…'
@@ -515,6 +525,11 @@ export class Engine {
         run.stopping = '正在关闭模拟器…'
         this.#emit(active)
         await this.#deps.emulators()?.stop().catch(error => this.#deps.log.warn(`stopping the emulator failed: ${message(error)}`))
+      }
+      if (signOutDesk) {
+        run.stopping = '正在注销后台桌面…'
+        this.#emit(active)
+        await this.#signOutDesk()
       }
     }
     delete run.stopping
@@ -534,6 +549,7 @@ export class Engine {
     if (active.cancelKind !== 'user') {
       if (closeGames) await this.#closeGames(active)
       if (closeEmulator) await this.#deps.emulators()?.stop().catch(error => this.#deps.log.warn(`stopping the emulator failed: ${message(error)}`))
+      if (signOutDesk) await this.#signOutDesk()
     }
     this.#emit(active)
     if (UNATTENDED.has(run.trigger.kind)) {
@@ -554,6 +570,17 @@ export class Engine {
     }
     // A 子流水线 step elsewhere may have been waiting for this pipeline to finish.
     this.#pumpAll()
+  }
+
+  /** Sign the background desktop out (after the games were closed): it signs in again when a script next runs there. */
+  async #signOutDesk(): Promise<void> {
+    const desk = this.#deps.backdesk?.()
+    if (desk === undefined) return
+    try {
+      this.#deps.log.info(`background desktop at the end: ${await desk.signOut()}`)
+    } catch (error) {
+      this.#deps.log.warn(`signing the background desktop out failed: ${message(error)}`)
+    }
   }
 
   /** Close the games the run's script tasks played, where they played them (not in an emulator about to be shut down). */
