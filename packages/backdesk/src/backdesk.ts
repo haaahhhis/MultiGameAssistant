@@ -553,12 +553,24 @@ export class Backdesk {
    * window finds out whether the account has none and Windows lets it sign in.
    * @returns whether one is saved now, and what an empty one showed.
    */
-  async password(forget = false): Promise<{ saved: boolean; blank?: 'allowed' | 'blocked' }> {
+  /**
+   * Save the background desktop's password (the person types it in the helper's own window), delete it
+   * (`forget`), or, for an account without one (`none`), check that with Windows and save it empty.
+   * @throws Error for `none` when the account has a password, or Windows answers otherwise.
+   */
+  async password(forget = false, none = false): Promise<{ saved: boolean; blank?: 'allowed' | 'blocked' }> {
     const viewer = await this.#startViewer()
     let blank: 'allowed' | 'blocked' | undefined
     if (forget) {
       await viewer.request('forgetPassword')
       this.#line('saved password deleted')
+    } else if (none) {
+      const outcome = await viewer.request<string>('passwordNone', {}, 30_000)
+      this.#line(`no password, as the person says: ${outcome}`)
+      if (outcome === 'has-password') throw new Error('Windows 说这个账户有密码：点「保存登录密码…」填上它（不是 PIN）')
+      if (outcome.startsWith('error')) throw new Error(`Windows 没有接受空密码（${outcome.replace('error ', '错误 ')}）`)
+      blank = outcome === 'blocked' ? 'blocked' : 'allowed'
+      await this.#writeNoPassword(true)
     } else {
       const outcome = await viewer.request<string>('password', {}, 30 * 60_000)
       this.#line(outcome === 'saved' ? 'password saved' : outcome === 'saved-blank' ? 'no password on the account: saved empty' : outcome === 'blocked' ? 'no password on the account, and Windows limits such accounts to the screen' : 'password dialog closed without saving')

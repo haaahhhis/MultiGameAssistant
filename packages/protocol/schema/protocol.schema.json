@@ -14175,6 +14175,9 @@
       "properties": {
         "forget": {
           "type": "boolean"
+        },
+        "none": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

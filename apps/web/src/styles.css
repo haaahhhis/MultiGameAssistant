@@ -1702,6 +1702,7 @@ button.candidate.app-candidate { flex-direction: row; align-items: center; gap: 
 .key-input .app-icon { width: 30px; height: 30px; align-self: center; }
 .app-icon.blank { display: inline-flex; align-items: center; justify-content: center; background: var(--sunken); color: var(--muted); font-weight: 600; }
 .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.button-row.end { justify-content: flex-end; }
 /* Pipeline start / end markers */
 .step-node.marker { display: flex; align-items: center; gap: 8px; width: auto; min-width: 0; padding: 8px 18px; border-radius: 999px; font-weight: 600; }
 .step-node.marker.start { background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }

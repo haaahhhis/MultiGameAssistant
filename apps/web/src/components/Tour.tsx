@@ -65,6 +65,7 @@ const click = (selector: string): boolean => {
 }
 
 const hasAgents = (c: TourContext) => c.capabilities.has('agents')
+const hasBackdesk = (c: TourContext) => c.capabilities.has('backdesk')
 
 const MAIN_STEPS: readonly TourStep[] = [
   {
@@ -115,6 +116,30 @@ const MAIN_STEPS: readonly TourStep[] = [
     go: '#/settings/api-keys',
     target: ['.settings-content .providers-section', '.settings-content .card', '.settings-content'],
     when: c => c.capabilities.has('credentials') && c.capabilities.has('models'),
+  },
+  {
+    title: '打开后台桌面',
+    body: '玩 PC 游戏的脚本要点电脑桌面，运行时会占用你的鼠标键盘。放到「后台桌面」里运行就不会。点「后台桌面」。',
+    go: '#/settings',
+    target: ['[data-tour="settings-backdesk"]'],
+    click: true,
+    when: hasBackdesk,
+  },
+  {
+    title: '开启后台桌面',
+    body: '后台桌面是 Windows 自带的「子会话」：用你自己的账户登录的另一个桌面，脚本和游戏在里面运行，你照常用电脑，鼠标键盘互不干扰。\n第一次用点「开启后台桌面」：Windows 会请求一次管理员权限，随时可以在这一页「还原」。Windows 家庭版用不了。',
+    go: '#/settings/backdesk',
+    target: ['[data-tour="backdesk-status"]', '.settings-content'],
+    cost: 'free',
+    when: hasBackdesk,
+  },
+  {
+    title: '保存登录密码，再自检一次',
+    body: '后台桌面要用你的 Windows 账户登录。点「保存登录密码…」，在弹出的小窗口里输入这个账户的密码（不是 PIN），以后没人在电脑前时定时任务也能自己登录；账户没有设密码就点「这个账户没有密码」。密码只存在本机的 Windows 凭据管理器里，不会发给模型。\n然后点「开始自检」真的试一遍。之后在脚本页「启动游戏」里打开「在后台桌面运行」，这个脚本连同游戏就在后台桌面里跑；agent 也会按需要自己切换。',
+    go: '#/settings/backdesk',
+    target: ['[data-tour="backdesk-password"]', '[data-tour="backdesk-status"]', '.settings-content'],
+    cost: 'free',
+    when: hasBackdesk,
   },
   {
     title: '打开脚本助手',
@@ -356,6 +381,8 @@ export function TourHost({ client, pages, onGames }: { client: AdgClient; pages:
   /** The host's marks have been read (or it keeps none): until then nothing opens by itself. */
   const [loaded, setLoaded] = useState(false)
   const [active, setActive] = useState<{ name: TourName; steps: readonly TourStep[] } | null>(null)
+  /** The tour was skipped: say where it can be opened again. */
+  const [skipped, setSkipped] = useState(false)
   const ready = status.state === 'open' && pages.length > 0 && loaded
   const hostKeeps = capabilities.has('uiState')
 
@@ -409,9 +436,32 @@ export function TourHost({ client, pages, onGames }: { client: AdgClient; pages:
     }
     setSeen(next)
     setActive(null)
+    if (!finished) setSkipped(true)
   }
-  if (active === null) return null
+  if (active === null) return skipped ? <SkippedNote onClose={() => setSkipped(false)} /> : null
   return <Tour key={active.name} steps={active.steps} onEnd={finished => end(active.name, finished)} />
+}
+
+/** After 「跳过教程」: where it is found again. */
+function SkippedNote({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); onClose() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return createPortal(
+    <div className="dialog-backdrop" onPointerDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="dialog tour-skipped" role="dialog" aria-modal="true" aria-labelledby="tour-skipped-title">
+        <h3 id="tour-skipped-title">已跳过新手教程</h3>
+        <p>以后可以在「设置 → 关于」里重新查看。</p>
+        <div className="button-row end">
+          <button className="small-button" onClick={() => { onClose(); location.hash = '#/settings/about' }}>打开「关于」</button>
+          <button className="primary small-button" autoFocus onClick={onClose}>知道了</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
 }
 
 /** Space between the target and its ring, and between the ring and the card. */

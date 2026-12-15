@@ -770,6 +770,20 @@ static class BdCredential {
    */
   public static int Blank() { return Check(""); }
 
+  /**
+   * The person said this account has no password (「这个账户没有密码」): checked with Windows, then saved
+   * empty. @returns saved-blank, blocked (Windows limits such accounts to the screen), has-password, or error N.
+   */
+  public static string SaveNone() {
+    int blank = Blank();
+    BdLog.Write("no password, as the person says: " + (blank == 0 ? "signs in" : "error " + blank));
+    if (blank == 1326) return "has-password";
+    if (blank == 1327) return "blocked";
+    if (blank != 0) return "error " + blank;
+    Save(Account(), "");
+    return "saved-blank";
+  }
+
   /** Windows' own check of a typed password (a network sign-in), before it is saved. @returns 0, or the Win32 error. */
   public static int Check(string password) {
     IntPtr token;
@@ -956,6 +970,7 @@ static class BdViewer {
       case "password": OnUi(id, () => { using (var dialog = new BdPasswordForm()) { dialog.ShowDialog(); return dialog.Outcome; } }); return;
       case "resize": OnUi(id, () => Resize((int)BdJson.Long(req, "width", 1920), (int)BdJson.Long(req, "height", 1080))); return;
       case "forgetPassword": OnUi(id, () => { BdCredential.Delete(); return true; }); return;
+      case "passwordNone": OnUi(id, () => BdCredential.SaveNone()); return;
       case "logoff": OnUi(id, () => Logoff()); return;
       case "lock": OnUi(id, () => BdNative.LockWorkStation()); return;
       case "agent": ThreadPool.QueueUserWorkItem(_ => { try { Reply(id, EnsureAgent(BdJson.Long(req, "timeoutMs", 45000))); } catch (Exception ex) { Fail(id, ex); } }); return;

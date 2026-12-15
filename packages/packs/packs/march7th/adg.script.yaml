@@ -33,6 +33,12 @@ game:
     process: StarRail.exe
     keywords: [StarRail, Star Rail, 星穹铁道, HoYoPlay, miHoYo, 米哈游]
   selfLaunch: always
+# March7th's own 桌面分身 runs the game and the assistant in a Windows child session at 1920×1080
+# (assets/docs/DesktopTwin.md in its repo; confirmed there on real machines): the same kind of desktop.
+background:
+  support: yes
+  resolution: 1920x1080
+  note: 游戏要用本地客户端直接启动（不经过 Epic，也不是云·星穹铁道）。不要同时打开三月七自带的「桌面分身」：一台电脑只能有一个这样的桌面。
 tasks:
   - id: main
     title: 完整运行

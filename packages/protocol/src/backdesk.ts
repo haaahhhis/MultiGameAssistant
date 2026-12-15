@@ -129,7 +129,8 @@ export const BackdeskRequests = {
    */
   'backdesk/password': {
     capability: BACKDESK_CAPABILITY,
-    params: z.object({ forget: z.boolean().optional() }),
+    /** `forget`: delete it. `none`: the account has no password; checked with Windows and saved empty, no window. */
+    params: z.object({ forget: z.boolean().optional(), none: z.boolean().optional() }),
     result: z.object({ saved: z.boolean(), blank: z.enum(['allowed', 'blocked']).optional() }),
   },
   /**

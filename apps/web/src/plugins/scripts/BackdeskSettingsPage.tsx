@@ -82,7 +82,7 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
       <h2>后台桌面</h2>
       <p>设成「在后台桌面运行」的脚本（在脚本页「启动游戏」里设置），会连同它的游戏在另一个 Windows 桌面里运行：它点它的，你用你的电脑，鼠标键盘互不干扰。这个桌面是 Windows 自带的「子会话」功能，用你自己的账户登录。</p>
 
-      <section className="card">
+      <section className="card" data-tour="backdesk-status">
         <div className="card-head">
           <div>
             <h3>状态 <span className={`badge ${state.tone}`}>{state.label}</span></h3>
@@ -109,12 +109,15 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
       </section>
 
       {usable && check !== undefined && (
-        <section className="card">
+        <section className="card" data-tour="backdesk-password">
           <h3>登录密码</h3>
-          <p className="muted small">后台桌面用 Windows 账户「{check.account}」登录，要这个账户的密码（不是 PIN）；账户没有设密码就在弹出的窗口里留空，直接点「保存」。不保存也能用：每次登录时 Windows 会弹窗让你输入。定时任务常在没人时运行，最好保存。密码在弹出的小窗口里输入，先交给 Windows 核对，再存进本机的 Windows 凭据管理器；它不经过本应用的界面，也不会发给模型。</p>
+          <p className="muted small">后台桌面用 Windows 账户「{check.account}」登录，要这个账户的密码（不是 PIN）；账户没有设密码就点「这个账户没有密码」。不保存也能用：每次登录时 Windows 会弹窗让你输入。定时任务常在没人时运行，最好保存。密码在弹出的小窗口里输入，先交给 Windows 核对，再存进本机的 Windows 凭据管理器；它不经过本应用的界面，也不会发给模型。</p>
           <div className="button-row">
             <span className={`badge ${check.savedPassword ? 'ok' : ''}`}>{check.savedPassword ? (data.noPassword ? '已保存（没有密码）' : '已保存') : '没有保存'}</span>
             <button className="small-button" disabled={busy !== null} onClick={() => void act('password', () => client.connection.call('backdesk/password', {}))}>{busy === 'password' ? '请在弹出的窗口里输入…' : check.savedPassword ? '重新保存…' : '保存登录密码…'}</button>
+            {!(check.savedPassword && data.noPassword) && (
+              <button className="small-button" data-tour="backdesk-no-password" disabled={busy !== null} title="账户没有设密码时用：先由 Windows 确认，再保存空密码，不用弹窗" onClick={() => void act('none', () => client.connection.call('backdesk/password', { none: true }))}>{busy === 'none' ? '正在核对…' : '这个账户没有密码'}</button>
+            )}
             {check.savedPassword && <button className="small-button" disabled={busy !== null} onClick={() => void act('forget', () => client.connection.call('backdesk/password', { forget: true }))}>删除</button>}
           </div>
           {(data.noPassword || check.blankPasswordAllowed) && (
@@ -123,7 +126,7 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
                 <Icon name={check.blankPasswordAllowed ? 'info' : 'alert'} />
                 <span>
                   {check.blankPasswordAllowed
-                    ? `已允许没有密码的账户登录，后台桌面可以用空密码登录${check.savedPassword ? '' : '（再点「保存登录密码…」，密码留空保存）'}。`
+                    ? `已允许没有密码的账户登录，后台桌面可以用空密码登录${check.savedPassword ? '' : '（再点「这个账户没有密码」保存）'}。`
                     : '这个账户没有密码，Windows 默认不让没有密码的账户登录后台桌面。两个办法：给账户设一个密码（推荐：Windows 设置 → 账户 → 登录选项 → 密码），或者允许没有密码的账户登录。'}
                   {' '}风险：允许后，能通过网络连到这台电脑的人（远程桌面、文件共享）不用密码就能登录这个账户；只在可信的网络里这样用。「还原」时会改回来。
                 </span>
@@ -139,7 +142,7 @@ export function BackdeskSettingsPage({ client }: { client: AdgClient }) {
       )}
 
       {usable && (
-        <section className="card">
+        <section className="card" data-tour="backdesk-selftest">
           <h3>自检</h3>
           <p className="muted small">一步步真的试一遍：登录、启动后台桌面里的助手、运行命令、在后台桌面里打开记事本、截图、输入文字、点击，并确认你的鼠标和窗口没被动。结果写进日志文件，遇到问题时把日志发给开发者就行。自检时请不要动鼠标。</p>
           <label className="check-label"><input type="checkbox" checked={testDisconnect} disabled={testing} onChange={e => setTestDisconnect(e.target.checked)} />也测窗口断开连接后还能不能用（之后会自动重新连上）</label>
