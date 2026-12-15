@@ -13,7 +13,7 @@ export const SCRIPT_ROLE: RoleSpec = {
   // game_routine: a pack's routines tick the game page's 日常 · 周常; it reads them while writing them and checks after.
   tools: [
     'script_*', 'pack_*', 'skill_hub_*', 'emulator_*', 'game_list', 'game_locate', 'game_path_set', 'game_routine',
-    'screen_*', 'window_*', 'monitor_incidents', 'monitor_stall_*', 'system_info', 'skill_focus', 'skill_save',
+    'screen_*', 'window_*', 'background_desktop_status', 'monitor_incidents', 'monitor_stall_*', 'system_info', 'skill_focus', 'skill_save',
     // Project sites and wikis that need clicking through (the built-in browser).
     'browser_*',
   ],

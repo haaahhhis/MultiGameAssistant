@@ -67,6 +67,14 @@ export class Permissions {
     return area === undefined ? 'default' : this.#areas[area.id] ?? 'default'
   }
 
+  /**
+   * The app's tools in areas set to 不允许: hidden from every agent, so none plans around calling them.
+   * Not dsh's own (shell): their setting applies only when they ask for approval.
+   */
+  deniedTools(): string[] {
+    return AGENT_AREAS.filter(area => area.approvalOnly !== true && this.#areas[area.id] === 'deny').flatMap(area => area.tools).sort()
+  }
+
   async #save(): Promise<void> {
     if (this.#file === undefined) return
     mkdirSync(dirname(this.#file), { recursive: true })

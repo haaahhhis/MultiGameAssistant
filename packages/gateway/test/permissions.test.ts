@@ -32,3 +32,22 @@ test('each area keeps its own policy on top of the mode, saved and read back; un
   assert.deepEqual(again.state().areas, { web: 'allow' })
   assert.equal(again.mode, 'ask')
 })
+
+test('areas set to 不允许 hide their tools from agents; dsh\'s own (shell) only refuse when they ask', async () => {
+  const permissions = new Permissions(undefined)
+  assert.deepEqual(permissions.deniedTools(), [])
+  await permissions.setArea('launch', 'deny')
+  assert.deepEqual(permissions.deniedTools(), ['script_launch_set'])
+  await permissions.setArea('shell', 'deny')
+  assert.deepEqual(permissions.deniedTools(), ['script_launch_set'], 'pwsh, bash, edit, write stay')
+  await permissions.setArea('launch', 'ask')
+  assert.deepEqual(permissions.deniedTools(), [])
+})
+
+test('switching how a script starts is its own area, allowed by default, and not a change a sub-agent hands to its lead', async () => {
+  const { decisionOf } = await import('@adg/protocol')
+  assert.equal(areaOf('script_launch_set')?.id, 'launch')
+  assert.equal(new Permissions(undefined).policyFor('script_launch_set'), 'default')
+  assert.equal(decisionOf('script_launch_set', { id: 'x', background: true }), undefined)
+  assert.equal(areaOf('script_background_set'), undefined, 'the old switch is gone')
+})

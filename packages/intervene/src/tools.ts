@@ -67,7 +67,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     if (holder !== undefined) throw new Error(`${frame.label}正被「${holder.label}」使用，现在不能操作；等它结束，或先用 script_stop 停止它`)
     if (active === undefined && !approved.has(sessionId)) {
       const ok = await deps.approve(exec, `agent 想要操作${frame.label}（点击、按键、输入），这一次对话里只问一次`)
-      if (!ok) throw new Error('用户没有同意操作屏幕')
+      if (!ok) throw new Error('用户没有同意操作屏幕：这一轮不要再点击、输入或换别的办法操作屏幕，告诉用户想做什么、需要他做什么')
       approved.add(sessionId)
     }
     return deps.locks.acquire([frame.lockKey], { runId: `agent:${sessionId}`, label: 'agent 正在操作' })
@@ -290,7 +290,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'background_program_start',
-      description: '在后台桌面（Windows 子会话）里打开一个程序（游戏、启动器、脚本的界面），不占用用户的鼠标键盘；没登录时先登录。程序自己运行，不等它结束，返回进程号。之后用 window_list（background=true）看它的窗口、screen_capture（target=background）截图、background_window 目标点击输入。跑脚本的任务不要用它：用 script_run（脚本设成「在后台桌面运行」时会自动在这里运行，见 script_background_set）。',
+      description: '在后台桌面（Windows 子会话）里打开一个程序（游戏、启动器、脚本的界面），不占用用户的鼠标键盘；没登录时先登录。程序自己运行，不等它结束，返回进程号。之后用 window_list（background=true）看它的窗口、screen_capture（target=background）截图、background_window 目标点击输入。跑脚本的任务不要用它：用 script_run（脚本设成「在后台桌面运行」时会自动在这里运行，用 script_launch_set 切换）。',
       properties: {
         path: { type: 'string', description: '程序的完整路径（.exe），例如 E:\\Games\\March7thAssistant\\March7th Assistant.exe。' },
         arguments: { type: 'string', description: '命令行参数，照在命令行里写的样子（可选）。' },

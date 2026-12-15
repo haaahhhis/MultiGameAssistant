@@ -556,6 +556,12 @@ export class Runner {
   }
 
   /** The background desktop signed in and its helper answering. @throws Error when it is not loaded or cannot start. */
+  /** The background desktop's state (设置 → 后台桌面); undefined when it is not loaded (not Windows). */
+  async backdeskStatus(): Promise<BackdeskStatus | undefined> {
+    const desk = this.#options.backdesk?.()
+    return desk === undefined ? undefined : desk.status()
+  }
+
   async #prepareDesk(signal: AbortSignal, onStatus: (text: string) => void, manifest: ScriptManifest): Promise<BackdeskBridge> {
     const desk = this.#options.backdesk?.()
     if (desk === undefined) throw new Error('这个脚本设成在后台桌面运行，但后台桌面没有加载（Windows 才有）；在脚本页「启动游戏」里关掉「在后台桌面运行」')

@@ -31,7 +31,8 @@ export interface AgentArea {
 export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'pipelines-edit', title: '编辑流水线和定时', description: '起草流水线，「编排助手」直接修改、保存流水线（pipeline_save），设定时间（schedule_set），以及 dsh 自己的定时任务。', tools: ['pipeline_draft', 'pipeline_save', 'schedule_set', 'schedule_create', 'schedule_edit'] },
   { id: 'run', title: '运行流水线和脚本', description: '启动、停止流水线和脚本任务，通过脚本自带的 MCP 服务操控脚本。', tools: ['pipeline_run', 'script_run', 'script_stop', 'script_mcp_call'] },
-  { id: 'scripts-config', title: '改脚本配置', description: '修改脚本的配置副本、导入配置、新建选项、打开脚本自己的设置界面、设置游戏位置、设置是否在后台桌面运行。', tools: ['script_config_set', 'script_config_import', 'script_choice_create', 'script_settings', 'game_path_set', 'script_background_set'] },
+  { id: 'scripts-config', title: '改脚本配置', description: '修改脚本的配置副本、导入配置、新建选项、打开脚本自己的设置界面、设置游戏位置。', tools: ['script_config_set', 'script_config_import', 'script_choice_create', 'script_settings', 'game_path_set'] },
+  { id: 'launch', title: '切换启动方式', description: '切换脚本在后台桌面还是你的桌面上运行、运行前由谁启动游戏（默认允许，子 agent 也能自己切换）。', tools: ['script_launch_set'] },
   { id: 'scripts-install', title: '安装、更新、删除脚本', description: '从 GitHub 安装、更新、删除脚本，运行脚本的安装程序，导入本地脚本，修复运行环境，写、改脚本包（pack_propose，直接生效）。', tools: ['script_install', 'script_update', 'script_remove', 'script_setup_run', 'script_import', 'script_env_fix', 'pack_propose'] },
   { id: 'screen', title: '操作屏幕和模拟器', description: '在游戏窗口或模拟器里点击、输入、按键、滑动、切换窗口（截图不算）。', tools: ['screen_tap', 'screen_type', 'screen_key', 'screen_scroll', 'screen_swipe', 'window_focus'] },
   { id: 'games', title: '启动、关闭游戏和模拟器', description: '打开、关掉游戏，启动、关闭、安装、设置模拟器，在后台桌面里打开、结束程序。', tools: ['game_launch', 'game_close', 'emulator_start', 'emulator_stop', 'emulator_install', 'emulator_configure', 'background_program_start', 'background_program_stop'] },
@@ -63,7 +64,7 @@ export interface DecisionArea {
  */
 export const DECISION_AREAS: readonly DecisionArea[] = [
   { id: 'scripts-install', title: '安装、更新、删除脚本，写脚本包', tools: ['script_install', 'script_update', 'script_remove', 'script_setup_run', 'script_import', 'script_env_fix', 'pack_propose'] },
-  { id: 'scripts-config', title: '改脚本配置', tools: ['script_config_set', 'script_config_import', 'script_choice_create', 'game_path_set', 'script_background_set', 'monitor_stall_set'] },
+  { id: 'scripts-config', title: '改脚本配置', tools: ['script_config_set', 'script_config_import', 'script_choice_create', 'game_path_set', 'monitor_stall_set'] },
   { id: 'pipelines-edit', title: '改流水线和定时', tools: ['pipeline_save', 'schedule_set'] },
   { id: 'skills', title: '保存技能', tools: ['skill_save', 'script_skills_import', 'skill_hub_install'] },
   { id: 'games-setup', title: '添加游戏、加日常周常、删活动', tools: ['game_add', 'game_routine', 'game_activity_remove'] },

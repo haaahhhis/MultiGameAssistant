@@ -28,8 +28,11 @@ export const TOOL_NAMES = {
   profiles: 'script_profiles',
   gameLocate: 'game_locate',
   gamePathSet: 'game_path_set',
-  backgroundSet: 'script_background_set',
+  launchSet: 'script_launch_set',
 } as const
+
+type LaunchMode = 'auto' | 'platform' | 'off'
+const MODE_TEXT: Record<LaunchMode, string> = { auto: '自动（脚本自己不启动时由本应用启动）', platform: '总是由本应用启动', off: '不启动（交给脚本或用户）' }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 const json = (value: unknown): Json => JSON.parse(JSON.stringify(value ?? null)) as Json
@@ -497,20 +500,41 @@ export function runnerTools(runner: Runner, config: {
       },
     }),
     tool({
-      name: TOOL_NAMES.backgroundSet,
-      description: '设置这个脚本要操作电脑桌面的任务是不是「在后台桌面运行」（脚本页「启动游戏」里的同一个开关）：打开后，这些任务连同游戏在后台桌面（Windows 子会话）里运行，不占用用户的鼠标键盘，和用户桌面上的运行互不排队。只在用户同意后调用；后台桌面要先在「设置 → 后台桌面」开启（background_desktop_status 可查）。',
-      properties: { id, on: { type: 'boolean', description: 'true 打开，false 关掉。' } },
-      required: ['id', 'on'],
+      name: TOOL_NAMES.launchSet,
+      description: '切换脚本的启动方式（脚本页「启动游戏」里的同样两项），可以自己决定，不用先问用户；改了什么在回复里说一句。background：要操作电脑桌面的任务连同游戏在后台桌面（Windows 子会话）里运行，不占用用户的鼠标键盘（用户正在用电脑、或任务和用户的操作抢鼠标时打开；后台桌面不能用或游戏在那里有问题时关掉）。mode：运行前由谁启动游戏——auto 脚本自己不会启动时由本应用启动，platform 总是由本应用启动（游戏没开时先打开），off 不启动（交给脚本或用户；脚本自己启动游戏却被重复启动时用）。下次运行生效；返回原来的设置，需要时可以改回。',
+      properties: {
+        id,
+        background: { type: 'boolean', description: 'true 在后台桌面运行，false 在用户的桌面上运行（不改就不写）。' },
+        mode: { type: 'string', enum: ['auto', 'platform', 'off'], description: '运行前由谁启动游戏（不改就不写）。' },
+      },
+      required: ['id'],
       kind: 'other',
-      title: a => `${a['on'] === false ? '关掉' : '打开'}「在后台桌面运行」：${String(a['id'] ?? '')}`,
+      title: a => `切换启动方式：${String(a['id'] ?? '')}${a['background'] === true ? '，后台桌面' : a['background'] === false ? '，用户桌面' : ''}${typeof a['mode'] === 'string' ? `，${MODE_TEXT[a['mode'] as LaunchMode] ?? a['mode']}` : ''}`,
       execute: async args => {
-        const a = parse(z.object({ id: ScriptId, on: z.boolean() }), args)
+        const a = parse(z.object({ id: ScriptId, background: z.boolean().nullish(), mode: z.enum(['auto', 'platform', 'off']).nullish() }), args)
+        if (a.background == null && a.mode == null) throw new Error('写 background 或 mode（至少一个）')
         const view = await runner.launchView(a.id)
-        if (!view.uses.desktop) throw new Error('这个脚本没有要操作电脑桌面的任务：模拟器里的任务本来就不占用鼠标键盘')
-        if (a.on && view.background?.support === 'no') throw new Error(`脚本包说明它在后台桌面不能用${view.background.note === undefined ? '' : `：${view.background.note}`}`)
-        const settings = await runner.launch.set(a.id, { background: a.on })
-        const pack = view.background === undefined ? '脚本包还没说明它在后台桌面能不能用：先试一次，有问题看运行记录' : `脚本包说明它在后台桌面可以用${view.background.resolution === undefined ? '' : `（游戏要 ${view.background.resolution}）`}${view.background.note === undefined ? '' : `：${view.background.note}`}`
-        return { background: settings.background === true, ...(a.on ? { pack } : {}), note: '已保存，下次运行生效' }
+        const before = { background: view.settings.background === true, mode: view.settings.mode }
+        const notes: string[] = []
+        if (a.background != null && a.background !== before.background) {
+          if (!view.uses.desktop) throw new Error('这个脚本没有要操作电脑桌面的任务：模拟器里的任务本来就不占用鼠标键盘，不用切换')
+          if (a.background) {
+            if (view.background?.support === 'no') throw new Error(`脚本包说明它在后台桌面不能用${view.background.note === undefined ? '' : `：${view.background.note}`}：保持在用户的桌面上运行`)
+            const desk = await runner.backdeskStatus()
+            if (desk === undefined || desk.state === 'unsupported') throw new Error(`这台电脑用不了后台桌面${desk?.text ? `（${desk.text}）` : ''}：保持在用户的桌面上运行`)
+            if (desk.state === 'off') throw new Error('后台桌面还没开启：请用户在「设置 → 后台桌面」点「开启后台桌面」并自检一次，之后再切换')
+            notes.push(view.background === undefined ? '脚本包还没说明它在后台桌面能不能用：这次运行后看看运行记录' : `脚本包说明它在后台桌面可以用${view.background.resolution === undefined ? '' : `（游戏要 ${view.background.resolution}，会自动调好）`}${view.background.note === undefined ? '' : `：${view.background.note}`}`)
+          }
+        }
+        const settings = await runner.launch.set(a.id, { ...(a.background == null ? {} : { background: a.background }), ...(a.mode == null ? {} : { mode: a.mode }) })
+        const after = { background: settings.background === true, mode: settings.mode }
+        const changed = after.background !== before.background || after.mode !== before.mode
+        return {
+          now: { background: after.background, mode: after.mode, mode_text: MODE_TEXT[after.mode] },
+          was: { background: before.background, mode: before.mode },
+          ...(notes.length === 0 ? {} : { notes }),
+          note: changed ? '已保存，下次运行生效（正在跑的这次不变）' : '本来就是这样，没有改',
+        }
       },
     }),
   ]

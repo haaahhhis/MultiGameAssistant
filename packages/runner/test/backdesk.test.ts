@@ -9,6 +9,7 @@ import { parseManifest } from '@adg/pack-schema'
 import type { ScriptInfo } from '@adg/protocol'
 import { BusyError } from '../src/locks.ts'
 import { Runner, type BackdeskBridge } from '../src/runs.ts'
+import { runnerTools, TOOL_NAMES } from '../src/tools.ts'
 
 const CLI = fileURLToPath(new URL('../../test-kit/src/fake-script-cli.ts', import.meta.url))
 
@@ -170,4 +171,37 @@ test('what the script pack says about the background desktop: a game that needs 
   assert.equal(refused.state, 'failed')
   assert.match(refused.outcome ?? '', /脚本包说明它在后台桌面不能用：游戏检测到远程桌面会退出/)
   assert.equal(fake.spawned.length, 1, 'nothing more was started')
+})
+
+test('the agent switches how a script starts on its own: background desktop or not, who starts the game; it is told what it was', async () => {
+  const fake = fakeDesk()
+  let state = 'idle'
+  const desk: BackdeskBridge = { ...fake.desk, status: async () => ({ state, text: state === 'off' ? '还没开启' : '已开启，没有登录' }) as never }
+  const library = { get: (id: string) => ({ id, name: id }) as ScriptInfo, packOf: () => ({ manifest: parseManifest(PACK) }) }
+  const tool = (runner: Runner) => {
+    const t = runnerTools(runner, { library, dataDir: '' }).find(x => x.name === TOOL_NAMES.launchSet)!
+    return (args: Record<string, unknown>) => t.execute(args as never, {} as never) as Promise<Record<string, unknown>>
+  }
+  const runner = setup({ tool: scriptDir() }, desk)
+  const set = tool(runner)
+
+  const on = await set({ id: 'tool', background: true })
+  assert.deepEqual(on['was'], { background: false, mode: 'auto' })
+  assert.deepEqual((on['now'] as Record<string, unknown>)['background'], true)
+  assert.match(String((on['notes'] as string[])[0]), /脚本包还没说明它在后台桌面能不能用/)
+  assert.equal((await runner.launch.get('tool')).background, true)
+
+  const off = await set({ id: 'tool', mode: 'off' })
+  assert.deepEqual(off['now'], { background: true, mode: 'off', mode_text: '不启动（交给脚本或用户）' })
+  assert.equal((await set({ id: 'tool', mode: 'off' }))['note'], '本来就是这样，没有改')
+  await assert.rejects(set({ id: 'tool' }), /写 background 或 mode/)
+
+  await set({ id: 'tool', background: false })
+  state = 'off'
+  await assert.rejects(set({ id: 'tool', background: true }), /后台桌面还没开启：请用户在「设置 → 后台桌面」/)
+  await assert.rejects(tool(setup({ tool: scriptDir() }))({ id: 'tool', background: true }), /这台电脑用不了后台桌面/)
+  state = 'idle'
+  const refusing = setup({ tool: scriptDir() }, desk, PACK.replace('logs:', "background: { support: no, note: 游戏检测到远程桌面会退出 }\nlogs:"))
+  await assert.rejects(tool(refusing)({ id: 'tool', background: true }), /脚本包说明它在后台桌面不能用：游戏检测到远程桌面会退出/)
+  assert.equal((await tool(refusing)({ id: 'tool', mode: 'platform' }) as { now: { mode: string } }).now.mode, 'platform', 'who starts the game can still change')
 })

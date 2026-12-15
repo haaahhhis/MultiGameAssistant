@@ -129,7 +129,10 @@ export class AdgGuard extends Service {
       const name = verdict.scriptId === TOOLS ? '工具目录' : verdict.scriptId === APP_FILES ? '软件自带的文件' : nameOf(verdict.scriptId)
       log.info(`blocked ${exec.name} on ${verdict.target}`)
       ctx.get('adgGateway')?.broadcast('guard/blocked', { toolName: exec.name, target: verdict.target, at: Date.now(), ...(exec.agent === undefined ? {} : { sessionId: exec.agent.session.id }) })
-      return { kind: 'deny', reason: denialReason(verdict, name) }
+      // Noted for the refusal brake (gateway refusals.ts): the same call again, or a third refusal this turn, stops there.
+      const reason = denialReason(verdict, name)
+      const note = ctx.get('adgGateway')?.refused(exec, 'blocked', reason) ?? ''
+      return { kind: 'deny', reason: note === '' ? reason : `${reason}${note}` }
     }, true)
 
     const nameOf = (id: string) => {

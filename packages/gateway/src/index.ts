@@ -69,6 +69,7 @@ import { ModelFallback, type FallbackAgent } from './model-fallback.ts'
 import { Peer } from './peer.ts'
 import { pickPath } from './pick.ts'
 import { Permissions, PRESET } from './permissions.ts'
+import { REFUSAL_RULE, RefusalBrake, type RefusalKind } from './refusals.ts'
 import { CapabilityRegistry, type CapabilityRegistration } from './registry.ts'
 import { createSockets, MOUNT, serveMounted, startServer, type Sockets } from './server.ts'
 import { copyLabel, Instances } from './instances.ts'
@@ -80,6 +81,7 @@ export type { ApprovalAnswerer, ApprovalOutcome } from './approvals.ts'
 export type { QuestionAnswerer } from './questions.ts'
 export { convertRecord, convertRecords } from './convert.ts'
 export { Permissions, PRESET } from './permissions.ts'
+export { LIMIT as REFUSAL_LIMIT, REFUSAL_RULE, RefusalBrake } from './refusals.ts'
 export { convertEvent, convertLiveFrame, streamFacts } from './convert.ts'
 export { SkillScope, type Focus, type ScopedSkillInput, type ScriptRelations, type SkillOwner } from './skill-scope.ts'
 export type { ExportPart } from './history-export.ts'
@@ -340,6 +342,8 @@ export class AdgGateway extends Service {
   private readonly permissionsReady: Promise<void>
   /** Tool calls the user already approved through guardTool: their own approval asks are not asked again. */
   private readonly approvedCalls = new Set<string>()
+  /** What each conversation was refused this turn (refusals.ts). */
+  private readonly refusals = new RefusalBrake()
   /** Resolved after the listener binds. */
   url: string | undefined
   /**
@@ -378,7 +382,7 @@ export class AdgGateway extends Service {
   private presetOf: (sessionId: string) => void = () => {}
   /** Live agents by session, and what narrows each to its role (`narrow`). */
   private readonly agents = new Map<string, LiveAgent>()
-  private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly dispose: () => void }>()
+  private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly denied: string; readonly dispose: () => void }>()
   private readonly appChildren = new Set<string>()
   /** Lasting changes sub-agents asked for, held for their leads (changes.ts). */
   private readonly held: HeldChanges
@@ -488,7 +492,17 @@ export class AdgGateway extends Service {
       // An area's own setting (设置 → 权限) comes before the mode: allowed, refused, or asked even under full access.
       const policy = this.permissions.policyFor(request.toolName)
       if (request.callId !== undefined && this.approvedCalls.has(request.callId)) return Promise.resolve('allowed-once' as const)
-      if (policy === 'deny') return Promise.resolve('rejected' as const)
+      const requester = request.agent.session.id
+      const scope = areaOf(request.toolName)?.id ?? request.toolName
+      if (policy === 'deny') {
+        this.refusals.record(requester, { kind: 'not-allowed', tool: request.toolName, scope, reason: `「设置 → 权限」不允许 ${request.toolName}` })
+        return Promise.resolve('rejected' as const)
+      }
+      // Declined once this turn: not put to the user again.
+      if (this.refusals.declined(requester, request.toolName, scope)) {
+        this.refusals.record(requester, { kind: 'user-declined', tool: request.toolName, scope, reason: '用户这一轮已经拒绝过' })
+        return Promise.resolve('rejected' as const)
+      }
       if (policy === 'allow') {
         this.permissions.allowed({ at: Date.now(), sessionId: request.agent.session.id, toolName: request.toolName, ...(request.reason === undefined ? {} : { reason: request.reason }) })
         this.broadcast('permissions/changed', this.permissions.state())
@@ -502,6 +516,10 @@ export class AdgGateway extends Service {
       }
       if (!this.hasClients() && !this.approvals.hasActiveAnswerer(asker)) return next()
       const said = (text: string) => (parent === undefined ? text : `子 agent 要做：${text}`)
+      const noteDeclined = <T extends string>(outcome: T): T => {
+        if (outcome === 'rejected') this.refusals.record(requester, { kind: 'user-declined', tool: request.toolName, scope, reason: '用户拒绝了' })
+        return outcome
+      }
       return this.approvals.ask({
         sessionId: asker,
         toolName: request.toolName,
@@ -509,7 +527,7 @@ export class AdgGateway extends Service {
         ...(request.reason === undefined ? (parent === undefined ? {} : { reason: said(request.toolName) }) : { reason: said(request.reason) }),
         ...(request.displayReason === undefined ? {} : { displayReason: Object.fromEntries(Object.entries(request.displayReason).map(([lang, text]) => [lang, said(String(text))])) }),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
-      })
+      }).then(noteDeclined)
     }, true)
     ctx.effect(() => () => this.approvals.dispose(), 'adg-gateway approvals')
 
@@ -569,7 +587,11 @@ export class AdgGateway extends Service {
       const session = liveSessions().find(s => s.id === sessionId)
       if (session !== undefined) void this.permissionsReady.then(() => presetFor(session))
     }
-    this.permissionsReady = Promise.all([this.permissions.load(), this.own.loaded]).then(everySession)
+    this.permissionsReady = Promise.all([this.permissions.load(), this.own.loaded]).then(() => {
+      everySession()
+      // Agents made before the settings were read: hide what 设置 → 权限 does not allow.
+      for (const agent of this.agents.values()) this.narrow(agent)
+    })
     ctx.on('session/created' as never, ((session: PresetSession) => { void this.permissionsReady.then(() => presetFor(session)) }) as never)
 
     // A role session's agent sees only its role's tools and is told its duty (roles.ts); again when it resumes.
@@ -579,6 +601,19 @@ export class AdgGateway extends Service {
       this.narrow(payload.agent)
       await this.routeSubAgent(payload.agent)
     }) as never)
+    // The refusal brake (refusals.ts): a call refused this turn is not run again, and too many refusals stop the turn's calls.
+    ctx.on('tools/pre-execute' as never, ((exec: { name: string; arguments?: unknown; agent?: { session: { id: string } } }, next: () => unknown) => {
+      const sessionId = exec.agent?.session.id
+      if (sessionId === undefined || !this.isOwn(sessionId)) return next()
+      const refusal = this.refusals.before(sessionId, exec.name, exec.arguments)
+      if (refusal === undefined) return next()
+      this.log.info(`refused again ${exec.name} in ${sessionId} (${this.refusals.count(sessionId)} this turn)`)
+      return { kind: 'deny', reason: refusal }
+    }) as never, true)
+    this.agentPart('adg-gateway refusal turns', agent => agent.on('agent/pre-step' as never, ((payload: PreStep, next: () => unknown) => {
+      if (payload.step === 1) this.refusals.newTurn(payload.agent.session.id)
+      return next()
+    }) as never, true))
     // A reminder set while working on a thread says where its words go: by the time it comes, the agent may not remember.
     ctx.on('tools/execute' as never, ((exec: { name: string; agent?: { session: { id: string } }; arguments: Record<string, unknown> }, next: () => unknown) => {
       if ((exec.name === 'subagent' || exec.name === 'list_subagent_models') && exec.agent !== undefined) {
@@ -608,7 +643,10 @@ export class AdgGateway extends Service {
       void this.announceSchedule(exec, result.value).catch(error => log.warn(`could not announce a timed task: ${String(error)}`))
     }) as never)
     ctx.on('agent/disposed' as never, ((payload: { agent: LiveAgent }) => {
-      if (this.agents.get(payload.agent.session.id) === payload.agent) this.agents.delete(payload.agent.session.id)
+      if (this.agents.get(payload.agent.session.id) === payload.agent) {
+        this.agents.delete(payload.agent.session.id)
+        this.refusals.forget(payload.agent.session.id)
+      }
       this.narrowed.delete(payload.agent)
     }) as never)
     ctx.effect(() => this.registry.register({
@@ -630,6 +668,7 @@ export class AdgGateway extends Service {
           const { area, policy } = params as RequestParams<'permissions/area/set'>
           await this.permissions.setArea(area, policy)
           log.info(`permissions: ${area} → ${policy}`)
+          for (const agent of this.agents.values()) this.narrow(agent)
           const state = this.permissions.state()
           this.broadcast('permissions/changed', state)
           return state
@@ -1403,7 +1442,10 @@ Content-Length: 0
     const held = this.narrowed.get(agent)
     // Its one conversation is for deciding and summing up. Another of its sessions is a one-off: nothing to keep clear.
     const home = this.homes.agentOf(agent.session.id) !== undefined
-    if (held?.spec === spec && held?.home === home) return
+    // 设置 → 权限 areas set to 不允许: their tools are not offered at all, so no agent plans around calling them.
+    const deniedTools = this.permissions.deniedTools()
+    const denied = deniedTools.join(',')
+    if (held?.spec === spec && held?.home === home && held?.denied === denied) return
     held?.dispose()
     this.narrowed.delete(agent)
     if (spec === undefined) return
@@ -1412,11 +1454,14 @@ Content-Length: 0
       const tools = agent.ctx.tools
       // dsh refuses a mask naming a tool registered on the agent's own scope (`subagent` is): those are refused when called.
       const refused = new Set<string>()
-      for (const name of hiddenTools(spec, this.parts.tools, tools.schemas(agent).map(schema => schema.name), home)) {
+      const visible = tools.schemas(agent).map(schema => schema.name)
+      const hidden = new Set([...hiddenTools(spec, this.parts.tools, visible, home), ...visible.filter(name => deniedTools.includes(name))])
+      for (const name of hidden) {
         try { disposers.push(tools.restrict({ deny: [name] })) } catch { refused.add(name) }
       }
       disposers.push(tools.guard(exec => {
         if (exec.name === 'wait_agent') return '子任务的终态会自动送达。已收到交付通知就直接处理结果；只剩未交付的任务时结束本轮。'
+        if (refused.has(exec.name) && deniedTools.includes(exec.name)) return `用户在「设置 → 权限」里把「${areaOf(exec.name)?.title ?? exec.name}」设成了不允许。${REFUSAL_RULE}`
         if (refused.has(exec.name)) return home && handsOn(exec.name) ? HANDS_ON_REFUSAL(exec.name) : `${spec.name}不能用 ${exec.name}`
         return undefined
       }))
@@ -1429,8 +1474,8 @@ Content-Length: 0
     }
     try {
       // Every agent, sub-agents too: the app's own program, data and settings are not theirs (the guard refuses those writes).
-      const duty = [spec.duty, APP_FILES_RULE, spec.subAgentOf === undefined ? ROLE_CLOSING : undefined].filter(text => text !== undefined && text !== '').join('\n\n')
-      const text = spec === MAIN_AGENT ? () => `${mainDuty(this.roles.members())}\n\n${APP_FILES_RULE}` : () => duty
+      const duty = [spec.duty, APP_FILES_RULE, REFUSAL_RULE, spec.subAgentOf === undefined ? ROLE_CLOSING : undefined].filter(text => text !== undefined && text !== '').join('\n\n')
+      const text = spec === MAIN_AGENT ? () => `${mainDuty(this.roles.members())}\n\n${APP_FILES_RULE}\n\n${REFUSAL_RULE}` : () => duty
       // After the app's identity, before the reply style.
       disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:role', order: 10_095, interpolate: false, text }))
       // What it remembers of the user (memory.ts): a sub-agent reads its lead's, and leaves the writing to it.
@@ -1450,7 +1495,19 @@ Content-Length: 0
     } catch (error) {
       this.log.warn(`duty of the ${spec.name} agent (${agent.session.id}): ${error instanceof Error ? error.message : String(error)}`)
     }
-    this.narrowed.set(agent, { spec, home, dispose: () => { for (const dispose of disposers) dispose() } })
+    this.narrowed.set(agent, { spec, home, denied, dispose: () => { for (const dispose of disposers) dispose() } })
+  }
+
+  /**
+   * Note that the app refused an agent's call (the guard's blocks; the gateway notes its own):
+   * @returns what to add to the refusal, saying what to do now (refusals.ts).
+   */
+  refused(exec: { readonly name: string; readonly arguments?: unknown; readonly agent?: unknown }, kind: RefusalKind, reason: string): string {
+    const sessionId = (exec.agent as { session?: { id?: string } } | undefined)?.session?.id
+    if (sessionId === undefined) return ''
+    const note = this.refusals.record(sessionId, { kind, tool: exec.name, ...(exec.arguments === undefined ? {} : { args: exec.arguments }), reason })
+    this.log.info(`refused ${exec.name} in ${sessionId}: ${kind} (${this.refusals.count(sessionId)} this turn)`)
+    return note
   }
 
   /** An agent's own conversations (not its sub-agents'), newest first. */
@@ -2080,14 +2137,24 @@ Content-Length: 0
     await this.permissionsReady
     const policy = this.permissions.policyFor(exec.name)
     const area = areaOf(exec.name)
-    if (policy === 'deny') throw new Error(`用户在「设置 → 权限」里把「${area?.title ?? exec.name}」设成了不允许，这个操作没有做。需要的话请用户去那里打开。`)
+    const sessionId = (exec.agent as { session?: { id?: string } } | undefined)?.session?.id
+    if (policy === 'deny') {
+      const text = `用户在「设置 → 权限」里把「${area?.title ?? exec.name}」设成了不允许，这个操作没有做。需要的话请用户去那里打开。`
+      throw new Error(`${text}${this.refused(exec, 'not-allowed', text)}`)
+    }
     if (policy !== 'ask') return
+    if (exec.callId !== undefined && this.approvedCalls.has(exec.callId)) return
+    if (sessionId !== undefined && this.refusals.declined(sessionId, exec.name, area?.id)) {
+      const text = `用户这一轮已经拒绝过「${area?.title ?? exec.name}」，这次没有再问。`
+      throw new Error(`${text}${this.refused(exec, 'user-declined', text)}`)
+    }
     const approval = this.ctx.get('approval')
     if (approval === undefined || exec.agent === undefined) throw new Error(`「${area?.title ?? exec.name}」设成了先问用户，但现在没有可用的审批渠道`)
     // exec is the tool's run context (ToolRunContext): its agent and call id are what dsh's request takes.
     const request = { agent: exec.agent, toolName: exec.name, ...(exec.callId === undefined ? {} : { callId: exec.callId }), reason: `「${area?.title ?? exec.name}」设成了每次先问你`, ...(exec.signal === undefined ? {} : { signal: exec.signal }) }
     const outcome = await approval.request(request as Parameters<typeof approval.request>[0])
-    if (outcome !== 'allowed-once') throw new Error(outcome === 'rejected' ? '用户拒绝了这个操作' : `没有得到用户批准（${outcome}）`)
+    // A rejection was noted where approvals are answered (approval/request): only the advice is added here.
+    if (outcome !== 'allowed-once') throw new Error(outcome === 'rejected' ? `用户拒绝了这个操作。${sessionId === undefined ? '' : this.refusals.advice(sessionId)}` : `没有得到用户批准（${outcome}）`)
     if (exec.callId !== undefined) {
       this.approvedCalls.add(exec.callId)
       while (this.approvedCalls.size > 200) this.approvedCalls.delete(this.approvedCalls.values().next().value!)
