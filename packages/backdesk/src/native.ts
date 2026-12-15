@@ -18,7 +18,13 @@
  *
  * The pipe is the user's alone (no network access); each end checks the other
  * is this same program file, the agent in the child session and the viewer in
- * the session above it (as Annex does).
+ * the session above it.
+ *
+ * The Remote Desktop ActiveX control (mstscax.dll) is Windows' own; what the
+ * helper needs of it is read from its type library at run time. Microsoft's
+ * reference: https://learn.microsoft.com/windows/win32/termserv/child-sessions
+ * and the IMsRdpExtendedSettings, IMsRdpClientNonScriptable5 and
+ * IMsTscAxEvents pages next to it.
  */
 
 /** Replaced by the build's hash before compiling: the pipe's name and the agent's version. */
@@ -40,6 +46,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Management;
 using System.Runtime.InteropServices;
+using ComTypes = System.Runtime.InteropServices.ComTypes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -200,13 +207,19 @@ static class BdNative {
     return user == null ? "session " + session + " is gone" : "session " + session + ": user '" + user + "', state " + SessionState(session);
   }
 
+  /** The program file of a process in any session (PROCESS_QUERY_LIMITED_INFORMATION is enough); null when unknown. */
   public static string ProcessPath(uint pid) {
-    IntPtr handle = OpenProcess(0x1000, false, pid);
-    if (handle == IntPtr.Zero) return null;
+    IntPtr process = OpenProcess(0x1000, false, pid);
+    if (process == IntPtr.Zero) return null;
     try {
-      var path = new StringBuilder(32768); uint size = (uint)path.Capacity;
-      return QueryFullProcessImageNameW(handle, 0, path, ref size) ? path.ToString() : null;
-    } finally { CloseHandle(handle); }
+      for (int capacity = 512; capacity <= 32768; capacity *= 4) {
+        var text = new StringBuilder(capacity);
+        uint length = (uint)capacity;
+        if (QueryFullProcessImageNameW(process, 0, text, ref length)) return text.ToString(0, (int)length);
+        if (Marshal.GetLastWin32Error() != 122) return null; // only ERROR_INSUFFICIENT_BUFFER is worth a bigger try
+      }
+      return null;
+    } finally { CloseHandle(process); }
   }
 
   public static int CurrentSession() { return Process.GetCurrentProcess().SessionId; }
@@ -268,13 +281,35 @@ static class BdNative {
 static class BdPipe {
   public static string Name(string sid, int session) { return "MultiGameAssistant.Backdesk." + sid + "." + session + "." + BdProgram.Build; }
   public static SecurityIdentifier User() { using (var id = WindowsIdentity.GetCurrent()) return id.User; }
+  /**
+   * Owned by the user; network logons (NU) denied everything, the user allowed everything (FA); not inheriting
+   * anything from above (P).
+   */
   public static PipeSecurity Security(SecurityIdentifier user) {
     var security = new PipeSecurity();
-    security.SetAccessRuleProtection(true, false);
-    security.SetOwner(user);
-    security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
-    security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+    security.SetSecurityDescriptorSddlForm("O:" + user.Value + "D:P(D;;FA;;;NU)(A;;FA;;;" + user.Value + ")");
     return security;
+  }
+}
+
+/** Who is at the other end of a pipe: only this same program file, in the session it should be in. */
+static class BdPeer {
+  /** The other end's process: the client's when this is the server end, else the server's. */
+  public static uint Pid(PipeStream pipe, bool serverEnd) {
+    uint pid;
+    IntPtr handle = pipe.SafePipeHandle.DangerousGetHandle();
+    bool known = serverEnd ? BdNative.GetNamedPipeClientProcessId(handle, out pid) : BdNative.GetNamedPipeServerProcessId(handle, out pid);
+    if (!known) throw new Win32Exception(Marshal.GetLastWin32Error());
+    return pid;
+  }
+
+  /** Null when the process is this program in an accepted session; otherwise what is wrong with it, for the log. */
+  public static string Refusal(uint pid, Func<int, bool> sessionAccepted) {
+    int session = BdNative.SessionOf(pid);
+    if (session < 0 || !sessionAccepted(session)) return "process " + pid + " is in session " + session;
+    string path = BdNative.ProcessPath(pid);
+    if (!BdNative.SamePath(path, BdNative.Own())) return "process " + pid + " is " + (path ?? "an unknown program");
+    return null;
   }
 }
 
@@ -491,113 +526,199 @@ static class BdAgent {
     int session = BdNative.CurrentSession();
     SecurityIdentifier user = BdPipe.User();
     string name = BdPipe.Name(user.Value, session);
-    bool created;
-    using (var single = new Mutex(false, "Local\\" + name + ".agent", out created)) {
-      if (!created) { BdLog.Write("agent " + BdProgram.Build + ": another one is already running in session " + session); return 0; }
+    bool first;
+    // A second agent of this build in this session (a launch retried too early) leaves at once.
+    using (new Mutex(false, "Local\\" + name + ".agent", out first)) {
+      if (!first) { BdLog.Write("agent " + BdProgram.Build + ": another one is already running in session " + session); return 0; }
       BdLog.Write("agent " + BdProgram.Build + " listening in session " + session);
       BdProcs.Emit = message => { var io = current; if (io != null) io.Write(message); };
       PipeSecurity security = BdPipe.Security(user);
-      for (;;) {
-        using (var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, security)) {
-          pipe.WaitForConnection();
-          try {
-            uint pid;
-            if (!BdNative.GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out pid)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            string path = BdNative.ProcessPath(pid);
-            int clientSession = BdNative.SessionOf(pid);
-            if (!BdNative.SamePath(path, BdNative.Own()) || clientSession == session || clientSession < 0) {
-              BdLog.Write("agent refused a client: " + path + " in session " + clientSession);
-              continue;
-            }
-            BdLog.Write("agent: viewer " + pid + " connected");
-            var io = new BdIO(pipe, pipe);
-            current = io;
-            io.Write(new Dictionary<string, object> { { "event", "hello" }, { "hello", BdOps.Hello() } });
-            string line;
-            while ((line = io.Read()) != null) BdOps.Answer(io, line);
-            current = null;
-            BdLog.Write("agent: viewer " + pid + " left");
-          } catch (Exception ex) {
-            current = null;
-            BdLog.Write("agent connection failed: " + ex.Message);
-          }
-        }
+      while (true) Serve(name, session, security);
+    }
+  }
+
+  /** Wait for the viewer (only from a session other than this one) and answer it until it leaves. */
+  static void Serve(string name, int session, PipeSecurity security) {
+    using (var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, security)) {
+      pipe.WaitForConnection();
+      uint viewer = 0;
+      try {
+        viewer = BdPeer.Pid(pipe, true);
+        string refusal = BdPeer.Refusal(viewer, s => s != session);
+        if (refusal != null) { BdLog.Write("agent refused a client: " + refusal); return; }
+        BdLog.Write("agent: viewer " + viewer + " connected");
+        var io = new BdIO(pipe, pipe);
+        current = io;
+        io.Write(new Dictionary<string, object> { { "event", "hello" }, { "hello", BdOps.Hello() } });
+        for (string line = io.Read(); line != null; line = io.Read()) BdOps.Answer(io, line);
+        BdLog.Write("agent: viewer " + viewer + " left");
+      } catch (Exception ex) {
+        BdLog.Write("agent connection " + (viewer == 0 ? "" : "with viewer " + viewer + " ") + "failed: " + ex.Message);
+      } finally {
+        current = null;
       }
     }
   }
 }
 
-// ---- The Remote Desktop control (mstscax.dll), as Annex uses it -------------------------------------------
+// ---- The Remote Desktop ActiveX control (mstscax.dll, part of Windows) ----------------------------------------
 
-[ComImport, Guid("302D8188-0052-4807-806A-362B628F9AC5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMsRdpExtendedSettings {
-  void put_Property([MarshalAs(UnmanagedType.BStr)] string name, ref object value);
-  void get_Property([MarshalAs(UnmanagedType.BStr)] string name, out object value);
+/**
+ * What the helper needs of the control, looked up in the control's own type library (mstscax.dll) when it is
+ * used, so nothing about its layout is written down here: the class to create (MsRdpClient9NotSafeForScripting),
+ * the two settings that only exist on interfaces without IDispatch (called through their function table), and
+ * the numbers of its events.
+ */
+static class BdRdpLib {
+  [DllImport("oleaut32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern ComTypes.ITypeLib LoadTypeLibEx(string file, int registerKind);
+
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int PutBool(IntPtr self, short value);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int PutNamed(IntPtr self, [MarshalAs(UnmanagedType.BStr)] string name, IntPtr value);
+
+  static ComTypes.ITypeLib library;
+
+  static ComTypes.ITypeLib Library {
+    get {
+      // REGKIND_NONE (2): read it, register nothing. In a 32-bit process System32 is SysWOW64's copy.
+      if (library == null) library = LoadTypeLibEx(Path.Combine(Environment.SystemDirectory, "mstscax.dll"), 2);
+      return library;
+    }
+  }
+
+  static ComTypes.ITypeInfo Named(string name) {
+    ComTypes.ITypeLib lib = Library;
+    for (int i = lib.GetTypeInfoCount() - 1; i >= 0; i--) {
+      string found, doc, file; int context;
+      lib.GetDocumentation(i, out found, out doc, out context, out file);
+      if (found != name) continue;
+      ComTypes.ITypeInfo info;
+      lib.GetTypeInfo(i, out info);
+      return info;
+    }
+    throw new InvalidOperationException("mstscax.dll 里没有 " + name + "（这个版本的 Windows 远程桌面组件太旧）");
+  }
+
+  static T Read<T>(ComTypes.ITypeInfo info, Func<ComTypes.TYPEATTR, T> pick) {
+    IntPtr attr;
+    info.GetTypeAttr(out attr);
+    try { return pick((ComTypes.TYPEATTR)Marshal.PtrToStructure(attr, typeof(ComTypes.TYPEATTR))); }
+    finally { info.ReleaseTypeAttr(attr); }
+  }
+
+  /** The control to create in the window. */
+  public static string ControlClass() {
+    return Read(Named("MsRdpClient9NotSafeForScripting"), a => a.guid).ToString("D");
+  }
+
+  /** Index in the function table of a property's put function, as the type library places it. */
+  static int PutSlot(ComTypes.ITypeInfo face, string property) {
+    int count = Read(face, a => (int)a.cFuncs);
+    for (int i = 0; i < count; i++) {
+      IntPtr desc;
+      face.GetFuncDesc(i, out desc);
+      try {
+        var f = (ComTypes.FUNCDESC)Marshal.PtrToStructure(desc, typeof(ComTypes.FUNCDESC));
+        if (f.invkind != ComTypes.INVOKEKIND.INVOKE_PROPERTYPUT) continue;
+        string found, doc, file; int context;
+        face.GetDocumentation(f.memid, out found, out doc, out context, out file);
+        if (found == property) return f.oVft / IntPtr.Size;
+      } finally { face.ReleaseFuncDesc(desc); }
+    }
+    throw new InvalidOperationException("mstscax.dll 里找不到 " + property);
+  }
+
+  /** Set a property on one of the control's interfaces that scripts cannot reach. */
+  static void Put<T>(object control, string interfaceName, string property, Func<T, IntPtr, int> invoke) where T : class {
+    ComTypes.ITypeInfo face = Named(interfaceName);
+    Guid iid = Read(face, a => a.guid);
+    int slot = PutSlot(face, property);
+    IntPtr unknown = Marshal.GetIUnknownForObject(control);
+    IntPtr pointer = IntPtr.Zero;
+    try {
+      Marshal.ThrowExceptionForHR(Marshal.QueryInterface(unknown, ref iid, out pointer));
+      IntPtr function = Marshal.ReadIntPtr(Marshal.ReadIntPtr(pointer), slot * IntPtr.Size);
+      Marshal.ThrowExceptionForHR(invoke((T)(object)Marshal.GetDelegateForFunctionPointer(function, typeof(T)), pointer));
+    } finally {
+      if (pointer != IntPtr.Zero) Marshal.Release(pointer);
+      Marshal.Release(unknown);
+    }
+  }
+
+  /** IMsRdpClientNonScriptable5.AllowPromptingForCredentials: may Windows ask for the password in the control. */
+  public static void AllowPrompting(object control, bool allow) {
+    Put<PutBool>(control, "IMsRdpClientNonScriptable5", "AllowPromptingForCredentials", (put, self) => put(self, (short)(allow ? -1 : 0)));
+  }
+
+  /** IMsRdpExtendedSettings.Property with a VT_BOOL value (ConnectToChildSession). */
+  public static void SetFlag(object control, string name, bool value) {
+    IntPtr variant = Marshal.AllocCoTaskMem(32); // a VARIANT is 16 bytes, 24 in a 64-bit process
+    try {
+      Marshal.GetNativeVariantForObject(value, variant);
+      Put<PutNamed>(control, "IMsRdpExtendedSettings", "Property", (put, self) => put(self, name, variant));
+    } finally { Marshal.FreeCoTaskMem(variant); }
+  }
+
+  /** The control's default event interface (IMsTscAxEvents), as its class declares it. */
+  static ComTypes.ITypeInfo Events() {
+    ComTypes.ITypeInfo control = Named("MsRdpClient9NotSafeForScripting");
+    int count = Read(control, a => (int)a.cImplTypes);
+    const ComTypes.IMPLTYPEFLAGS wanted = ComTypes.IMPLTYPEFLAGS.IMPLTYPEFLAG_FSOURCE | ComTypes.IMPLTYPEFLAGS.IMPLTYPEFLAG_FDEFAULT;
+    for (int i = 0; i < count; i++) {
+      ComTypes.IMPLTYPEFLAGS flags;
+      control.GetImplTypeFlags(i, out flags);
+      if ((flags & wanted) != wanted) continue;
+      int reference;
+      control.GetRefTypeOfImplType(i, out reference);
+      ComTypes.ITypeInfo events;
+      control.GetRefTypeInfo(reference, out events);
+      return events;
+    }
+    throw new InvalidOperationException("mstscax.dll 没有说明远程桌面控件的事件");
+  }
+
+  /** Have the control call this when the named event fires (the handler takes the event's arguments). */
+  public static void On(object control, string name, Delegate handler) {
+    ComTypes.ITypeInfo events = Events();
+    var ids = new int[1];
+    events.GetIDsOfNames(new[] { name }, 1, ids);
+    ComEventsHelper.Combine(control, Read(events, a => a.guid), ids[0], handler);
+  }
 }
 
-// Only AllowPromptingForCredentials is used; the placeholders keep the vtable layout of mstscax.dll's typelib.
-[ComImport, Guid("4F6996D5-D7B1-412C-B0FF-063718566907"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMsRdpClientNonScriptable5 {
-  void _00(); void _01(); void _02(); void _03(); void _04(); void _05(); void _06(); void _07(); void _08(); void _09();
-  void _10(); void _11(); void _12(); void _13(); void _14(); void _15(); void _16(); void _17(); void _18(); void _19();
-  void _20(); void _21(); void _22(); void _23(); void _24(); void _25(); void _26(); void _27(); void _28(); void _29();
-  void _30(); void _31(); void _32(); void _33(); void _34(); void _35(); void _36(); void _37(); void _38(); void _39();
-  void _40(); void _41(); void _42(); void _43(); void _44(); void _45(); void _46(); void _47(); void _48(); void _49();
-  void _50(); void _51(); void _52(); void _53(); void _54(); void _55(); void _56(); void _57(); void _58(); void _59();
-  void put_AllowPromptingForCredentials([MarshalAs(UnmanagedType.VariantBool)] bool value);
-  void get_AllowPromptingForCredentials([MarshalAs(UnmanagedType.VariantBool)] out bool value);
+/** The control in the viewer window (AxHost creates it from its class id). */
+sealed class BdRdpHost : AxHost {
+  public BdRdpHost(string clsid) : base(clsid) { }
+  public object Instance { get { return GetOcx(); } }
 }
 
-// IMsTscAxEvents: connecting, connected, signed in, disconnected (with the reason).
-[ComImport, Guid("336D5562-EFA8-482E-8CB3-C5C0FC7A7DB6"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
-public interface IBdRdpEvents {
-  [DispId(1)] void OnConnecting();
-  [DispId(2)] void OnConnected();
-  [DispId(3)] void OnLoginComplete();
-  [DispId(4)] void OnDisconnected(int reason);
-}
-
-[ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-public sealed class BdRdpSink : IBdRdpEvents {
-  readonly Action<string, int> handler;
-  public BdRdpSink(Action<string, int> handler) { this.handler = handler; }
-  public void OnConnecting() { handler("connecting", 0); }
-  public void OnConnected() { handler("connected", 0); }
-  public void OnLoginComplete() { handler("login", 0); }
-  public void OnDisconnected(int reason) { handler("disconnected", reason); }
-}
-
-public class BdRdpBox : AxHost {
-  // Microsoft RDP Client Control (MsRdpClient9NotSafeForScripting)
-  public BdRdpBox() : base("8B918B82-7985-4C24-89DF-C33AD2BBFBCD") { }
-  public object Ocx { get { return GetOcx(); } }
-}
-
-/** Sign-in refusals among the disconnect reasons (the rest are dropped connections). */
+/**
+ * Disconnect reasons that mean Windows refused the sign-in: Microsoft's SSL_ERR_* codes, listed for discReason on
+ * https://learn.microsoft.com/windows/win32/termserv/imstscaxevents-ondisconnected (the rest are dropped connections).
+ */
 static class BdSignIn {
-  public const int WrongPassword = 2055, UnknownUser = 2567, AccountDisabled = 2823, AccountRestricted = 3079,
-    AccountLockedOut = 3335, AccountExpired = 3591, PasswordExpired = 3847, MustChangePassword = 4615;
-  public static bool Refused(int reason) {
-    switch (reason) {
-      case WrongPassword: case UnknownUser: case AccountDisabled: case AccountRestricted: case AccountLockedOut: case AccountExpired: case MustChangePassword: case PasswordExpired: return true;
-      default: return false;
-    }
+  sealed class Refusal {
+    public readonly string Text;
+    /** A saved password Windows refused for this is deleted: trying it again could lock the account. */
+    public readonly bool ForgetPassword;
+    public Refusal(string text, bool forgetPassword) { Text = text; ForgetPassword = forgetPassword; }
   }
-  /** A saved password Windows refused is not tried again: repeated attempts can lock the account. */
-  public static bool Forget(int reason) { return reason == WrongPassword || reason == UnknownUser || reason == AccountRestricted || reason == PasswordExpired || reason == MustChangePassword; }
-  public static string Text(int reason) {
-    switch (reason) {
-      case WrongPassword: return "Windows 说密码不对";
-      case UnknownUser: return "Windows 不认识这个账户";
-      case AccountDisabled: return "这个账户被停用了";
-      case AccountRestricted: return "这个账户不能这样登录（没有设密码的账户不能登录远程桌面）";
-      case AccountLockedOut: return "密码错的次数太多，账户被暂时锁定了";
-      case AccountExpired: return "这个账户已过期";
-      case PasswordExpired: return "密码过期了，需要先改密码";
-      case MustChangePassword: return "Windows 要求先改密码";
-      default: return null;
-    }
-  }
+
+  static readonly Dictionary<int, Refusal> Refusals = new Dictionary<int, Refusal> {
+    { 0x807, new Refusal("Windows 说密码不对", true) },                                              // SSL_ERR_LOGON_FAILURE
+    { 0xA07, new Refusal("Windows 不认识这个账户", true) },                                          // SSL_ERR_NO_SUCH_USER
+    { 0xB07, new Refusal("这个账户被停用了", false) },                                               // SSL_ERR_ACCOUNT_DISABLED
+    { 0xC07, new Refusal("这个账户不能这样登录（没有设密码的账户不能登录远程桌面）", true) },          // SSL_ERR_ACCOUNT_RESTRICTION
+    { 0xD07, new Refusal("密码错的次数太多，账户被暂时锁定了", false) },                              // SSL_ERR_ACCOUNT_LOCKED_OUT
+    { 0xE07, new Refusal("这个账户已过期", false) },                                                 // SSL_ERR_ACCOUNT_EXPIRED
+    { 0xF07, new Refusal("密码过期了，需要先改密码", true) },                                        // SSL_ERR_PASSWORD_EXPIRED
+    { 0x1207, new Refusal("Windows 要求先改密码", true) },                                           // SSL_ERR_PASSWORD_MUST_CHANGE
+  };
+
+  /** What Windows refused, in words; null when it was not a refused sign-in. */
+  public static string Text(int reason) { Refusal r; return Refusals.TryGetValue(reason, out r) ? r.Text : null; }
+
+  public static bool Forget(int reason) { Refusal r; return Refusals.TryGetValue(reason, out r) && r.ForgetPassword; }
 }
 
 /** The background desktop's password, in Windows Credential Manager (this user only). */
@@ -756,7 +877,7 @@ static class BdLauncher {
 
 /** The window in the person's session that keeps the child session connected. */
 sealed class BdViewerForm : Form {
-  public readonly BdRdpBox Rdp = new BdRdpBox();
+  public readonly BdRdpHost Rdp = new BdRdpHost(BdRdpLib.ControlClass());
   public bool AllowClose;
   public BdViewerForm() {
     Text = "多游戏助手 · 后台桌面";
@@ -779,8 +900,7 @@ static class BdViewer {
   static NamedPipeClientStream agentPipe;
   static readonly object agentGate = new object();
   static int lastState = -1;
-  static bool sinkHooked;
-  static AxHost.ConnectionPointCookie cookie;
+  static bool eventsHooked;
   static bool usedSavedPassword;
   static bool hideAfterLogin;
 
@@ -887,33 +1007,43 @@ static class BdViewer {
     if (show || prompt) form.Activate();
     if (ocx == null) {
       form.Rdp.CreateControl();
-      ocx = form.Rdp.Ocx;
+      ocx = form.Rdp.Instance;
     }
-    if (!sinkHooked) {
-      try { cookie = new AxHost.ConnectionPointCookie(form.Rdp.Ocx, new BdRdpSink(OnRdp), typeof(IBdRdpEvents)); sinkHooked = true; }
-      catch (Exception ex) { BdLog.Write("rdp events: " + ex.Message); }
+    object control = form.Rdp.Instance;
+    if (!eventsHooked) {
+      try {
+        BdRdpLib.On(control, "OnConnecting", new Action(() => OnRdp("connecting", 0)));
+        BdRdpLib.On(control, "OnConnected", new Action(() => OnRdp("connected", 0)));
+        BdRdpLib.On(control, "OnLoginComplete", new Action(() => OnRdp("login", 0)));
+        BdRdpLib.On(control, "OnDisconnected", new Action<int>(reason => OnRdp("disconnected", reason)));
+        eventsHooked = true;
+      } catch (Exception ex) { BdLog.Write("rdp events: " + ex.Message); }
     }
     ocx.Server = "localhost";
     usedSavedPassword = password != null;
     if (password != null) {
       ocx.UserName = BdCredential.Account();
       ocx.AdvancedSettings2.ClearTextPassword = password;
-      // Saved, also empty (an account without a password): signed in without asking, unless asked to.
-      try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(askAnyway); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
-    } else {
-      try { ((IMsRdpClientNonScriptable5)form.Rdp.Ocx).put_AllowPromptingForCredentials(true); } catch (Exception ex) { BdLog.Write("prompting: " + ex.Message); }
     }
+    // With a saved password (an empty one too: an account without a password) Windows signs in without asking,
+    // unless asked to; with none it asks in the control.
+    Setting("prompting", () => BdRdpLib.AllowPrompting(control, prompt));
     ocx.DesktopWidth = width;
     ocx.DesktopHeight = height;
-    try { ocx.AdvancedSettings2.SmartSizing = true; } catch { }
-    try { ocx.ColorDepth = 32; } catch { }
-    try { ocx.AdvancedSettings7.EnableCredSspSupport = true; } catch (Exception ex) { BdLog.Write("credssp: " + ex.Message); }
-    try { ocx.AdvancedSettings2.RedirectClipboard = false; } catch { }
-    object child = true;
-    ((IMsRdpExtendedSettings)form.Rdp.Ocx).put_Property("ConnectToChildSession", ref child);
+    Setting("smart sizing", () => { ocx.AdvancedSettings2.SmartSizing = true; });
+    Setting("colour depth", () => { ocx.ColorDepth = 32; });
+    Setting("credssp", () => { ocx.AdvancedSettings7.EnableCredSspSupport = true; });
+    Setting("clipboard", () => { ocx.AdvancedSettings2.RedirectClipboard = false; });
+    // IMsRdpExtendedSettings::Property "ConnectToChildSession": this PC's child session instead of a server.
+    BdRdpLib.SetFlag(control, "ConnectToChildSession", true);
     BdLog.Write("connecting to the child session (" + width + "x" + height + ", saved password: " + (password == null ? "no" : password.Length == 0 ? "empty" : "yes") + (askAnyway ? ", Windows asks" : "") + ")");
     ocx.Connect();
     return Status();
+  }
+
+  /** A setting the connection works without: a failure is only logged. */
+  static void Setting(string what, Action apply) {
+    try { apply(); } catch (Exception ex) { BdLog.Write(what + ": " + ex.Message); }
   }
 
   static void OnRdp(string what, int reason) {
@@ -1005,9 +1135,12 @@ static class BdViewer {
       if (pipe == null) throw new Exception("后台桌面里的助手 " + (timeoutMs / 1000) + " 秒内没有响应（用任务计划程序启动了 " + attempts + " 次，都没有开始工作）");
     }
     uint server;
-    if (!BdNative.GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out server)) { pipe.Dispose(); throw new Win32Exception(Marshal.GetLastWin32Error()); }
-    if (BdNative.SessionOf(server) != (int)child || !BdNative.SamePath(BdNative.ProcessPath(server), BdNative.Own())) {
+    string refusal;
+    try { server = BdPeer.Pid(pipe, false); refusal = BdPeer.Refusal(server, s => s == (int)child); }
+    catch { pipe.Dispose(); throw; }
+    if (refusal != null) {
       pipe.Dispose();
+      BdLog.Write("refused the agent pipe: " + refusal);
       throw new Exception("后台桌面里应答的不是本程序的助手，已拒绝连接");
     }
     var io = new BdIO(pipe, pipe);
