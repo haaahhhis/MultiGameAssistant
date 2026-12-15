@@ -260,7 +260,7 @@ const ROLE_CLOSING = [
  * doing — screens, emulators, running and installing scripts, games — is the
  * role agents'. dsh's own tools stay, as with every agent (but roles.ts NOBODY).
  */
-const MAIN_AGENT: RoleSpec = {
+export const MAIN_AGENT: RoleSpec = {
   id: 'main',
   name: MAIN_AGENT_NAME,
   description: '',
@@ -276,6 +276,9 @@ const MAIN_AGENT: RoleSpec = {
     // Timed tasks: at a time, an agent does one thing. dsh's reminders (schedule_create…) stay besides.
     'schedule_task_*',
     'monitor_incidents', 'monitor_stall_check', 'emulator_status', 'window_list',
+    // Looking, for its sub-agents ("截个图看看", the background desktop too): its own conversation hands
+    // screenshots out (roles.ts HANDS_ON); clicking and typing stay 干预's, 脚本's and 游戏's.
+    'screen_capture', 'background_desktop_status',
     // The user's chat and the runs' logs to a folder, in one call (history-export.ts).
     'history_export',
     // The built-in browser, for its sub-agents (its own conversation hands it out: roles.ts HANDS_ON).

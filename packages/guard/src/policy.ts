@@ -190,7 +190,7 @@ export function denialReason(verdict: Verdict, scriptName: string): string {
   if (verdict.scriptId === APP_DATA) {
     return [
       `已拦截：这是 MultiGameAssistant 的数据和设置，不能直接改文件（${verdict.target}）。`,
-      '用对应的工具：脚本包用 pack_propose，技能用 skill_save，日常周常用 game_routine，脚本设置用 script_config_set，启动方式用 script_launch_set，后台桌面里开程序用 background_program_start；权限、模型这些设置请用户在软件里改。不要运行这里的程序（例如后台桌面的助手）。',
+      '用对应的工具：脚本包用 pack_propose，技能用 skill_save，日常周常用 game_routine，脚本设置用 script_config_set，启动方式用 script_launch_set，后台桌面里开程序用 background_program_start；权限、模型这些设置请用户在软件里改。不要运行这里的程序（例如后台桌面的助手）：后台桌面的画面用 screen_capture（target=background 或 background_window）截，状态和里面的窗口用 background_desktop_status；没有这些工具就在回复里写明需要它们。',
       always,
     ].join('')
   }

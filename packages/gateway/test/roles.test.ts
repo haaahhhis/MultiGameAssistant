@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { MAIN_AGENT } from '../src/index.ts'
 import { hiddenTools, keeps, LIGHT, REPORT_SHAPE, SessionRoles, subAgentSpec, teamPrompt } from '../src/roles.ts'
 
 const INTERVENE = { id: 'intervene', name: '干预', description: '脚本出错、卡住时处理', order: 10, titles: ['干预'] }
@@ -22,6 +23,16 @@ test('MGA leads and children use settlement delivery while other coordination to
   const prompt = teamPrompt(GAMES, { id: 'main', name: '助手', description: '' }, [])
   assert.doesNotMatch(prompt, /wait_agent/)
   assert.match(prompt, /结束当前轮次/)
+})
+
+test("助手's sub-agents can look at the screen and the background desktop, not operate them; its own conversation hands screenshots out", () => {
+  const app = new Set(['screen_capture', 'screen_tap', 'screen_type', 'window_list', 'window_focus', 'background_desktop_status', 'background_program_start'])
+  const child = hiddenTools(subAgentSpec(MAIN_AGENT), app, [...app])
+  for (const tool of ['screen_capture', 'background_desktop_status', 'window_list']) assert.ok(!child.includes(tool), `its sub-agent has ${tool}`)
+  for (const tool of ['screen_tap', 'screen_type', 'window_focus', 'background_program_start']) assert.ok(child.includes(tool), `${tool} stays the other agents'`)
+  const home = hiddenTools(MAIN_AGENT, app, [...app], true)
+  assert.ok(home.includes('screen_capture'), 'a sub-agent takes the screenshot')
+  assert.ok(!home.includes('background_desktop_status'), 'looking up the state stays')
 })
 
 test("the concrete work is not in an agent's one conversation; its sub-agents have it", () => {

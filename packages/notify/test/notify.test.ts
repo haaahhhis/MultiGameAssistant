@@ -389,6 +389,7 @@ test('chat_send_image: a file or the desktop goes as a picture to every ready ch
   notify.registerChannel(fakeChannel().channel)
   const tool = sendImageTool(notify)
   const run = (args: unknown) => tool.execute(args as never, {} as never) as Promise<{ result: string }>
+  assert.match(tool.description, /用户自己的桌面.*不是后台桌面.*screen_capture（target=background/, 'whose desktop it captures, and how to show the background desktop')
   const dir = mkdtempSync(join(tmpdir(), 'adg-pic-'))
   const file = join(dir, 'shot.png')
   writeFileSync(file, Buffer.alloc(2048, 1))

@@ -17,6 +17,15 @@ import { coveredShare } from './hidden.ts'
 import type { Interventions } from './interventions.ts'
 import { monitorOf, type Desk, type Frame, type Screens, type TargetKind } from './screens.ts'
 
+/**
+ * Why screen_capture refuses a model that cannot take images. An agent that went on another way (a
+ * PowerShell screen grab) got the person's own screen, not the background desktop in its other Windows
+ * session, and reported that as done: so it says not to, and what to say instead.
+ */
+export function cannotSee(model: string): string {
+  return `当前模型 ${model} 不能看图片，截不了图。不要换别的办法截图（PowerShell、截屏程序、读屏幕像素都不行）：那样截到的是用户自己的屏幕，不是要看的画面（后台桌面在另一个 Windows 会话里，别处截不到），也看不出画面上有什么。在回复里说明：要看画面，得换一个能看图的模型（例如 Claude、GPT-4o、Gemini）；日志、窗口列表（window_list）、状态能确认的事照常做。`
+}
+
 export interface ScreenToolDeps {
   readonly screens: Screens
   readonly interventions: Interventions
@@ -24,6 +33,7 @@ export interface ScreenToolDeps {
   /** Store a PNG for the model. @returns the attachment reference to put in an image block. */
   readonly saveImage: (png: Buffer) => Promise<Record<string, unknown>>
   /** @throws Error when the session's model cannot take images. */
+  /** @throws Error (cannotSee's words) when the agent's model cannot take images. */
   readonly checkVision: (exec: ToolRunContext) => Promise<void>
   /** Ask the user once for this session. @returns whether they allowed it. */
   readonly approve: (exec: ToolRunContext, reason: string) => Promise<boolean>

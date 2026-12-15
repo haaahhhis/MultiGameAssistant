@@ -81,6 +81,7 @@ test('the refusals say what to do instead, and that full access does not lift th
   const reason = (scriptId: string) => denialReason({ blocked: true, scriptId, target: 'x' }, '')
   assert.match(reason(APP_FILES), /程序文件.*告诉用户.*完全访问也一样/)
   assert.match(reason(APP_DATA), /pack_propose.*game_routine.*完全访问也一样/)
+  assert.match(reason(APP_DATA), /后台桌面的助手.*screen_capture（target=background.*background_desktop_status/, 'not the background desktop\'s helper: its screenshot tool')
   assert.match(reason(APP_SETTINGS), /dsh 配置.*完全访问也一样/)
 })
 

@@ -24,12 +24,12 @@ import { INTERVENE_CAPABILITY, type Incident, type RequestParams } from '@adg/pr
 import { z } from 'zod'
 import { INTERVENE_ROLE, Interventions, type Outcome } from './interventions.ts'
 import { Screens, type Desk } from './screens.ts'
-import { screenTools } from './tools.ts'
+import { cannotSee, screenTools } from './tools.ts'
 import { WinHelper, WinOps } from './winhelper.ts'
 
 export { Interventions, type Active, type InterventionDeps, type Outcome } from './interventions.ts'
 export { deskOf, Screens, toDevice, type AdbPort, type Desk, type Frame, type Shot, type TargetKind } from './screens.ts'
-export { screenTools, type ScreenToolDeps } from './tools.ts'
+export { cannotSee, screenTools, type ScreenToolDeps } from './tools.ts'
 export { compileCSharp, cscPath, sourceHash, WIN_CSHARP, WinHelper, WinOps, type WinMonitor, type WinWindow } from './winhelper.ts'
 export { coveredShare, ownedBy, runWindows, toRaise, unseen, type RunOwner, type RunWindow } from './hidden.ts'
 export { decodePng, encodePng, fitPng, pngSize, shrink, type Raster } from './png.ts'
@@ -171,7 +171,10 @@ export class AdgIntervene extends Service {
           const provider = routed?.provider ?? exec.agent?.options.provider
           const model = routed?.model ?? exec.agent?.options.model
           if (provider === undefined || model === undefined) return
-          if (!(await sees(provider, model, exec.signal))) throw new Error(`当前模型 ${model} 不能看图片：在输入框旁边换一个能看图的模型（例如 Claude、GPT-4o、Gemini）再试`)
+          if (await sees(provider, model, exec.signal)) return
+          // A refusal like the guard's: the same call is not run again this turn, and it counts towards its limit.
+          const text = cannotSee(model)
+          throw new Error(`${text}${gateway.adgGateway.refused(exec, 'blocked', text)}`)
         },
         approve: async (exec, reason) => {
           const approval = ctx.get('approval')

@@ -24,12 +24,12 @@ const Args = z.object({
 export function sendImageTool(notify: Notify): ToolDefinition {
   return {
     name: 'chat_send_image',
-    description: '把一张图片发给远程连接的人（QQ、飞书），和通知一样发给每个允许的人。path：本机的 PNG / JPG 文件（绝对路径，不超过 10 MB）；desktop: true：当场截整个桌面（所有显示器）发出去，不用自己截图存文件。caption：随图片说的一句话（可选）。屏幕上有私聊、密码、账单、密钥之类时先问主人再发。返回发到了哪里。',
+    description: '把一张图片发给远程连接的人（QQ、飞书），和通知一样发给每个允许的人。path：本机的 PNG / JPG 文件（绝对路径，不超过 10 MB）；desktop: true：当场截用户自己的桌面（这台电脑上他正在用的、所有显示器）发出去，不用自己截图存文件——不是后台桌面：后台桌面（Windows 子会话）的画面用 screen_capture（target=background，send_to_user 设为 true），自己没有这个工具就交给子 agent 截。caption：随图片说的一句话（可选）。屏幕上有私聊、密码、账单、密钥之类时先问主人再发。返回发到了哪里。',
     parameters: {
       type: 'object',
       properties: {
         path: { type: 'string', description: '图片文件的绝对路径（.png / .jpg）。' },
-        desktop: { type: 'boolean', description: 'true：截整个桌面发出去（不填 path）。' },
+        desktop: { type: 'boolean', description: 'true：截用户自己的整个桌面发出去（不填 path）；不是后台桌面。' },
         caption: { type: 'string', description: '随图片发的一句话。' },
       },
       additionalProperties: false,

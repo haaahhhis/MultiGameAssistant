@@ -97,6 +97,12 @@ export function toDevice(frame: Frame, x: number, y: number): { x: number; y: nu
   return { x: Math.round(frame.originX + x / frame.scale), y: Math.round(frame.originY + y / frame.scale) }
 }
 
+/** How a capture says there is no desktop to take (winhelper.ts explain). */
+export const NO_DESKTOP = '没有可截图的桌面'
+/** A background desktop capture waits up to SETTLE_TRIES × SETTLE_MS for its desktop to be drawn. */
+const SETTLE_TRIES = 6
+const SETTLE_MS = 2000
+
 /** What the screens need from the emulator plugin. */
 export interface AdbPort {
   screencap?(address: string, signal: AbortSignal): Promise<Buffer>
@@ -114,12 +120,17 @@ export class Screens {
   readonly #main: WinOps
   readonly #back: () => WinOps | undefined
   readonly #maxEdge: () => number
+  readonly #settle: (ms: number, signal?: AbortSignal) => Promise<void>
 
-  constructor(options: { adb: () => AdbPort | undefined; win: WinOps; back?: () => WinOps | undefined; maxEdge: () => number }) {
+  constructor(options: { adb: () => AdbPort | undefined; win: WinOps; back?: () => WinOps | undefined; maxEdge: () => number; settle?: (ms: number, signal?: AbortSignal) => Promise<void> }) {
     this.#adb = options.adb
     this.#main = options.win
     this.#back = options.back ?? (() => undefined)
     this.#maxEdge = options.maxEdge
+    this.#settle = options.settle ?? ((ms, signal) => new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, ms)
+      signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
+    }))
   }
 
   /** The helper for a desk. @throws Error when the background desktop is not running. */
@@ -128,6 +139,22 @@ export class Screens {
     const back = this.#back()
     if (back === undefined) throw new Error('后台桌面没有在运行（它在有脚本要在后台桌面运行时登录，也可以在「设置 → 后台桌面」启动）')
     return back
+  }
+
+  /**
+   * The background desktop's picture, waiting while it is not drawn yet: for some seconds after it signs in
+   * Windows is still setting up its desktop, and a capture then has no desktop to take ("handle is invalid").
+   */
+  async #settled<T>(take: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await take()
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith(NO_DESKTOP)) throw error
+        if (attempt === SETTLE_TRIES) throw new Error(`后台桌面还没有画面：刚登录时 Windows 要准备一会儿桌面，等了 ${(SETTLE_TRIES - 1) * SETTLE_MS / 1000} 秒还是没有；过一会儿再截，或看「设置 → 后台桌面」的状态和自检`)
+        await this.#settle(SETTLE_MS, signal)
+      }
+    }
   }
 
   /** Whether the background desktop is running now. */
@@ -152,7 +179,7 @@ export class Screens {
         hwnd = found.hwnd
         label = `后台桌面的窗口「${found.title}」`
       }
-      const raw = await win.capture(hwnd)
+      const raw = await this.#settled(() => win.capture(hwnd), options.signal)
       const fitted = fitPng(raw.png, this.#maxEdge())
       return { png: fitted.png, frame: { target, label, lockKey: 'backdesk', originX: raw.x, originY: raw.y, scale: fitted.scale, width: fitted.width, height: fitted.height, ...(hwnd === 0 ? {} : { hwnd, deviceWidth: raw.width, deviceHeight: raw.height }) } }
     }

@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { test } from 'node:test'
 import { encodePng } from '../src/png.ts'
 import { Screens } from '../src/screens.ts'
+import { cannotSee, screenTools } from '../src/tools.ts'
 import { WinOps } from '../src/winhelper.ts'
 
 /** A desk that records what it was asked and has one window. */
@@ -116,5 +117,54 @@ test('the agent opens and ends programs in the background desktop (signing in fi
   } finally {
     main.dispose()
     back.dispose()
+  }
+})
+
+test('a model that cannot take images is refused before anything is captured, and told not to grab the screen another way', async () => {
+  const text = cannotSee('deepseek-v4.1-flash')
+  assert.match(text, /deepseek-v4\.1-flash 不能看图片/)
+  assert.match(text, /不要换别的办法截图（PowerShell/)
+  assert.match(text, /用户自己的屏幕/, 'says what such a picture would be')
+  assert.match(text, /换一个能看图的模型/)
+  let captured = 0
+  const screens = { capture: async () => { captured++; throw new Error('not here') } }
+  const tools = screenTools({
+    screens: screens as never, interventions: {} as never, locks: { held: () => new Map(), acquire: () => () => {} },
+    saveImage: async () => ({}), checkVision: async () => { throw new Error(cannotSee('deepseek-v4.1-flash')) }, approve: async () => true, sendToSession: async () => false,
+  })
+  const capture = tools.find(t => t.name === 'screen_capture')!
+  await assert.rejects(capture.execute({ target: 'background' } as never, { signal: AbortSignal.timeout(5000) } as never) as Promise<unknown>, /不要换别的办法截图/)
+  assert.equal(captured, 0, 'nothing was captured')
+})
+
+test('right after it signs in, a background desktop capture waits for its desktop to be drawn; then says what is wrong', async () => {
+  /** A background desktop whose first captures find no desktop yet ("The handle is invalid"). */
+  class Starting extends FakeDesk {
+    failures: number
+    constructor(failures: number) { super({ hwnd: 2, title: 'x', pid: 20 }); this.failures = failures }
+    override async call<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
+      if (op === 'capture' && this.failures > 0) { this.failures--; throw new Error('The handle is invalid') }
+      return super.call<T>(op, args)
+    }
+  }
+  const main = new FakeDesk({ hwnd: 1, title: '记事本', pid: 10 })
+  const waits: number[] = []
+  const settle = async (ms: number) => { waits.push(ms) }
+  const soon = new Starting(2)
+  const late = new Starting(99)
+  try {
+    const shot = await new Screens({ adb: () => undefined, win: main, back: () => soon, maxEdge: () => 1280, settle }).capture('background', { signal: AbortSignal.timeout(5000) })
+    assert.equal(shot.frame.target, 'background')
+    assert.deepEqual(waits, [2000, 2000], 'waited twice, then had it')
+    waits.length = 0
+    await assert.rejects(new Screens({ adb: () => undefined, win: main, back: () => late, maxEdge: () => 1280, settle }).capture('background', { signal: AbortSignal.timeout(5000) }), /后台桌面还没有画面：刚登录时.*等了 10 秒/)
+    assert.equal(waits.length, 5, 'gave up after 10 seconds')
+    // The person's own desktop is not waited for: no desktop there is said at once.
+    const locked = new Starting(1)
+    await assert.rejects(new Screens({ adb: () => undefined, win: locked, maxEdge: () => 1280, settle }).capture('desktop', { signal: AbortSignal.timeout(5000) }), /没有可截图的桌面/)
+    assert.equal(waits.length, 5)
+    locked.dispose()
+  } finally {
+    main.dispose(); soon.dispose(); late.dispose()
   }
 })
