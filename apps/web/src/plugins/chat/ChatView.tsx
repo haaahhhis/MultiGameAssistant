@@ -483,7 +483,7 @@ function FallbackCard({ item }: { item: Extract<ChatItem, { kind: 'fallback' }> 
         <pre>{error.trim() === '' ? code : `${error}
 （${code}）`}</pre>
       </details>
-      <div className="fallback-foot muted small">这个对话接下来用 {to.modelName}，可以在输入框旁的模型选择里换回来；备用顺序在 设置 → 模型 里改。</div>
+      <div className="fallback-foot muted small">这一轮接下来用 {to.modelName}，下一句起回到 设置 → 模型 里选的模型；备用顺序也在那里改。</div>
     </div>
   )
 }

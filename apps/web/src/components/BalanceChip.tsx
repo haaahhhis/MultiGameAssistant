@@ -8,9 +8,13 @@
  */
 import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
-import type { ProviderBalance } from '@adg/protocol'
+import type { ModelCatalog, ModelSelection, ProviderBalance, SessionModel } from '@adg/protocol'
 import { useModelCatalog, useStore } from '../hooks.ts'
-import { sessionSelection } from './ModelPicker.tsx'
+
+/** The model a session's next request uses: its own choice, else what it last used, else the default. */
+export function sessionSelection(catalog: ModelCatalog | null, known: SessionModel | undefined): ModelSelection | null {
+  return known?.next ?? known?.lastUsed ?? catalog?.default ?? null
+}
 
 const REFRESH_WHILE_RUNNING_MS = 60_000
 const SYMBOL: Readonly<Record<string, string>> = { CNY: '¥', USD: '$' }
@@ -41,6 +45,11 @@ export function BalanceChip({ client, sessionId, running }: { client: AdgClient;
   const status = useStore(client.connection.status)
   const capabilities = useStore(client.capabilities)
   const [reading, setReading] = useState<Reading | null>(null)
+
+  useEffect(() => {
+    if (status.state !== 'open') return
+    client.sessionModel(sessionId).catch(() => { /* a new session may not have a projection yet */ })
+  }, [client, sessionId, status.state])
 
   useEffect(() => {
     if (provider === null || status.state !== 'open' || !capabilities.has('providers')) return

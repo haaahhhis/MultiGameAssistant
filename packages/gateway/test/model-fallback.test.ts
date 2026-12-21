@@ -171,3 +171,36 @@ test('an agent stopped for good before it goes on: nothing is sent', async () =>
   await tick()
   assert.equal(agent.queued.length, 0)
 })
+
+test('a fallback model lasts for its turn: then the agent goes back to the model set for it, which the next turn tries first', async () => {
+  const agent = fakeAgent(A)
+  let preferred: ModelSelection | undefined
+  const fb = fallback({ agents: [B, C] }, { preferred: () => preferred })
+  const end = (kind: string) => fb.logged(agent.session.id, { type: 'turn/end', data: { reason: { kind } } })
+  fb.requested(agent.session.id)
+  assert.ok(fb.failed(agent as FallbackAgent, llmError('QUOTA', 'no money', 402)))
+  // The failed turn's end, before or after the agent goes idle, keeps the fallback for the turn that follows.
+  end('failed')
+  agent.status = 'idle'
+  fb.idle(agent as FallbackAgent)
+  await tick()
+  assert.deepEqual(agent.selected, [B])
+  // The fallback's turn ends: back to the model it had (nothing set in 设置 → 模型 for it).
+  end('completed')
+  assert.deepEqual(agent.selected, [B, A])
+  end('completed')
+  assert.deepEqual(agent.selected, [B, A], 'only once')
+
+  // Twice in a row (B fails too): the model set now in 设置 → 模型 comes back after the last fallback's turn.
+  preferred = { ...C }
+  fb.requested(agent.session.id)
+  fb.failed(agent as FallbackAgent, llmError('QUOTA', 'no money', 402))
+  end('failed')
+  fb.requested(agent.session.id)
+  fb.failed(agent as FallbackAgent, llmError('AUTH', 'bad key'))
+  end('failed')
+  assert.deepEqual(agent.selected.slice(2), [B, C])
+  end('cancelled')
+  assert.deepEqual(agent.selected.at(-1), C)
+  assert.equal(agent.selected.length, 4, 'already on the model set for it: not chosen again')
+})

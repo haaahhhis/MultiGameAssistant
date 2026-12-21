@@ -32,7 +32,7 @@ export function ApiKeysPage({ client }: { client: AdgClient }) {
     <div className="settings-page">
       <h2>模型</h2>
       <p className="muted">
-        agent 用哪个模型、接哪些模型服务都在这里。改了立即生效：agent 的对话从下一句起换过去，子 agent 在新开时用上。只想换一个对话的模型，在它输入框旁边换就行，不会改这里的设置。
+        agent 用哪个模型、思考强度多少、接哪些模型服务都只看这里。改了立即生效：agent 的对话从下一句起换过去，子 agent 在新开时用上。
       </p>
       <AgentModelsCard client={client} />
       {capabilities.has('agent-models') && <FallbackModelsCard client={client} />}

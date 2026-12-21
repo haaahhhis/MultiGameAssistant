@@ -299,7 +299,7 @@ function ModelsSection({ client, models, onChange, probe, probeBlocked, disabled
       <div className="card-head">
         <div>
           <h3>模型</h3>
-          <div className="muted small">已选 {models.length} 个。只有选中的模型会出现在模型选择器里。能看图的模型点亮「图片」，否则 dsh 会拒绝发送图片；支持调思考强度的模型（如 GPT-5、o 系列、Claude、DeepSeek R 系列）点亮「思考」，对话里就能选强度；支持 1M 上下文的模型（如 gpt-4.1、Gemini）点亮「1M」，对话按 1M 计算、快满才压缩，模型本身不支持时别点亮，否则对话会超长出错。</div>
+          <div className="muted small">已选 {models.length} 个。只有选中的模型能在「设置 → 模型」里选。能看图的模型点亮「图片」，否则 dsh 会拒绝发送图片；支持调思考强度的模型（如 GPT-5、o 系列、Claude、DeepSeek R 系列）点亮「思考」，「设置 → 模型」里就能选强度；支持 1M 上下文的模型（如 gpt-4.1、Gemini）点亮「1M」，对话按 1M 计算、快满才压缩，模型本身不支持时别点亮，否则对话会超长出错。</div>
         </div>
         <button type="button" onClick={() => void pull()} disabled={disabled || busy || probeBlocked !== null} title={probeBlocked ?? undefined}>
           {busy ? '拉取中…' : candidates === null ? '拉取模型列表' : '重新拉取'}

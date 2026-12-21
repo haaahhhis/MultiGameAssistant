@@ -296,6 +296,11 @@ function sameRoute(a: { provider: string; model: string; reasoningEffort?: unkno
   return a.provider === b.provider && a.model === b.model && (a.reasoningEffort ?? undefined) === (b.reasoningEffort ?? undefined)
 }
 
+/** Whether `current` is what `wanted` asks for: the same model, and its thinking level when `wanted` names one. */
+function sameChoice(current: { provider: string; model: string; reasoningEffort?: unknown }, wanted: ModelSelection): boolean {
+  return current.provider === wanted.provider && current.model === wanted.model && (wanted.reasoningEffort === undefined || current.reasoningEffort === wanted.reasoningEffort)
+}
+
 /** 助手 as the others know it. */
 const MAIN_AGENT_MEMBER = { id: MAIN_AGENT.id, name: MAIN_AGENT.name, description: '和用户对话，分发任务，做决定' }
 
@@ -372,6 +377,8 @@ export class AdgGateway extends Service {
   private catalogReading = false
   /** Choosing a session's model runs one at a time: each puts the default back as it found it (selectSessionModel). */
   private modelChoices: Promise<unknown> = Promise.resolve()
+  /** Sessions given a model of their own through `session/selectModel` (automation, tests): 设置 → 模型 does not take them back. */
+  private readonly ownModel = new Set<string>()
   /** Each agent's one conversation, and the work they hand each other (homes.ts). */
   readonly homes: AgentHomes
   readonly handOffs: HandOffs
@@ -470,7 +477,10 @@ export class AdgGateway extends Service {
         await this.tagSession(sessionId, role, '你')
         await this.applyAgentModel(sessionId, role)
       },
-      selectModel: (sessionId, selection) => this.selectSessionModel(sessionId, selection),
+      selectModel: (sessionId, selection) => {
+        this.ownModel.add(sessionId)
+        return this.selectSessionModel(sessionId, selection)
+      },
       lastReplies: new LastReplies(ctx.sessionController),
       takenOf: sessionId => this.taken.items(sessionId),
       approvals: this.approvals,
@@ -599,6 +609,7 @@ export class AdgGateway extends Service {
     ctx.on('agent/created' as never, (async (payload: { agent: LiveAgent }) => {
       this.agents.set(payload.agent.session.id, payload.agent)
       this.narrow(payload.agent)
+      this.alignModel(payload.agent)
       await this.routeSubAgent(payload.agent)
     }) as never)
     // The refusal brake (refusals.ts): a call refused this turn is not run again, and too many refusals stop the turn's calls.
@@ -1040,6 +1051,7 @@ export class AdgGateway extends Service {
       route: selection => this.routeNames(selection),
       lost: sessionId => this.taken.lost(sessionId),
       isOwn: sessionId => this.isOwn(sessionId),
+      preferred: agent => this.configuredModel(agent.session.id, agent.session.header?.origin === 'subagent'),
       log,
     })
     this.agentPart('adg-gateway model fallback', scope => {
@@ -1866,6 +1878,38 @@ Content-Length: 0
   /** The model an agent's own conversations use now: its own, else the default. */
   private effectiveModel(agentId: string): ModelSelection | undefined {
     return this.agentModel(agentId) ?? this.ctx.get('agentDefaultModel')?.currentSelection() as ModelSelection | undefined
+  }
+
+  /**
+   * The model 设置 → 模型 gives a session now: its agent's (or the default) for an agent's own conversation,
+   * the sub-agent model for a sub-agent. undefined: none of its own (a sub-agent working with its agent's
+   * model, a session given a model through `session/selectModel`).
+   */
+  private configuredModel(sessionId: string, sub: boolean): ModelSelection | undefined {
+    if (this.ownModel.has(sessionId)) return undefined
+    if (sub) {
+      const spec = this.specOf(sessionId)
+      return spec?.subAgentOf === undefined ? undefined : this.subAgentModel(memoryOwnerOf(spec))
+    }
+    return this.effectiveModel(this.homes.agentOf(sessionId) ?? this.roles.of(sessionId, undefined) ?? MAIN_AGENT.id)
+  }
+
+  /**
+   * 设置 → 模型 alone decides an agent's model: an agent's own conversation whose model is not the one set
+   * there (picked in the conversation before, a fallback left over) goes back to it as its agent loads,
+   * before its first step. Sub-agents are routed apart (routeSubAgent). Never throws.
+   */
+  private alignModel(agent: LiveAgent): void {
+    if (agent.model === undefined || agent.session.header?.origin === 'subagent' || !this.isOwn(agent.session.id)) return
+    const wanted = this.configuredModel(agent.session.id, false)
+    const current = agent.model.current()
+    if (wanted === undefined || (current !== undefined && sameChoice(current, wanted))) return
+    try {
+      agent.model.select({ provider: wanted.provider, model: wanted.model, ...(wanted.reasoningEffort === undefined ? {} : { reasoningEffort: wanted.reasoningEffort }) })
+      this.log.info(`${agent.session.id}: back on the model set in 设置 → 模型 (${wanted.provider}/${wanted.model})`)
+    } catch (error) {
+      this.log.warn(`${agent.session.id}: could not put it on ${wanted.provider}/${wanted.model}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /** Give a new session of an agent's its model, when that is not the default (which it has already). */

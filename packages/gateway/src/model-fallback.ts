@@ -16,6 +16,10 @@
  *
  * The models a session has tried since its last completed turn are not tried
  * again, so a list where every model fails ends with the last error.
+ *
+ * A fallback model is for the turn that needed it: once that turn ends, the
+ * session goes back to the model 设置 → 模型 gives it (else the one it had
+ * before), so the next message tries it again first.
  */
 import { randomUUID } from 'node:crypto'
 import { MODEL_FALLBACK_SOURCE, type FallbackRoute, type ModelFallbackNotice, type ModelSelection } from '@adg/protocol'
@@ -79,7 +83,7 @@ export function fallbackText(notice: ModelFallbackNotice): string {
   const name = (r: FallbackRoute) => `「${r.providerName}」的 ${r.modelName}`
   return [
     `（软件通知：刚才用的${name(notice.from)}出错了，原因：${notice.reason}（${notice.error.trim() || notice.code}）。`,
-    `已经自动换成备用模型${name(notice.to)}，这个对话接下来都用它。用户能看到这次切换的卡片。`,
+    `已经自动换成备用模型${name(notice.to)}，这一轮接下来用它；这一轮结束后，下一句回到「设置 → 模型」里选的模型。用户能看到这次切换的卡片。`,
     '接着做刚才没做完的事，已经做完的步骤不要重做；需要的话可以在回复里提一句换了模型。）',
   ].join('')
 }
@@ -124,6 +128,8 @@ export interface FallbackDeps {
   lost?(sessionId: string): readonly unknown[]
   /** Whether the session is the app's (a dsh shared with other work). */
   isOwn?(sessionId: string): boolean
+  /** The model 设置 → 模型 gives this agent now, to go back to after the fallback's turn; undefined: the one it had before. */
+  preferred?(agent: FallbackAgent): ModelSelection | undefined
   log?: { info(message: string): void; warn(message: string): void }
 }
 
@@ -139,6 +145,8 @@ export class ModelFallback {
   readonly #tried = new Map<string, Set<string>>()
   /** The switch decided as the turn failed, to be announced as the agent goes idle. */
   readonly #pending = new WeakMap<object, ModelFallbackNotice>()
+  /** Sessions on a fallback model: the agent, the model it had before, and how many turn ends are still the failed turns' own. */
+  readonly #switched = new Map<string, { agent: FallbackAgent; from: ModelSelection; failedEnds: number }>()
 
   constructor(deps: FallbackDeps) {
     this.#deps = deps
@@ -155,6 +163,25 @@ export class ModelFallback {
     else if (event.type === 'turn/end') {
       const reason = (event.data as { reason?: { kind?: unknown } } | undefined)?.reason
       if (reason?.kind === 'completed') this.#tried.delete(sessionId)
+      const switched = this.#switched.get(sessionId)
+      if (switched === undefined) return
+      // The end of a turn that failed over is not the fallback's turn: that one opens after it.
+      if (switched.failedEnds > 0) { switched.failedEnds--; return }
+      this.#switched.delete(sessionId)
+      this.#goBack(switched.agent, switched.from)
+    }
+  }
+
+  /** After the fallback's turn: back to the model set for the agent, so the next turn tries it first. */
+  #goBack(agent: FallbackAgent, from: ModelSelection): void {
+    const back = this.#deps.preferred?.(agent) ?? from
+    const current = agent.model?.current()
+    if (agent.model === undefined || (current !== undefined && keyOf(current) === keyOf(back) && (back.reasoningEffort === undefined || current.reasoningEffort === back.reasoningEffort))) return
+    try {
+      agent.model.select({ provider: back.provider, model: back.model, ...(back.reasoningEffort === undefined ? {} : { reasoningEffort: back.reasoningEffort }) })
+      this.#deps.log?.info(`${agent.session.id}: the fallback's turn is over, back on ${back.provider}/${back.model}`)
+    } catch (error) {
+      this.#deps.log?.warn(`${agent.session.id}: could not go back to ${back.provider}/${back.model}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -197,6 +224,9 @@ export class ModelFallback {
       return undefined
     }
     this.#pending.set(agent, notice)
+    const switched = this.#switched.get(sessionId)
+    if (switched === undefined) this.#switched.set(sessionId, { agent, from: { provider: current.provider, model: current.model, ...(current.reasoningEffort === undefined ? {} : { reasoningEffort: current.reasoningEffort }) }, failedEnds: 1 })
+    else switched.failedEnds++
     this.#deps.log?.info(`${sessionId}: ${current.provider}/${current.model} failed (${failure.code}), going on with ${next.provider}/${next.model}`)
     return notice
   }
@@ -236,5 +266,6 @@ export class ModelFallback {
   forget(sessionId: string): void {
     this.#requesting.delete(sessionId)
     this.#tried.delete(sessionId)
+    this.#switched.delete(sessionId)
   }
 }

@@ -93,7 +93,7 @@ export function ProvidersSection({ client }: { client: AdgClient }) {
         <button className="primary" onClick={() => setPicking(true)} disabled={list === null}>＋ 添加模型服务</button>
       </div>
       <p className="muted">
-        每个服务填一次 Key，它的模型就会出现在输入框旁的模型选择器里。Claude、ChatGPT、Gemini、国内各家和本机的 Ollama 都可以接；需要看截图的功能请选能看图的模型。Key 保存在本机 dsh 的凭据文件里，界面不会再显示。
+        每个服务填一次 Key，它的模型就能在「设置 → 模型」里选。Claude、ChatGPT、Gemini、国内各家和本机的 Ollama 都可以接；需要看截图的功能请选能看图的模型。Key 保存在本机 dsh 的凭据文件里，界面不会再显示。
       </p>
       {BUILTIN.map(b => <BuiltinCard key={b.id} client={client} provider={b} catalog={catalog} />)}
       {catalog?.groups.filter(g => !custom.has(g.id) && !BUILTIN.some(b => b.id === g.id)).map(g => (

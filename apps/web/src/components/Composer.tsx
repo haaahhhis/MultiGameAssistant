@@ -4,7 +4,6 @@ import type { SessionHandle, AdgClient } from '@adg/client-core'
 import { readDraft, readDraftImages, saveDraft, saveDraftImages } from '../drafts.ts'
 import { usePermissionMode, useStore } from '../hooks.ts'
 import { QuotePreview, readQuote, ReplyDraft, withQuote } from './MessageReply.tsx'
-import { ModelPicker } from './ModelPicker.tsx'
 import { confirm } from './Dialog.tsx'
 import { Icon, StopGlyph } from './Icons.tsx'
 import { useSlash } from './SlashMenu.tsx'
@@ -21,7 +20,6 @@ export function Composer({ client, session, running, disabled, initialPrompt, on
   /** Something to set up before the agent can answer (no model yet): on the input box, like the notes. */
   reminder?: ReactNode
 }) {
-  const capabilities = useStore(client.capabilities)
   const { queue: waiting, context } = useStore(session.state)
   // A message the agent already took is in the chat (ChatView), not waiting here.
   const queue = waiting.filter(item => item.placement !== 'taken')
@@ -192,7 +190,6 @@ export function Composer({ client, session, running, disabled, initialPrompt, on
           disabled={disabled}
         />
         <div className="composer-actions">
-          {capabilities.has('models') && <ModelPicker client={client} sessionId={session.id} disabled={disabled} />}
           <button type="button" className="attach-button" title="添加图片（也可以直接粘贴或拖进来）" aria-label="添加图片" disabled={disabled || images.length >= MAX_IMAGES} onClick={() => picker.current?.click()}><Icon name="image" /></button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={e => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
           {permission === 'full' && (
