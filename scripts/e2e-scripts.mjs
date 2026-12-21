@@ -102,7 +102,7 @@ try {
     await github2.close()
   }
 
-  // The agent installs a repository no built-in pack describes: approval first (asked when 「安装、更新、删除脚本」 is set to 先问我).
+  // The agent installs a repository no built-in pack describes: approval first (「安装、更新、删除脚本」 set to 先问我 here, in case it was allowed).
   installBefore = (await call('permissions/get', {})).areas?.['scripts-install'] ?? 'default'
   await call('permissions/area/set', { area: 'scripts-install', policy: 'ask' })
   const github3 = await startFakeGitHub({ repos: { [STRANGER]: [{ tag: 'v0.3.0', assets: [{ name: 'stranger-tool-windows-amd64.zip', content: makeZip({ 'stranger.exe': 'MZ' }) }] }] } })

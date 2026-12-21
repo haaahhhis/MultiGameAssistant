@@ -6,20 +6,28 @@ import { test } from 'node:test'
 import { areaOf } from '@adg/protocol'
 import { Permissions } from '../src/permissions.ts'
 
-test('each area keeps its own policy on top of the mode, saved and read back; unknown ones are dropped', async () => {
+test('under 标准 each area keeps its own policy, full access allows all and keeps them; saved and read back, unknown ones dropped', async () => {
   assert.equal(areaOf('pipeline_draft')?.id, 'pipelines-edit')
   assert.equal(areaOf('pipeline_save')?.id, 'pipelines-edit', 'what 编排 saves with is under the same setting')
   assert.equal(areaOf('screen_capture'), undefined, 'a screenshot is in no area')
   const file = join(mkdtempSync(join(tmpdir(), 'adg-perm-')), 'permissions.json')
   const permissions = new Permissions(file)
   await permissions.load()
+  assert.equal(permissions.mode, 'standard')
   assert.equal(permissions.policyFor('script_install'), 'default')
+  assert.equal(permissions.sandboxed, true, '标准: dsh\'s commands in its sandbox')
   await permissions.setArea('scripts-install', 'deny')
   await permissions.setArea('screen', 'ask')
-  await permissions.set('full', 1)
   assert.equal(permissions.policyFor('script_update'), 'deny')
   assert.equal(permissions.policyFor('screen_tap'), 'ask')
   assert.equal(permissions.policyFor('game_record'), 'default')
+  assert.deepEqual(permissions.deniedTools().includes('script_install'), true)
+
+  await permissions.set('full', 1)
+  for (const tool of ['script_update', 'screen_tap', 'game_record', 'pwsh', 'some_dsh_tool']) assert.equal(permissions.policyFor(tool), 'allow', `${tool} under full access`)
+  assert.deepEqual(permissions.deniedTools(), [], 'nothing hidden under full access')
+  assert.equal(permissions.sandboxed, false)
+  assert.deepEqual(permissions.state().areas, { 'scripts-install': 'deny', screen: 'ask' }, 'the settings are kept for 标准')
   await assert.rejects(permissions.setArea('nope', 'allow'), /没有这个权限范围/)
 
   await permissions.setArea('screen', 'default')
@@ -31,9 +39,12 @@ test('each area keeps its own policy on top of the mode, saved and read back; un
   await again.load()
   assert.deepEqual(again.state().areas, { web: 'allow' })
   assert.equal(again.mode, 'standard', 'the old 每次确认 is read as standard')
-  assert.equal(again.sandboxed, false, 'no sandbox unless 运行命令 asks first')
+  assert.equal(again.policyFor('web_fetch'), 'allow')
+  assert.equal(again.sandboxed, true)
   await again.setArea('shell', 'ask')
   assert.equal(again.sandboxed, true)
+  await again.setArea('shell', 'allow')
+  assert.equal(again.sandboxed, false, '运行命令 allowed: no sandbox')
 })
 
 test('areas set to 不允许 hide their tools from agents; dsh\'s own (shell) only refuse when they ask', async () => {

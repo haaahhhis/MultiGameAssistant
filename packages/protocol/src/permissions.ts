@@ -1,12 +1,14 @@
 /**
- * `permissions@1`: what the agent may do without asking. Either way there is
- * no sandbox and approvals are allowed at once: the app holds the agent to two
- * rules only (@adg/guard) — a script's own files change only with the user's
- * leave, and the app's own program, data and settings are read-only. `standard`
- * (default): a script's files open per script, by the grant on its page;
- * `full`: every script's files open. On top of the mode, each area of what the
- * agent can do (edit pipelines, operate the screen, install scripts…) can be
- * set on its own: asked every time, or not allowed. Served by the gateway.
+ * `permissions@1`: what the agent may do without asking. `standard` (default):
+ * each area of what the agent can do (edit pipelines, operate the screen,
+ * install scripts…) follows its own setting — by default the tools ask when
+ * something is risky (a repository no pack knows, the first screen operation,
+ * a command leaving dsh's sandbox); or allowed without asking, asked every
+ * time, not allowed. `full`: no sandbox and every approval allowed at once,
+ * the area settings set aside (kept for when the mode goes back). Either way
+ * the app holds the agent to two rules (@adg/guard): a script's own files
+ * change only while the user granted it on the script's page, and the app's
+ * own program, data and settings are read-only. Served by the gateway.
  */
 import { z } from 'zod'
 
@@ -16,7 +18,7 @@ export const PERMISSIONS_CAPABILITY = 'permissions'
 export const PermissionMode = z.enum(['standard', 'full'])
 export type PermissionMode = z.infer<typeof PermissionMode>
 
-/** `default`: allowed (the mode decides only about script files). */
+/** `default`: the tools ask when something is risky, dsh's commands in its sandbox. Under full access every area is allowed. */
 export const AreaPolicy = z.enum(['default', 'allow', 'ask', 'deny'])
 export type AreaPolicy = z.infer<typeof AreaPolicy>
 
@@ -43,7 +45,7 @@ export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'skills', title: '保存技能', description: '把做法存成技能，以后的对话都会用到；把脚本自带的技能放进技能库。', tools: ['skill_save', 'script_skills_import'] },
   { id: 'web', title: '上网查资料', description: '读网页、搜索。', tools: ['web_fetch', 'web_search'] },
   { id: 'browser', title: '操作内置浏览器', description: '在内置浏览器里打开网页、点击、输入、按键、滚动、切换标签页（读页面和截图不算）。', tools: ['browser_navigate', 'browser_click', 'browser_type', 'browser_press', 'browser_scroll', 'browser_tabs'] },
-  { id: 'shell', title: '运行命令、改文件', description: 'dsh 自带的命令行和文件编辑。设成「先问我」时命令在沙箱里运行，越出沙箱的先问你；默认不用沙箱、直接运行。', tools: ['pwsh', 'bash', 'edit', 'write'], approvalOnly: true },
+  { id: 'shell', title: '运行命令、改文件', description: 'dsh 自带的命令行和文件编辑。命令在沙箱里运行，只在越出沙箱请求确认时按这里的设置处理；设成「允许」时不用沙箱、直接运行。', tools: ['pwsh', 'bash', 'edit', 'write'], approvalOnly: true },
 ]
 
 export function areaOf(toolName: string): AgentArea | undefined {

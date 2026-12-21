@@ -503,7 +503,7 @@ export class AdgGateway extends Service {
       // A sub-agent's goes to the person where they are: its parent's conversation. Nobody has the sub-agent's open.
       const parent = this.parentSession(request.agent.session.id)
       const asker = parent ?? request.agent.session.id
-      // An area's own setting (设置 → 权限) comes before the mode: allowed, refused, or asked even under full access.
+      // 设置 → 权限: under full access everything is allowed; under 标准 the area's own setting decides.
       const policy = this.permissions.policyFor(request.toolName)
       if (request.callId !== undefined && this.approvedCalls.has(request.callId)) return Promise.resolve('allowed-once' as const)
       const requester = request.agent.session.id
@@ -517,9 +517,9 @@ export class AdgGateway extends Service {
         this.refusals.record(requester, { kind: 'user-declined', tool: request.toolName, scope, reason: '用户这一轮已经拒绝过' })
         return Promise.resolve('rejected' as const)
       }
-      // Allowed at once unless 设置 → 权限 says to ask first: the app holds the agent back only where @adg/guard
-      // does (a script's own files, the app's own folders), and that is decided before any approval.
-      if (policy !== 'ask') {
+      // Full access, or an area set to allow: no question. @adg/guard's two rules (a script's own files, the
+      // app's own folders) are decided before any approval, so they hold either way.
+      if (policy === 'allow') {
         this.permissions.allowed({ at: Date.now(), sessionId: request.agent.session.id, toolName: request.toolName, ...(request.reason === undefined ? {} : { reason: request.reason }) })
         this.broadcast('permissions/changed', this.permissions.state())
         return Promise.resolve('allowed-once' as const)
@@ -566,7 +566,7 @@ export class AdgGateway extends Service {
       },
     }), 'adg-gateway capability questions')
 
-    // ── permissions: the app's sessions run without a sandbox (in it while 运行命令 asks first), approvals answered here ──
+    // ── permissions: the app's sessions run in dsh's sandbox under 标准 (not under full access, or while 运行命令 is allowed), approvals answered here ──
     this.permissions = new Permissions(config.dataDir === undefined ? undefined : join(config.dataDir, 'permissions.json'))
     const presetFor = (session: PresetSession) => {
       const presets = ctx.get('permissionPresets' as never) as PresetService | undefined
@@ -670,6 +670,8 @@ export class AdgGateway extends Service {
           await this.permissionsReady
           await this.permissions.set((params as RequestParams<'permissions/set'>).mode)
           everySession()
+          // Full access sets 不允许 aside, 标准 brings it back: the agents' tool lists follow.
+          for (const agent of this.agents.values()) this.narrow(agent)
           log.info(`permissions: ${this.permissions.mode}`)
           const state = this.permissions.state()
           this.broadcast('permissions/changed', state)
@@ -2207,8 +2209,9 @@ Content-Length: 0
 
   /**
    * Called by this app's tools before they act (most of them never ask for
-   * approval on their own): an area set to 不允许 refuses, one set to 先问我
-   * asks the user through dsh's approval service, even under full access.
+   * approval on their own): under 标准 an area set to 不允许 refuses, one set
+   * to 先问我 asks the user through dsh's approval service. Full access lets
+   * everything through.
    * @throws Error the agent reads, saying what the user set.
    */
   async guardTool(exec: { readonly name: string; readonly callId?: string; readonly agent?: unknown; readonly signal?: AbortSignal }): Promise<void> {
@@ -2241,11 +2244,6 @@ Content-Length: 0
 
   workspaceDir(): string | undefined {
     return this.workspace
-  }
-
-  /** The user turned on full access (设置 → 权限): every script's files open, not only those granted (the app's own folders stay read-only). */
-  fullAccess(): boolean {
-    return this.permissions.mode === 'full'
   }
 
   /** Is this session archived? (A chat-channel conversation then starts a new one.) */

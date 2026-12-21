@@ -168,7 +168,7 @@ export function CompactionPage({ client }: { client: AdgClient }) {
             <input type="checkbox" checked={state.settings.ptcSubagents} disabled={busy} onChange={e => void save({ ...state.settings, ptcSubagents: e.target.checked })} />
             子 agent 用代码调用工具
           </label>
-          <p className="muted small">子 agent 写一小段程序来调用工具：等脚本跑完、翻日志、查运行记录都在程序里做，只把结果交回对话，不用每一步都把整段日志重新发给模型，用量少很多。关掉后子 agent 一次调用一个工具。各个 agent 自己的对话不受影响。如果子 agent 说代码执行环境起不来，先关掉这个开关。</p>
+          <p className="muted small">子 agent 写一小段程序来调用工具：等脚本跑完、翻日志、查运行记录都在程序里做，只把结果交回对话，不用每一步都把整段日志重新发给模型，用量少很多。关掉后子 agent 一次调用一个工具。各个 agent 自己的对话不受影响。命令在沙箱里运行时（「标准」下「运行命令、改文件」没设成允许），程序也在沙箱里运行；如果子 agent 说代码执行环境起不来（Windows 文件权限挡住了），先关掉这个开关。</p>
           {state.settings.ptcSubagents !== state.applied.ptcSubagents && (
             <div className="notice left">
               <Icon name="info" />

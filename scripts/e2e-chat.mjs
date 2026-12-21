@@ -47,7 +47,7 @@ const until = async (check, ms = 20_000) => {
   throw new Error('timed out')
 }
 
-// Approvals are allowed at once unless an area asks first: this run checks the round trip of one.
+// Under 标准 a command leaving the sandbox asks first (「运行命令」 set to 先问我 here, in case it was allowed): this run checks the round trip of one.
 let shellBefore
 try {
   step('initialize', gateway.capabilities.join(', '))

@@ -7,13 +7,14 @@
  * 2. 完全访问 covers the app's own confirmations too: running the help of a
  *    script without a built-in pack (normally asked first) is allowed at once
  *    and listed as auto-allowed.
- * 3. Back to 标准: the escalated command runs without asking too (标准 only
- *    keeps script files to their grants), listed as auto-allowed.
+ * 3. Back to 标准: the session is in the sandbox again, the escalated command
+ *    asks first and runs once allowed.
  * 4. By area, in 游戏's conversation (game_record is its tool; 助手 only hands
- *    work out): 「记录活动」 set to 不允许 hides and refuses game_record;
- *    set to 先问我, it asks even under 完全访问 (rejected here, nothing is
- *    written); 「运行命令」 set to 先问我 makes the escalated command ask under
- *    标准, and it runs once allowed.
+ *    work out), under 标准: 「记录活动」 set to 不允许 hides and refuses
+ *    game_record; set to 先问我, it asks (rejected here, nothing is written).
+ *    Under 完全访问 the same 先问我 is set aside: game_record runs at once.
+ *    Back under 标准, 「运行命令」 set to 允许 runs the escalated command
+ *    without asking.
  *
  *   DSH_HOME=<a scratch folder> ADG_GATEWAY_TOKEN=dev-token pnpm dev:host
  *   ADG_GATEWAY_TOKEN=dev-token pnpm e2e:permissions
@@ -38,10 +39,11 @@ const llm = await startFakeLlm({
   replies: [
     command('full-access-ok'), { text: '完全访问下运行了。' },
     call('script_help', { id: ID, exe: 'Tool.exe', args: ['--version'] }), { text: '看到了版本号。' },
-    command('standard-ok'), { text: '标准下运行了。' },
+    command('standard-ok'), { text: '确认后运行了。' },
     call('game_record', RECORD), { text: '被关掉了。' },
     call('game_record', RECORD), { text: '用户拒绝了。' },
-    command('area-ask-ok'), { text: '确认后运行了。' },
+    call('game_record', RECORD), { text: '记下了。' },
+    command('area-allow-ok'), { text: '直接运行了。' },
   ],
   fallback: { text: '好的。' },
   scripted: body => Array.isArray(body.tools) && body.tools.length > 0,
@@ -91,12 +93,15 @@ try {
   if (asked.length > 0) fail('full access still asked for approval')
   step('完全访问: the app’s own confirmation was allowed at once and listed', entry.reason ?? '')
 
-  // 3. 标准: no question either
+  // 3. 标准: the sandbox again, the escalated command asks first
   await rpc('permissions/set', { mode: 'standard' })
+  for (const area of ['game-records', 'shell']) await rpc('permissions/area/set', { area, policy: 'default' })
+  const approval = waitFor(m => m.method === 'approval/requested' && m.params.sessionId === sessionId, 'the command\'s approval', 120_000)
   await prompt('再运行一条')
-  if (!(await waitUntil(() => llm.requests.some(r => JSON.stringify(r.messages?.at(-1) ?? {}).includes('standard-ok')), 120_000))) fail('the command never ran under 标准')
-  if (asked.length > 0) fail('标准 asked for approval')
-  step('标准: the escalated command ran without asking')
+  const request = await approval
+  await rpc('approval/respond', { approvalId: request.approvalId, decision: 'allow-once' })
+  if (!(await waitUntil(() => llm.requests.some(r => JSON.stringify(r.messages?.at(-1) ?? {}).includes('standard-ok')), 120_000))) fail('the approved command never ran')
+  step('标准: the escalated command asked first, then ran once allowed', request.toolName)
 
   // 4. by area, in 游戏's conversation
   const { sessionId: games } = await rpc('agents/home', { agentId: 'games' })
@@ -110,7 +115,6 @@ try {
   if (!/设成了不允许|unknown tool/.test(results('game_record')[0])) fail(`game_record was not refused: ${results('game_record')[0].slice(0, 300)}`)
   step('不允许: game_record was hidden and refused')
 
-  await rpc('permissions/set', { mode: 'full' })
   await rpc('permissions/area/set', { area: 'game-records', policy: 'ask' })
   const areaApproval = waitFor(m => m.method === 'approval/requested' && m.params.sessionId === games && m.params.toolName === 'game_record', 'the area approval', 120_000)
   await promptGames('再记一次')
@@ -120,17 +124,31 @@ try {
   if (!results('game_record')[1].includes('拒绝')) fail(`the rejected game_record did not say so: ${results('game_record')[1].slice(0, 300)}`)
   const written = (await rpc('games/list', {})).activities.some(a => a.name === 'E2E 权限测试活动')
   if (written) fail('a rejected game_record still wrote the event')
-  step('先问我: asked even under 完全访问; rejected, nothing written', areaRequest.reason ?? '')
+  step('先问我: asked under 标准; rejected, nothing written', areaRequest.reason ?? '')
+
+  await rpc('permissions/set', { mode: 'full' })
+  const fullAsked = []
+  waitFor(m => m.method === 'approval/requested' && m.params.sessionId === games, 'an approval', 300_000).then(p => fullAsked.push(p), () => {})
+  await promptGames('第三次记')
+  if (!(await waitUntil(() => results('game_record').length >= 3, 120_000))) fail('the third game_record never returned')
+  // It ran: written, or refused by the game library itself (a home without that game's pack), never by 设置 → 权限.
+  if (/设成了|拒绝|unknown tool/.test(results('game_record')[2])) fail(`game_record was held back under 完全访问: ${results('game_record')[2].slice(0, 300)}`)
+  const recorded = (await rpc('games/list', {})).activities.find(a => a.name === 'E2E 权限测试活动')
+  if (recorded !== undefined) await rpc('games/activity/remove', { activityId: recorded.id })
+  if (fullAsked.length > 0) fail('完全访问 still asked, the area being set to 先问我')
+  const kept = (await rpc('permissions/get', {})).areas['game-records']
+  if (kept !== 'ask') fail(`the area setting was not kept under 完全访问: ${kept}`)
+  step('完全访问: 先问我 set aside, game_record ran at once; the setting kept')
 
   await rpc('permissions/set', { mode: 'standard' })
-  await rpc('permissions/area/set', { area: 'shell', policy: 'ask' })
+  await rpc('permissions/area/set', { area: 'shell', policy: 'allow' })
   // In a conversation of its own: an agent's one conversation has no commands, its sub-agents do.
-  const shellApproval = waitFor(m => m.method === 'approval/requested' && m.params.sessionId === sessionId, 'the command\'s approval', 120_000)
+  const shellAsked = []
+  waitFor(m => m.method === 'approval/requested' && m.params.sessionId === sessionId, 'an approval', 300_000).then(p => shellAsked.push(p), () => {})
   await prompt('再运行一条命令')
-  const shellRequest = await shellApproval
-  await rpc('approval/respond', { approvalId: shellRequest.approvalId, decision: 'allow-once' })
-  if (!(await waitUntil(() => llm.requests.some(r => JSON.stringify(r.messages?.at(-1) ?? {}).includes('area-ask-ok')), 120_000))) fail('the approved command never ran')
-  step('先问我: the escalated command asked under 标准, then ran once allowed', shellRequest.toolName)
+  if (!(await waitUntil(() => shellAsked.length > 0 || llm.requests.some(r => JSON.stringify(r.messages?.at(-1) ?? {}).includes('area-allow-ok')), 120_000))) fail('the allowed command never ran')
+  if (shellAsked.length > 0) fail('运行命令 set to 允许 still asked under 标准')
+  step('允许: the escalated command ran without asking under 标准')
 
   console.log(`\npermissions end-to-end OK (${steps.length} steps); the fake model served ${llm.requests.length} requests`)
 } catch (error) {
@@ -139,6 +157,7 @@ try {
 } finally {
   if (before !== undefined) await rpc('permissions/set', { mode: before }).catch(() => {})
   for (const area of ['game-records', 'shell']) await rpc('permissions/area/set', { area, policy: areasBefore?.[area] ?? 'default' }).catch(() => {})
+  for (const a of (await rpc('games/list', {}).catch(() => ({ activities: [] }))).activities) if (a.name === 'E2E 权限测试活动') await rpc('games/activity/remove', { activityId: a.id }).catch(() => {})
   await rpc('scripts/remove', { id: ID }).catch(() => {})
   await removeFakeProvider(rpc)
   gateway.close()

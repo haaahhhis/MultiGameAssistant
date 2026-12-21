@@ -6,8 +6,8 @@
  * Hooks `tools/pre-execute` for every agent tool call and denies writes into
  * protected directories (each script's directories, and the whole tools
  * directory). The user lifts that for one script for a limited time from the
- * UI (`guard@1`); there is deliberately no agent tool for it. Full access
- * (设置 → 权限, served by the gateway) lifts it for every script.
+ * UI (`guard@1`); there is deliberately no agent tool for it, and full access
+ * (设置 → 权限) does not lift it.
  *
  * The app's own folders are protected with no grant, full access or not:
  * its program (the checkout, the install folder or the plugin's package: an
@@ -100,7 +100,6 @@ export class AdgGuard extends Service {
     const dirs = () => {
       const gateway = ctx.get('adgGateway')
       return guardDirs({
-        fullAccess: gateway?.fullAccess() === true,
         scripts: scripts.library.list().scripts.map(s => ({ id: s.id, dirs: s.versions.map(v => v.dir) })),
         toolsDirs: [scripts.library.toolsDir, ...scripts.library.formerToolsDirs],
         grants: this.grants(),

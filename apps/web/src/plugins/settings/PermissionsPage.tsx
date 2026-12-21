@@ -9,8 +9,8 @@ import { errorText } from '../scripts/data.ts'
 import { AreaPermissions } from './AreaPermissions.tsx'
 
 const MODES: readonly { mode: PermissionMode; title: string; text: string }[] = [
-  { mode: 'standard', title: '标准（推荐）', text: 'agent 直接做事，不再先问你，命令也不在沙箱里运行。只守两条：脚本自己的文件，要你在「脚本」页给那个脚本开了临时修改授权才能改；本软件自己的程序、数据和设置只能读、不能改。' },
-  { mode: 'full', title: '完全访问', text: '在「标准」之上，所有脚本的文件也能直接改，不用一个个授权。本软件自己的程序、数据和设置仍然只能读、不能改。' },
+  { mode: 'standard', title: '标准（推荐）', text: '照下面「按范围设置」来：默认有风险的先问你（陌生来源的安装、第一次操作屏幕、越出沙箱的命令等），命令在沙箱里运行；每一项也可以改成允许、先问我或不允许。脚本自己的文件要你在「脚本」页给那个脚本开了临时修改授权才能改；本软件自己的程序、数据和设置只能读。' },
+  { mode: 'full', title: '完全访问', text: 'agent 直接做事，不再先问你，命令也不在沙箱里运行，按范围的设置都当作允许。只守两条：脚本自己的文件，要你在「脚本」页给那个脚本开了临时修改授权才能改；本软件自己的程序、数据和设置只能读、不能改。' },
 ]
 
 /** 设置 → 权限: whether the agent asks before acting, and what full access allowed. */
@@ -33,7 +33,7 @@ export function PermissionsPage({ client }: { client: AdgClient }) {
     if (state?.mode === mode) return
     if (mode === 'full' && !await confirm({
       title: '打开「完全访问」？', icon: 'shield', confirmLabel: '打开', danger: true,
-      message: '打开后，agent 不用你授权就能修改、删除所有脚本的文件（本软件自己的程序、数据和设置除外）。\n\n只在你需要它自己改脚本、并且信任当前模型时打开。',
+      message: '打开后，agent 不经确认、不用沙箱就能运行任何命令、修改或删除文件、操作屏幕、安装软件，「按范围设置」暂时都当作允许。仍然守两条：脚本自己的文件要你在「脚本」页授权才能改，本软件自己的程序、数据和设置只能读。\n\n只在你信任当前模型、并且需要它自己完成整件事时打开。',
     })) return
     setBusy(true)
     setError(null)
@@ -43,7 +43,7 @@ export function PermissionsPage({ client }: { client: AdgClient }) {
   return (
     <div className="settings-page">
       <h2>权限</h2>
-      <p>agent 做事不再先问你，只守两条：改脚本文件要有你的授权，本软件自己的文件只能读。下面可以把某些范围改成「先问我」或「不允许」。对所有会话都有效，包括飞书、QQ 里的对话、异常处理和流水线里的 agent 步骤。</p>
+      <p>决定 agent 做事之前要不要先问你。两种模式都守两条：改脚本文件要有你的授权，本软件自己的文件只能读。对所有会话都有效，包括飞书、QQ 里的对话、异常处理和流水线里的 agent 步骤。</p>
       <section className="card">
         <div className="permission-options" role="radiogroup" aria-label="权限">
           {MODES.map(m => (
@@ -55,7 +55,7 @@ export function PermissionsPage({ client }: { client: AdgClient }) {
           ))}
         </div>
         {state?.mode === 'full' && (
-          <div className="notice warn-note left small"><Icon name="alert" /><span>完全访问一直开着，没有时间限制，直到你改回「标准」{state.since === undefined ? '' : `（${openedAgo(state.since, now)}）`}。所有脚本的文件 agent 都能直接改；它仍然不会替你输入密码、验证码或付款。</span></div>
+          <div className="notice warn-note left small"><Icon name="alert" /><span>完全访问一直开着，没有时间限制，直到你改回「标准」{state.since === undefined ? '' : `（${openedAgo(state.since, now)}）`}。agent 不会再请求确认；它仍然不会替你输入密码、验证码或付款。agent 之间可以互相交事情，这时也不会有人拦：比如读网页时读到的内容，可能经别的 agent 变成运行或安装。</span></div>
         )}
         {error !== null && <div className="notice error left"><Icon name="alert" /><span>{error}</span></div>}
       </section>
@@ -63,7 +63,7 @@ export function PermissionsPage({ client }: { client: AdgClient }) {
       {state !== null && state.recent.length > 0 && (
         <section className="card">
           <h3>没问你就允许了的操作</h3>
-          <p className="muted small">agent 请求确认、按设置直接允许了的。程序这次启动以来，最近 {state.recent.length} 条。</p>
+          <p className="muted small">因为「完全访问」或某个范围设成了「允许」。程序这次启动以来，最近 {state.recent.length} 条。</p>
           <ul className="version-list">
             {state.recent.map((r, i) => (
               <li key={i}>

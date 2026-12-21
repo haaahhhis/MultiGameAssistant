@@ -64,9 +64,8 @@ const WRITING = /(\bset-content\b|\badd-content\b|\bout-file\b|\bnew-item\b|\bre
  */
 const CODE_WRITING = /\b(writeFile|appendFile|rm|rmdir|unlink|rename|mkdir|mkdtemp|copyFile|cp|truncate|symlink|chmod|utimes|createWriteStream|execSync|execFile|execFileSync|spawn|spawnSync|fork)(Sync)?\s*\(|\bopen(Sync)?\s*\([^)]*['"`][wa]|\bchild_process\b[\s\S]*\bexec\s*\(/
 
+/** What the guard holds, under 标准 and full access alike (设置 → 权限 opens neither scripts nor the app). */
 export interface GuardState {
-  /** 设置 → 权限 → 完全访问: the user's word for every script, not for the app itself. */
-  readonly fullAccess: boolean
   readonly scripts: readonly { readonly id: string; readonly dirs: readonly string[] }[]
   readonly toolsDirs: readonly string[]
   /** Scripts the user opened for a while (guard@1). */
@@ -81,16 +80,14 @@ export interface GuardState {
 export function guardDirs(state: GuardState): { protectedDirs: ProtectedDir[]; allowed: string[] } {
   const protectedDirs: ProtectedDir[] = []
   const opened = new Set(state.grants.map(g => g.scriptId))
-  if (!state.fullAccess) {
-    for (const script of state.scripts) if (!opened.has(script.id)) for (const dir of script.dirs) protectedDirs.push({ scriptId: script.id, dir })
-    // After the scripts, so a script's own entry names it; covers shared components and downloads too.
-    for (const dir of state.toolsDirs) protectedDirs.push({ scriptId: TOOLS, dir })
-  }
+  for (const script of state.scripts) if (!opened.has(script.id)) for (const dir of script.dirs) protectedDirs.push({ scriptId: script.id, dir })
+  // After the scripts, so a script's own entry names it; covers shared components and downloads too.
+  for (const dir of state.toolsDirs) protectedDirs.push({ scriptId: TOOLS, dir })
   protectedDirs.push(...state.app)
   const workspace = state.workspace
   const allowed = [
     ...(workspace !== undefined && owner(resolve(workspace), state.app) !== undefined ? [workspace] : []),
-    ...(state.fullAccess ? [] : state.grants.flatMap(g => g.dirs)),
+    ...state.grants.flatMap(g => g.dirs),
   ]
   return { protectedDirs, allowed }
 }
@@ -201,6 +198,6 @@ export function denialReason(verdict: Verdict, scriptName: string): string {
     `已拦截：${scriptName} 的脚本目录受保护（${verdict.target}）。`,
     '没有用户的明确授权时，不能修改脚本自己的文件。',
     '要改设置，用 script_config_set 修改脚本包允许的配置文件；要更新脚本，用 script_update。',
-    '如果确实需要修改代码，请告诉用户原因，由用户在「脚本」页给这个脚本开启临时修改授权。',
+    '如果确实需要修改代码，请告诉用户原因，由用户在「脚本」页给这个脚本开启临时修改授权（完全访问时也要这个授权）。',
   ].join('')
 }

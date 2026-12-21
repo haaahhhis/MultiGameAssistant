@@ -150,7 +150,7 @@ try {
   interveneBefore = (await rpc('monitor/settings', {})).intervene
   if (interveneBefore !== undefined) await rpc('monitor/settings/set', { intervene: 'off' })
 
-  // Approvals are allowed at once unless an area asks first: the commands below must ask, to check where approvals go.
+  // The commands below must ask, to check where approvals go: 「运行命令」 set to 先问我 (under 标准), in case it was allowed.
   shellBefore = (await rpc('permissions/get', {})).areas?.shell ?? 'default'
   await rpc('permissions/area/set', { area: 'shell', policy: 'ask' })
 

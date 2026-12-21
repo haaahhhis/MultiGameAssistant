@@ -5,9 +5,10 @@ import { Icon } from '../../components/Icons.tsx'
 import { useStore } from '../../hooks.ts'
 import { errorText } from '../scripts/data.ts'
 
-/** 允许 is the default now (no sandbox, no questions): an area saved as `allow` shows as it. */
+/** How each area goes under 标准; under 完全访问 every one is 允许 and they cannot be changed. */
 const POLICIES: readonly { policy: AreaPolicy; label: string; hint: string }[] = [
-  { policy: 'default', label: '允许', hint: '不问你，直接做' },
+  { policy: 'default', label: '默认', hint: '有风险的才先问你（陌生来源的安装、第一次操作屏幕、越出沙箱的命令等），其余直接做' },
+  { policy: 'allow', label: '允许', hint: '不问你，直接做' },
   { policy: 'ask', label: '先问我', hint: '每次都先问你' },
   { policy: 'deny', label: '不允许', hint: 'agent 不能做，会告诉你被关掉了' },
 ]
@@ -25,8 +26,10 @@ const INTERVENE: readonly { value: MonitorSettings['intervene']; label: string }
 ]
 
 /**
- * 设置 → 权限, by area: everything the agent can do on its own, each allowed
- * without asking (the default), asked every time, or not allowed.
+ * 设置 → 权限, by area: everything the agent can do on its own, under 标准
+ * each asked when risky (the default), allowed without asking, asked every
+ * time, or not allowed. Under 完全访问 all show 允许, locked; the saved
+ * choices come back with 标准.
  * 主动干预 is the monitor's own setting (what happens when a script fails);
  * 脚本有新版本时 the script library's (`autoUpdate`).
  */
@@ -37,6 +40,7 @@ export function AreaPermissions({ client, state, onState }: { client: AdgClient;
   const [monitor, setMonitor] = useState<MonitorSettings | null>(null)
   const hasMonitor = capabilities.has('monitor')
   const hasScripts = capabilities.has('scripts')
+  const full = state.mode === 'full'
   const [autoUpdate, setAutoUpdateState] = useState<ScriptUpdatePolicy | null>(null)
   useEffect(() => {
     if (!hasScripts) return
@@ -72,9 +76,10 @@ export function AreaPermissions({ client, state, onState }: { client: AdgClient;
       <div className="card-head">
         <div>
           <h3>按范围设置</h3>
-          <p className="muted small">agent 能自己做的事，一项一项决定：{POLICIES.map(p => `「${p.label}」${p.hint}`).join('；')}。</p>
+          <p className="muted small">「标准」下 agent 能自己做的事，一项一项决定：{POLICIES.map(p => `「${p.label}」${p.hint}`).join('；')}。</p>
         </div>
       </div>
+      {full && <div className="notice left small"><Icon name="info" /><span>现在是「完全访问」：下面每一项都直接允许，不能单独改。改回「标准」后照你在这里的设置。</span></div>}
       <div className="area-list">
         {hasMonitor && monitor !== null && (
           <div className="area-row">
@@ -103,18 +108,18 @@ export function AreaPermissions({ client, state, onState }: { client: AdgClient;
           </div>
         )}
         {AGENT_AREAS.map(area => {
-          const saved = state.areas[area.id] ?? 'default'
-          const current = saved === 'allow' ? 'default' : saved
+          const current: AreaPolicy = full ? 'allow' : state.areas[area.id] ?? 'default'
           return (
             <div key={area.id} className="area-row">
               <div className="area-text">
                 <strong>{area.title}</strong>
                 <span className="muted small">{area.description}</span>
               </div>
-              <div className="segmented-control area-choice" role="radiogroup" aria-label={area.title}>
+              <div className={`segmented-control area-choice ${full ? 'locked' : ''}`} role="radiogroup" aria-label={area.title}
+                title={full ? '完全访问时都直接允许，改回「标准」才能单独设置' : undefined}>
                 {POLICIES.map(p => (
-                  <button key={p.policy} role="radio" aria-checked={current === p.policy} title={p.hint}
-                    className={`${current === p.policy ? 'active' : ''} ${p.policy}`} disabled={busy !== null} onClick={() => void set(area.id, p.policy)}>{p.label}</button>
+                  <button key={p.policy} role="radio" aria-checked={current === p.policy} title={full ? undefined : p.hint}
+                    className={`${current === p.policy ? 'active' : ''} ${p.policy}`} disabled={full || busy !== null} onClick={() => void set(area.id, p.policy)}>{p.label}</button>
                 ))}
               </div>
             </div>

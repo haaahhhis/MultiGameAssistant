@@ -13,8 +13,8 @@ const WORKSPACE = `${HOME}\\adg\\workspace`
 const SCRIPT = 'E:\\Games\\March7thAssistant'
 const APP: ProtectedDir[] = [{ scriptId: APP_DATA, dir: DATA }, { scriptId: APP_SETTINGS, dir: PROFILES }, { scriptId: APP_FILES, dir: REPO }]
 const STATE = { scripts: [{ id: 'm7a', dirs: [SCRIPT] }], toolsDirs: [`${HOME}\\adg\\tools`], grants: [], app: APP, workspace: WORKSPACE }
-const judge = (toolName: string, args: unknown, cwd?: string, fullAccess = true) => {
-  const { protectedDirs, allowed } = guardDirs({ ...STATE, fullAccess })
+const judge = (toolName: string, args: unknown, cwd?: string) => {
+  const { protectedDirs, allowed } = guardDirs(STATE)
   return judgeCall({ toolName, args, cwd }, protectedDirs, allowed)?.scriptId
 }
 
@@ -50,27 +50,24 @@ test('the app\'s data and dsh\'s settings are changed through their tools, not b
   assert.equal(judge('run_code', { code: `const t = fs.readFileSync(${JSON.stringify(`${DATA}\\runs\\r1\\log.jsonl`)}, 'utf8'); /完成任务/.exec(t)` }, WORKSPACE), undefined)
 })
 
-test('the workspace and the rest of the disk stay open; scripts follow full access', () => {
+test('the workspace and the rest of the disk stay open; scripts need their grant, full access or not', () => {
   assert.equal(judge('write', { file_path: `${WORKSPACE}\\notes.md`, content: '' }, WORKSPACE), undefined)
   assert.equal(judge('run_code', { code: "fs.writeFileSync('out.json', '{}')" }, WORKSPACE), undefined)
   assert.equal(judge('pwsh', { command: 'Set-Content C:\\temp\\out.txt hi' }, WORKSPACE), undefined)
   assert.equal(judge('subagent', { cwd: SCRIPT }, WORKSPACE), undefined, 'a script\'s folder is a place to work')
-  // Full access opens the scripts and the tools directory; asking mode keeps them.
-  assert.equal(judge('write', { file_path: `${SCRIPT}\\config.yaml`, content: '' }), undefined)
-  assert.equal(judge('write', { file_path: `${SCRIPT}\\config.yaml`, content: '' }, WORKSPACE, false), 'm7a')
-  assert.equal(judge('write', { file_path: `${HOME}\\adg\\tools\\x.zip`, content: '' }, WORKSPACE, false), TOOLS)
-  assert.equal(judge('write', { file_path: join(REPO, 'a.ts'), content: '' }, WORKSPACE, false), APP_FILES)
+  // A script's files and the tools directory stay closed without a grant (设置 → 权限 does not open them).
+  assert.equal(judge('write', { file_path: `${SCRIPT}\\config.yaml`, content: '' }, WORKSPACE), 'm7a')
+  assert.equal(judge('write', { file_path: `${HOME}\\adg\\tools\\x.zip`, content: '' }, WORKSPACE), TOOLS)
+  assert.equal(judge('write', { file_path: join(REPO, 'a.ts'), content: '' }, WORKSPACE), APP_FILES)
 })
 
-test('which folders are protected: the app always, scripts unless full access, grants only for scripts', () => {
-  const ids = (fullAccess: boolean) => guardDirs({ ...STATE, fullAccess }).protectedDirs.map(d => d.scriptId)
-  assert.deepEqual(ids(true), [APP_DATA, APP_SETTINGS, APP_FILES])
-  assert.deepEqual(ids(false), ['m7a', TOOLS, APP_DATA, APP_SETTINGS, APP_FILES])
-  const granted = guardDirs({ ...STATE, fullAccess: false, grants: [{ scriptId: 'm7a', dirs: [SCRIPT] }] })
+test('which folders are protected: the app always, scripts unless granted, grants only for scripts', () => {
+  assert.deepEqual(guardDirs(STATE).protectedDirs.map(d => d.scriptId), ['m7a', TOOLS, APP_DATA, APP_SETTINGS, APP_FILES])
+  const granted = guardDirs({ ...STATE, grants: [{ scriptId: 'm7a', dirs: [SCRIPT] }] })
   assert.deepEqual(granted.protectedDirs.map(d => d.scriptId), [TOOLS, APP_DATA, APP_SETTINGS, APP_FILES])
   assert.deepEqual(granted.allowed, [SCRIPT])
   // A dev home kept inside the checkout: its workspace stays open, nothing else of it.
-  const inside = { ...STATE, fullAccess: true, workspace: `${REPO}\\.home\\adg\\workspace` }
+  const inside = { ...STATE, workspace: `${REPO}\\.home\\adg\\workspace` }
   const { protectedDirs, allowed } = guardDirs(inside)
   assert.deepEqual(allowed, [inside.workspace])
   assert.equal(judgeCall({ toolName: 'write', args: { file_path: `${inside.workspace}\\a.md` } }, protectedDirs, allowed), undefined)
@@ -104,5 +101,5 @@ test('history_export writes where the user says, never into the app or a script'
   assert.equal(judge('history_export', { path: 'V:\\MultiGameAssistant-logs\\2026-11-29\\15点后', since: '15:00' }), undefined, 'the user’s own folder')
   assert.equal(judge('history_export', { path: `${DATA}\\export`, since: '15:00' }), APP_DATA, 'not the app’s data, under full access too')
   assert.equal(judge('history_export', { path: `${REPO}\\logs`, since: '15:00' }), APP_FILES)
-  assert.equal(judge('history_export', { path: `${SCRIPT}\\logs`, since: '15:00' }, undefined, false), 'm7a', 'nor a script’s folder without full access')
+  assert.equal(judge('history_export', { path: `${SCRIPT}\\logs`, since: '15:00' }), 'm7a', 'nor a script’s folder without its grant')
 })
