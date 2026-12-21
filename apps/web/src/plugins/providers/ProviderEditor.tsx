@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
-import type { ProviderApi, ProviderModel, ProviderProfile } from '@adg/protocol'
+import { defaultEfforts, EFFORT_LABELS, sortEfforts, THINKING_LEVELS, type ProviderApi, type ProviderModel, type ProviderProfile } from '@adg/protocol'
 import { apiKeyProblem } from '../settings/ApiKeysPage.tsx'
 import type { ProviderPreset } from './presets.ts'
 import { ID_PATTERN, PROTOCOLS, formatContext, isHttpUrl, keyRefFor, protocolInfo, slugify } from './protocols.ts'
@@ -255,7 +255,16 @@ function ModelsSection({ client, models, onChange, probe, probeBlocked, disabled
     onChange(models.map(m => {
       if (m.id !== id) return m
       if (m.efforts !== undefined && m.efforts.length > 0) { const { efforts: _e, ...rest } = m; return rest }
-      return { ...m, efforts: ['off', 'low', 'medium', 'high'] }
+      return { ...m, efforts: defaultEfforts(m.id) }
+    }))
+  }
+
+  /** Offer one more thinking level for a model, or one fewer; dsh needs at least one beyond 不思考. */
+  const toggleLevel = (id: string, level: string) => {
+    onChange(models.map(m => {
+      if (m.id !== id || m.efforts === undefined) return m
+      const efforts = m.efforts.includes(level) ? m.efforts.filter(e => e !== level) : sortEfforts([...m.efforts, level])
+      return efforts.some(e => e !== 'off') ? { ...m, efforts } : m
     }))
   }
 
@@ -321,7 +330,7 @@ function ModelsSection({ client, models, onChange, probe, probeBlocked, disabled
               </button>
               <button
                 type="button" className={`chip-flag${(m.efforts?.length ?? 0) > 0 ? ' on' : ''}`} onClick={() => toggleThinking(m.id)} disabled={disabled}
-                aria-pressed={(m.efforts?.length ?? 0) > 0} title={(m.efforts?.length ?? 0) > 0 ? `可选思考强度：${m.efforts!.join(' / ')}（点击关闭）` : '没有声明思考强度（点击开启：不思考 / 低 / 中 / 高）'}
+                aria-pressed={(m.efforts?.length ?? 0) > 0} title={(m.efforts?.length ?? 0) > 0 ? `可选思考强度：${m.efforts!.map(e => EFFORT_LABELS[e] ?? e).join(' / ')}（点击关闭；可选哪几档在下面改）` : `没有声明思考强度（点击开启：${defaultEfforts(m.id).map(e => EFFORT_LABELS[e] ?? e).join(' / ')}）`}
               >
                 思考
               </button>
@@ -337,6 +346,29 @@ function ModelsSection({ client, models, onChange, probe, probeBlocked, disabled
               <button type="button" className="chip-x" onClick={() => onChange(models.filter(x => x.id !== m.id))} disabled={disabled} aria-label={`移除 ${m.id}`}>×</button>
             </span>
           ))}
+        </div>
+      )}
+      {models.some(m => (m.efforts?.length ?? 0) > 0) && (
+        <div className="model-efforts">
+          <div className="muted small">每个能思考的模型可选哪几档（照 OpenAI 的 reasoning_effort：不思考 / 最少 / 低 / 中 / 高 / 很高）。点亮的档在「设置 → 模型」里能选；模型不支持某一档（调用报错）就把它点灭。</div>
+          {models.filter(m => (m.efforts?.length ?? 0) > 0).map(m => {
+            const levels = sortEfforts([...THINKING_LEVELS, ...m.efforts!])
+            return (
+              <div key={m.id} className="model-efforts-row" role="group" aria-label={`${m.id} 的思考强度`}>
+                <span className="mono small">{m.id}</span>
+                {levels.map(level => {
+                  const on = m.efforts!.includes(level)
+                  const last = on && m.efforts!.filter(e => e !== 'off').length === 1 && level !== 'off'
+                  return (
+                    <button key={level} type="button" className={`chip-flag${on ? ' on' : ''}`} aria-pressed={on} disabled={disabled || last}
+                      title={`${EFFORT_LABELS[level] ?? level}：${last ? '至少要留一档会思考的' : on ? '点击不再提供这一档' : '点击提供这一档'}`} onClick={() => toggleLevel(m.id, level)}>
+                      {EFFORT_LABELS[level] ?? level}
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })}
         </div>
       )}
 

@@ -1,5 +1,9 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { defaultEfforts, sortEfforts } from '@adg/protocol'
 import { addRouteDefaults, deriveKeyRef, needsSystemRole, providersCapability, RETRY_POLICY, toProviderBalance, toProviderModel, type ProvidersDeps } from '../src/providers.ts'
 import type { MethodContext } from '../src/registry.ts'
 
@@ -135,6 +139,40 @@ test('routes saved before the retry policy get it once; a route with its own kee
   assert.deepEqual((host.user().providers as any).acme.retryPolicy, RETRY_POLICY)
   assert.deepEqual((host.user().providers as any).own.retryPolicy, { mode: 'always' })
   assert.equal(await addRouteDefaults(host.settings, 'llm-pi-ai'), 0)
+})
+
+test('thinking levels follow OpenAI: each model family gets what it takes, any other model all six', () => {
+  assert.deepEqual(defaultEfforts('o3-mini'), ['low', 'medium', 'high'])
+  assert.deepEqual(defaultEfforts('gpt-5-mini'), ['minimal', 'low', 'medium', 'high'])
+  assert.deepEqual(defaultEfforts('gpt-5.1'), ['off', 'low', 'medium', 'high'])
+  assert.deepEqual(defaultEfforts('openai/gpt-5.2'), ['off', 'low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(defaultEfforts('gpt-5.1-codex-max'), ['off', 'low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(defaultEfforts('deepseek-v4.1-flash-1214'), ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(sortEfforts(['high', 'off', 'xhigh', 'low']), ['off', 'low', 'high', 'xhigh'])
+})
+
+test('models still on the old 不思考 / 低 / 中 / 高 get every level once; a later choice stays', async () => {
+  const marker = join(mkdtempSync(join(tmpdir(), 'adg-efforts-')), 'efforts-upgraded')
+  const old = { off: null, low: 'low', medium: 'medium', high: 'high' }
+  const host = fakeHost({
+    relay: { api: 'openai-completions', baseURL: 'https://gw.example/v1', retryPolicy: RETRY_POLICY, compat: { supportsDeveloperRole: false }, models: [
+      { id: 'deepseek-v4.1-flash-1214', input: ['text', 'image'], reasoningEfforts: old },
+      { id: 'gpt-5.1', reasoningEfforts: old },
+      { id: 'own', reasoningEfforts: { low: 'low', high: 'high' } },
+      { id: 'plain' },
+    ] },
+  })
+  assert.equal(await addRouteDefaults(host.settings, 'llm-pi-ai', marker), 1)
+  const models = (host.user().providers as any).relay.models
+  assert.deepEqual(models[0], { id: 'deepseek-v4.1-flash-1214', input: ['text', 'image'], reasoningEfforts: { off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' } })
+  assert.deepEqual(models[1].reasoningEfforts, old, 'GPT-5.1 takes exactly these')
+  assert.deepEqual(models[2].reasoningEfforts, { low: 'low', high: 'high' }, 'levels chosen by hand stay')
+  assert.deepEqual(models[3], { id: 'plain' })
+  assert.ok(existsSync(marker))
+  // The person takes 最少 and 很高 off again: the next start leaves it.
+  await host.call('providers/save', { ...draft, id: 'relay', create: false, api: 'openai-completions', baseURL: 'https://gw.example/v1', models: [{ id: 'deepseek-v4.1-flash-1214', efforts: ['off', 'low', 'medium', 'high'] }] })
+  assert.equal(await addRouteDefaults(host.settings, 'llm-pi-ai', marker), 0)
+  assert.deepEqual((host.user().providers as any).relay.models[0].reasoningEfforts, old)
 })
 
 test('Chat Completions gateways send the system prompt as system, not developer', async () => {

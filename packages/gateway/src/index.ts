@@ -706,9 +706,9 @@ export class AdgGateway extends Service {
           this.broadcast('providers/changed', {})
         })
       }
-      // Routes saved before the retry policy and the `system` role existed get them once (see addRouteDefaults).
-      void addRouteDefaults(scoped.settings, config.providersNamespace ?? 'llm-pi-ai')
-        .then(n => { if (n > 0) ctx.logger('adg-gateway').info(`updated ${n} model route(s) with the retry policy or the system role`) })
+      // Routes saved before the retry policy, the `system` role and OpenAI's thinking levels existed get them once (see addRouteDefaults).
+      void addRouteDefaults(scoped.settings, config.providersNamespace ?? 'llm-pi-ai', config.dataDir === undefined ? undefined : join(config.dataDir, 'efforts-upgraded'))
+        .then(n => { if (n > 0) ctx.logger('adg-gateway').info(`updated ${n} model route(s) with the retry policy, the system role or the thinking levels`) })
         .catch(error => ctx.logger('adg-gateway').warn(`updating model routes failed: ${String(error)}`))
       const namespace = config.providersNamespace ?? 'llm-pi-ai'
       scoped.effect(() => {

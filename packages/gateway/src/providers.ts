@@ -8,10 +8,12 @@
  * re-registers routes on every settings change, so a saved route serves the
  * next request without a restart.
  */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { SettingsForms, SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import {
-  DEEPSEEK_API_KEY, ErrorCode, ProviderApi, RpcError,
+  DEEPSEEK_API_KEY, defaultEfforts, ErrorCode, ProviderApi, RpcError,
   type CredentialInfo, type ProviderBalance, type ProviderModel, type ProviderProfile, type RequestParams, type RequestResult,
 } from '@adg/protocol'
 import type { HostCredentials } from './credentials.ts'
@@ -138,12 +140,42 @@ export function needsSystemRole(profile: { readonly api?: unknown; readonly base
 const SYSTEM_ROLE_OP = (id: string): SettingsPathOp =>
   ({ op: 'set', path: ['providers', id, 'compat', 'supportsDeveloperRole'], value: false })
 
+/** The levels the 「思考」 switch used to give every model: a model with exactly these never chose its own. */
+const OLD_EFFORTS = ['high', 'low', 'medium', 'off']
+
+/** A stored model's `reasoningEfforts` for these levels: each sent as its own name, `off` as nothing. */
+const effortsField = (efforts: readonly string[]) => Object.fromEntries(efforts.map(e => [e, e === 'off' ? null : e]))
+
+/**
+ * A route's models with the old fixed thinking levels given the ones their
+ * 「思考」 switch gives now (defaultEfforts: OpenAI's levels); undefined when
+ * none has them.
+ */
+function upgradedModels(models: unknown): unknown[] | undefined {
+  if (!Array.isArray(models)) return undefined
+  let changed = false
+  const next = models.map(entry => {
+    const e = entry as { id?: unknown; reasoningEfforts?: unknown }
+    if (typeof e?.id !== 'string' || typeof e.reasoningEfforts !== 'object' || e.reasoningEfforts === null) return entry
+    if (Object.keys(e.reasoningEfforts).sort().join() !== OLD_EFFORTS.join()) return entry
+    const efforts = defaultEfforts(e.id)
+    if (efforts.slice().sort().join() === OLD_EFFORTS.join()) return entry
+    changed = true
+    return { ...e, reasoningEfforts: effortsField(efforts) }
+  })
+  return changed ? next : undefined
+}
+
 /**
  * Give routes saved before these defaults existed the retry policy
- * (RETRY_POLICY) and the `system` role (needsSystemRole), once.
+ * (RETRY_POLICY) and the `system` role (needsSystemRole), once; with
+ * `effortsMarker`, models still on the old 不思考 / 低 / 中 / 高 get every
+ * level their 「思考」 switch gives now, once per data folder (the marker
+ * file says it was done, so levels the person takes off stay off).
  * @returns how many routes were updated.
  */
-export async function addRouteDefaults(settings: ProvidersDeps['settings'], namespace: string): Promise<number> {
+export async function addRouteDefaults(settings: ProvidersDeps['settings'], namespace: string, effortsMarker?: string): Promise<number> {
+  const upgradeEfforts = effortsMarker !== undefined && !existsSync(effortsMarker)
   const descriptor = settings.describe({ redactSecrets: true }).find(d => d.ns === namespace)
   if (descriptor === undefined) return 0
   let routes = 0
@@ -156,10 +188,16 @@ export async function addRouteDefaults(settings: ProvidersDeps['settings'], name
       // The effective value, so a base layer's api or baseURL counts too.
       ...(needsSystemRole(effective[id] ?? profile) ? [SYSTEM_ROLE_OP(id)] : []),
     ]
+    const models = upgradeEfforts ? upgradedModels(profile.models) : undefined
+    if (models !== undefined) route.push({ op: 'set', path: ['providers', id, 'models'], value: models })
     if (route.length > 0) routes += 1
     return route
   })
   if (ops.length > 0) await settings.mutate(namespace, ops, descriptor.revision)
+  if (upgradeEfforts) {
+    mkdirSync(dirname(effortsMarker), { recursive: true })
+    writeFileSync(effortsMarker, `${new Date().toISOString()}\n`)
+  }
   return routes
 }
 
@@ -204,7 +242,7 @@ function storedModel(model: ProviderModel): Record<string, unknown> {
     ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
     ...(model.input === undefined ? {} : { input: [...model.input] }),
     // Each level is sent as its own name; `off` sends no thinking field.
-    ...(model.efforts === undefined || model.efforts.length === 0 ? {} : { reasoningEfforts: Object.fromEntries(model.efforts.map(e => [e, e === 'off' ? null : e])) }),
+    ...(model.efforts === undefined || model.efforts.length === 0 ? {} : { reasoningEfforts: effortsField(model.efforts) }),
   }
 }
 

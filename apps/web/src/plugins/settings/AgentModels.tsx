@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
-import type { AgentModels, ModelCatalog, ModelSelection } from '@adg/protocol'
+import { EFFORT_LABELS, type AgentModels, type ModelCatalog, type ModelSelection } from '@adg/protocol'
 import { agentOf, MAIN, useRoles, type Agent } from '../../agents.ts'
 import { useModelCatalog, useStore } from '../../hooks.ts'
 import { Select, type SelectOption } from '../../components/Select.tsx'
@@ -23,11 +23,8 @@ function parse(value: string): ModelSelection | null {
   return { provider: provider!, model: rest.join('/') }
 }
 
-/** Thinking levels in words; unknown ids show as they are. */
-const EFFORT: Readonly<Record<string, string>> = {
-  off: '不思考', none: '不思考', minimal: '最少', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最大',
-}
-export const effortLabel = (id: string, name?: string) => EFFORT[id] ?? (name !== undefined && name !== id ? name : id)
+/** A thinking level in words (EFFORT_LABELS); an unknown id shows by its name. */
+export const effortLabel = (id: string, name?: string) => EFFORT_LABELS[id] ?? (name !== undefined && name !== id ? name : id)
 
 function modelOf(catalog: ModelCatalog, s: ModelSelection) {
   return catalog.groups.find(g => g.id === s.provider)?.models.find(m => m.id === s.model)
