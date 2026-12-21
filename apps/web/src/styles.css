@@ -206,7 +206,9 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
  */
 .rail { position: relative; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 8px 0 4px; }
 .rail-top, .rail-items, .rail-games { display: flex; flex-direction: column; gap: 4px; padding: 0 8px; }
-.rail-items { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+/* Scrolls (wheel, touch, keyboard) without a bar: a bar takes room the narrow rail does not have. */
+.rail-items { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.rail-items::-webkit-scrollbar { display: none; }
 .rail-top { flex-shrink: 0; }
 .rail-games { padding: 0; }
 .rail-footer { display: flex; flex-direction: column; gap: 4px; margin: 0 8px; padding-top: 10px; border-top: 1px solid var(--border); }
