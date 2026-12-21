@@ -137,6 +137,7 @@ const until = async (what, check, ms = 30_000) => {
 }
 
 let interveneBefore
+let shellBefore
 try {
   for (const cap of ['runs', 'monitor', 'notify', 'feishu']) if (!gateway.capabilities.includes(cap)) fail(`capability ${cap} missing; rebuild and restart pnpm dev:host`)
 
@@ -148,6 +149,10 @@ try {
   // M3 behaviour: what L0 leaves goes straight to the user (M5's agent step is e2e:intervene).
   interveneBefore = (await rpc('monitor/settings', {})).intervene
   if (interveneBefore !== undefined) await rpc('monitor/settings/set', { intervene: 'off' })
+
+  // Approvals are allowed at once unless an area asks first: the commands below must ask, to check where approvals go.
+  shellBefore = (await rpc('permissions/get', {})).areas?.shell ?? 'default'
+  await rpc('permissions/area/set', { area: 'shell', policy: 'ask' })
 
   // 1. Feishu
   await rpc('credentials/set', { ref: SECRET_REF, value: 'secret-ok' })
@@ -250,6 +255,7 @@ try {
   for (const m of feishu.messages.slice(-5)) console.error(`  last Feishu ${m.kind} → ${m.to ?? m.parentId ?? m.id}: ${m.text.slice(0, 120).replace(/\n/g, ' ')}`)
   process.exitCode = 1
 } finally {
+  if (shellBefore !== undefined) await rpc('permissions/area/set', { area: 'shell', policy: shellBefore }).catch(() => {})
   if (interveneBefore !== undefined) await rpc('monitor/settings/set', { intervene: interveneBefore }).catch(() => {})
   for (const run of (await rpc('runs/list', { scriptId: ID }).catch(() => ({ items: [] }))).items) if (run.endedAt === undefined) await rpc('runs/stop', { runId: run.id }).catch(() => {})
   await rpc('scripts/remove', { id: ID }).catch(() => {})

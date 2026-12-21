@@ -30,7 +30,10 @@ test('each area keeps its own policy on top of the mode, saved and read back; un
   const again = new Permissions(file)
   await again.load()
   assert.deepEqual(again.state().areas, { web: 'allow' })
-  assert.equal(again.mode, 'ask')
+  assert.equal(again.mode, 'standard', 'the old 每次确认 is read as standard')
+  assert.equal(again.sandboxed, false, 'no sandbox unless 运行命令 asks first')
+  await again.setArea('shell', 'ask')
+  assert.equal(again.sandboxed, true)
 })
 
 test('areas set to 不允许 hide their tools from agents; dsh\'s own (shell) only refuse when they ask', async () => {

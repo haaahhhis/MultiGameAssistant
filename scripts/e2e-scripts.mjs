@@ -58,6 +58,7 @@ if (before.scripts.some(s => s.id === 'maa' || s.id === 'stranger-tool')) {
   process.exit(1)
 }
 let llm
+let installBefore
 try {
   await call('scripts/settings/set', { apiBase: github.url, downloadMirror: '' })
   step('point the library at the fake GitHub', github.url)
@@ -101,7 +102,9 @@ try {
     await github2.close()
   }
 
-  // The agent installs a repository no built-in pack describes: approval first.
+  // The agent installs a repository no built-in pack describes: approval first (asked when 「安装、更新、删除脚本」 is set to 先问我).
+  installBefore = (await call('permissions/get', {})).areas?.['scripts-install'] ?? 'default'
+  await call('permissions/area/set', { area: 'scripts-install', policy: 'ask' })
   const github3 = await startFakeGitHub({ repos: { [STRANGER]: [{ tag: 'v0.3.0', assets: [{ name: 'stranger-tool-windows-amd64.zip', content: makeZip({ 'stranger.exe': 'MZ' }) }] }] } })
   try {
     await call('scripts/settings/set', { apiBase: github3.url })
@@ -141,6 +144,7 @@ try {
   console.error(`\n✘ failed after: ${steps.join(' → ') || 'nothing'}\n  ${error.message}`)
   process.exitCode = 1
 } finally {
+  if (installBefore !== undefined) await call('permissions/area/set', { area: 'scripts-install', policy: installBefore }).catch(() => {})
   for (const id of ['maa', 'stranger-tool']) await call('scripts/remove', { id, deleteFiles: true }).catch(() => {})
   const { tokenConfigured: _ignored, ...settings } = original
   await call('scripts/settings/set', settings).catch(() => {})

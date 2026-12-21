@@ -1,10 +1,12 @@
 /**
- * How much the agent may do without asking: `ask` (default) — dsh's sandbox
- * confines commands and every approval goes to the user; `full` — no sandbox
- * and every approval is answered "allow" at once (the user chose so in
- * 设置 → 权限). The last auto-allowed actions are kept so the user can see
+ * What the agent may do without asking (设置 → 权限). Sessions run without a
+ * sandbox and approvals are answered "allow" at once: the app interferes only
+ * where @adg/guard holds it — a script's own files, and the app's own folders
+ * (read-only). The mode decides only about script files: `standard`
+ * (default) opens them per script, by the grant on its page; `full` opens
+ * every script's. The last auto-allowed actions are kept so the user can see
  * what happened. Each area of what the agent can do (protocol AGENT_AREAS) can
- * have its own policy on top of the mode. Saved in `<dataDir>/permissions.json`.
+ * be set to ask first or not be allowed. Saved in `<dataDir>/permissions.json`.
  */
 import { readFile } from 'node:fs/promises'
 import { mkdirSync } from 'node:fs'
@@ -12,14 +14,18 @@ import { dirname } from 'node:path'
 import { writeFileAtomic } from '@adg/protocol/node'
 import { AGENT_AREAS, AreaPolicy, areaOf, type PermissionMode, type PermissionsState } from '@adg/protocol'
 
-/** dsh permission preset names (packages/bundle/cordis.patch.yml, row `permission`). */
-export const PRESET = { ask: 'workspace-write', full: 'full-access' } as const
+/**
+ * The dsh permission presets the app's sessions run with (packages/bundle/cordis.patch.yml, row
+ * `permission`): `open`, no sandbox, approvals answered here; `sandboxed` while 「运行命令、改文件」 is set
+ * to 先问我 — dsh's own commands only ask when they leave the sandbox, so without one they never would.
+ */
+export const PRESET = { open: 'full-access', sandboxed: 'workspace-write' } as const
 
 const KEEP_RECENT = 50
 
 export class Permissions {
   readonly #file: string | undefined
-  #mode: PermissionMode = 'ask'
+  #mode: PermissionMode = 'standard'
   #since: number | undefined
   #areas: Record<string, AreaPolicy> = {}
   #recent: PermissionsState['recent'] = []
@@ -43,7 +49,7 @@ export class Permissions {
         if (parsed.success && parsed.data !== 'default' && AGENT_AREAS.some(a => a.id === id)) this.#areas[id] = parsed.data
       }
     } catch {
-      // first start: ask
+      // first start: standard
     }
   }
 
@@ -59,6 +65,11 @@ export class Permissions {
     if (policy === 'default') delete this.#areas[id]
     else this.#areas[id] = policy
     await this.#save()
+  }
+
+  /** Whether dsh's own commands run in its sandbox: only while 「运行命令、改文件」 is set to ask first. */
+  get sandboxed(): boolean {
+    return this.#areas['shell'] === 'ask'
   }
 
   /** The policy for a tool: its area's, `default` when the area follows the mode (or the tool is in none). */

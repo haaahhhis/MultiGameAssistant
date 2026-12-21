@@ -506,13 +506,9 @@ export class AdgGateway extends Service {
         this.refusals.record(requester, { kind: 'user-declined', tool: request.toolName, scope, reason: '用户这一轮已经拒绝过' })
         return Promise.resolve('rejected' as const)
       }
-      if (policy === 'allow') {
-        this.permissions.allowed({ at: Date.now(), sessionId: request.agent.session.id, toolName: request.toolName, ...(request.reason === undefined ? {} : { reason: request.reason }) })
-        this.broadcast('permissions/changed', this.permissions.state())
-        return Promise.resolve('allowed-once' as const)
-      }
-      // Full access (设置 → 权限): the user said yes to everything in advance.
-      if (this.permissions.mode === 'full' && policy !== 'ask') {
+      // Allowed at once unless 设置 → 权限 says to ask first: the app holds the agent back only where @adg/guard
+      // does (a script's own files, the app's own folders), and that is decided before any approval.
+      if (policy !== 'ask') {
         this.permissions.allowed({ at: Date.now(), sessionId: request.agent.session.id, toolName: request.toolName, ...(request.reason === undefined ? {} : { reason: request.reason }) })
         this.broadcast('permissions/changed', this.permissions.state())
         return Promise.resolve('allowed-once' as const)
@@ -559,17 +555,18 @@ export class AdgGateway extends Service {
       },
     }), 'adg-gateway capability questions')
 
-    // ── permissions: the sandbox preset of every session follows the mode ──
+    // ── permissions: the app's sessions run without a sandbox (in it while 运行命令 asks first), approvals answered here ──
     this.permissions = new Permissions(config.dataDir === undefined ? undefined : join(config.dataDir, 'permissions.json'))
     const presetFor = (session: PresetSession) => {
       const presets = ctx.get('permissionPresets' as never) as PresetService | undefined
       if (presets === undefined || !this.isOwn(session.id)) return
-      const name = PRESET[this.permissions.mode]
+      const sandboxed = this.permissions.sandboxed
+      const name = sandboxed ? PRESET.sandboxed : PRESET.open
       try {
         // A shared dsh keeps the person's own preset table, which has no full-access (no sandbox, approvals
         // still asked: dsh's `never` would refuse the app's own approvals). Its two settings go on directly,
         // as a preset would put them (dsh-sandbox-policy setSandboxMode, dsh-user-approval setApprovalPolicy).
-        if (this.shared && this.permissions.mode === 'full') {
+        if (this.shared && !sandboxed) {
           if (presets.current(session) !== 'custom') {
             session.append?.('sandbox/mode', { mode: 'danger-full-access' })
             session.append?.('approval/policy', { policy: 'ask' })
@@ -672,6 +669,7 @@ export class AdgGateway extends Service {
           await this.permissions.setArea(area, policy)
           log.info(`permissions: ${area} → ${policy}`)
           for (const agent of this.agents.values()) this.narrow(agent)
+          if (area === 'shell') everySession()
           const state = this.permissions.state()
           this.broadcast('permissions/changed', state)
           return state
@@ -2168,7 +2166,7 @@ Content-Length: 0
     return this.workspace
   }
 
-  /** The user turned on full access (设置 → 权限): no sandbox, no approvals, no guard on scripts (the app's own folders stay guarded). */
+  /** The user turned on full access (设置 → 权限): every script's files open, not only those granted (the app's own folders stay read-only). */
   fullAccess(): boolean {
     return this.permissions.mode === 'full'
   }

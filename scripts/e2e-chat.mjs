@@ -47,8 +47,12 @@ const until = async (check, ms = 20_000) => {
   throw new Error('timed out')
 }
 
+// Approvals are allowed at once unless an area asks first: this run checks the round trip of one.
+let shellBefore
 try {
   step('initialize', gateway.capabilities.join(', '))
+  shellBefore = (await call('permissions/get', {})).areas?.shell ?? 'default'
+  await call('permissions/area/set', { area: 'shell', policy: 'ask' })
   await saveFakeProvider(call, `${llm.url}/v1`)
   step('register fake provider', `${llm.url}/v1`)
 
@@ -104,6 +108,7 @@ try {
   if (tools.length > 0) console.error(`  tools offered to the model: ${tools.join(', ')}`)
   process.exitCode = 1
 } finally {
+  if (shellBefore !== undefined) await call('permissions/area/set', { area: 'shell', policy: shellBefore }).catch(() => {})
   await removeFakeProvider(call)
   gateway.close()
   await llm.close()

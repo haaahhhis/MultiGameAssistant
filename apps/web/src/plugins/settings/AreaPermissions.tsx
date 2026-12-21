@@ -5,10 +5,10 @@ import { Icon } from '../../components/Icons.tsx'
 import { useStore } from '../../hooks.ts'
 import { errorText } from '../scripts/data.ts'
 
+/** 允许 is the default now (no sandbox, no questions): an area saved as `allow` shows as it. */
 const POLICIES: readonly { policy: AreaPolicy; label: string; hint: string }[] = [
-  { policy: 'default', label: '默认', hint: '跟着上面的模式走' },
-  { policy: 'allow', label: '允许', hint: '不问你，直接做' },
-  { policy: 'ask', label: '先问我', hint: '每次都先问你，「完全访问」时也问' },
+  { policy: 'default', label: '允许', hint: '不问你，直接做' },
+  { policy: 'ask', label: '先问我', hint: '每次都先问你' },
   { policy: 'deny', label: '不允许', hint: 'agent 不能做，会告诉你被关掉了' },
 ]
 
@@ -26,7 +26,7 @@ const INTERVENE: readonly { value: MonitorSettings['intervene']; label: string }
 
 /**
  * 设置 → 权限, by area: everything the agent can do on its own, each allowed
- * without asking, asked every time, or not allowed — on top of the mode above.
+ * without asking (the default), asked every time, or not allowed.
  * 主动干预 is the monitor's own setting (what happens when a script fails);
  * 脚本有新版本时 the script library's (`autoUpdate`).
  */
@@ -103,7 +103,8 @@ export function AreaPermissions({ client, state, onState }: { client: AdgClient;
           </div>
         )}
         {AGENT_AREAS.map(area => {
-          const current = state.areas[area.id] ?? 'default'
+          const saved = state.areas[area.id] ?? 'default'
+          const current = saved === 'allow' ? 'default' : saved
           return (
             <div key={area.id} className="area-row">
               <div className="area-text">
