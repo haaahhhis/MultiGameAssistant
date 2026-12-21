@@ -180,7 +180,8 @@ export class QQBot implements Channel {
         if (generation !== this.#generation) return
         this.#connection = state
         this.#error = error
-        this.#setCheck('ws', state === 'connected' ? true : state === 'failed' ? false : null, state === 'failed' ? error : undefined)
+        // Connecting again (after a drop, the computer waking up) shows why the last try failed, if it did.
+        this.#setCheck('ws', state === 'connected' ? true : state === 'failed' ? false : null, state === 'failed' ? error : state === 'connecting' && error !== undefined ? `正在重新连接（上次：${error}）` : undefined)
         if (state === 'connected') this.#retries = 0
         this.#options.changed()
       })

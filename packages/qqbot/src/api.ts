@@ -9,6 +9,13 @@
  * - Gateway: GET /gateway gives the address; Hello → Identify (intents
  *   GROUP_AND_C2C_EVENT) → READY; heartbeats with the last sequence; after a
  *   drop, Resume with the session, else Identify again.
+ * - Staying connected: a connection can die without closing (the screen off
+ *   and the machine asleep, Wi-Fi gone): a heartbeat QQ did not acknowledge by
+ *   the next one, a connection not READY within a while, or the clock jumping
+ *   ahead (the process was suspended) drops it and connects again at once.
+ *   Connecting again never gives up while the network is down: it waits
+ *   longer each time, up to a minute; only the close codes after which
+ *   connecting cannot help (wrong credentials, a banned bot) stop it.
  * - Send: POST /v2/users/{openid}/messages, text (msg_type 0) or markdown
  *   (msg_type 2, open to every bot in direct messages), which may carry a
  *   keyboard of buttons. Ours are command buttons that send at once (action
@@ -129,6 +136,14 @@ const INTENTS = 1 << 25
 const TOKEN_MARGIN_MS = 60_000
 const RECONNECT_DELAYS_MS = [1_000, 5_000, 15_000, 30_000, 60_000]
 const SEEN_KEPT = 500
+/** A request to the open platform gives up after this long (after a wake the network may hang rather than fail). */
+const REQUEST_TIMEOUT_MS = 30_000
+/** A connection not READY (or RESUMED) this long after it opened is dropped. */
+const READY_TIMEOUT_MS = 30_000
+/** How often the clock is checked for a jump (the process suspended while the machine slept). */
+const WATCH_EVERY_MS = 10_000
+/** A tick this much later than due means the process did not run in between. */
+const SLEPT_MS = 30_000
 
 export interface HttpApiOptions {
   readonly appId: string
@@ -138,6 +153,12 @@ export interface HttpApiOptions {
   readonly fetch?: typeof fetch
   readonly WebSocket?: typeof WebSocket
   readonly now?: () => number
+  /** Waits before connecting again after a drop; the last repeats. @default [1s, 5s, 15s, 30s, 1min] */
+  readonly reconnectDelaysMs?: readonly number[]
+  /** How long a new connection may take to be READY. @default 30s */
+  readonly readyTimeoutMs?: number
+  /** How often the clock is checked for a jump; 0: not checked. @default 10s */
+  readonly watchEveryMs?: number
   readonly log: { info(message: string): void; warn(message: string): void }
 }
 
@@ -146,70 +167,135 @@ export function httpApi(options: HttpApiOptions): QQApi {
   const doFetch = options.fetch ?? fetch
   const Socket = options.WebSocket ?? WebSocket
   const now = options.now ?? Date.now
+  const delays = options.reconnectDelaysMs ?? RECONNECT_DELAYS_MS
+  const readyTimeout = options.readyTimeoutMs ?? READY_TIMEOUT_MS
+  const watchEvery = options.watchEveryMs ?? WATCH_EVERY_MS
   let cached: { token: string; until: number } | undefined
   let state: ConnectionState = 'idle'
   let socket: WebSocket | undefined
   let closed = false
   let heartbeat: ReturnType<typeof setInterval> | undefined
+  let readyTimer: ReturnType<typeof setTimeout> | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let watch: ReturnType<typeof setInterval> | undefined
   let session: { id: string; seq: number | null } | undefined
   let attempts = 0
+  let listeners: { handlers: { message(event: QQMessage): void }; onState: (state: ConnectionState, error?: string) => void } | undefined
   const seen = new Set<string>()
 
   const token = async (): Promise<string> => {
     if (cached !== undefined && now() < cached.until - TOKEN_MARGIN_MS) return cached.token
-    const response = await doFetch(`${base}/app/getAppAccessToken`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId: options.appId, clientSecret: options.secret }) })
+    const response = await doFetch(`${base}/app/getAppAccessToken`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId: options.appId, clientSecret: options.secret }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
     const body = await response.json().catch(() => ({})) as { access_token?: string; expires_in?: number | string; code?: number; message?: string }
     if (typeof body.access_token !== 'string' || body.access_token === '') throw platformError('获取凭证', body.code, body.message ?? `HTTP ${response.status}`)
     cached = { token: body.access_token, until: now() + Number(body.expires_in ?? 7200) * 1000 }
     return cached.token
   }
 
-  const request = async <T>(what: string, method: string, path: string, body?: unknown): Promise<T> => {
+  const request = async <T>(what: string, method: string, path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> => {
     const response = await doFetch(`${base}${path}`, {
       method,
       headers: { Authorization: `QQBot ${await token()}`, 'Content-Type': 'application/json; charset=utf-8' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     const text = await response.text()
-    const parsed = (text === '' ? {} : JSON.parse(text)) as T & { err_code?: number; code?: number; message?: string }
+    let json: unknown = {}
+    try { json = text === '' ? {} : JSON.parse(text) } catch { json = { message: `HTTP ${response.status}` } }
+    const parsed = json as T & { err_code?: number; code?: number; message?: string }
     const code = parsed.err_code ?? (response.ok ? undefined : parsed.code)
     if (!response.ok || (code !== undefined && code !== 0)) throw platformError(what, code, parsed.message ?? `HTTP ${response.status}`)
     return parsed
   }
 
-  const setState = (next: ConnectionState, error: string | undefined, onState: (state: ConnectionState, error?: string) => void) => {
+  const setState = (next: ConnectionState, error?: string) => {
     state = next
-    onState(next, error)
+    listeners?.onState(next, error)
   }
 
-  const open = async (handlers: { message(event: QQMessage): void }, onState: (state: ConnectionState, error?: string) => void): Promise<void> => {
+  /** Stop listening to a connection: what it does from now on counts for nothing. @returns whether it was the one in use. */
+  const detach = (ws: WebSocket): boolean => {
+    if (socket !== ws) return false
+    socket = undefined
+    clearInterval(heartbeat)
+    heartbeat = undefined
+    clearTimeout(readyTimer)
+    readyTimer = undefined
+    return true
+  }
+
+  /** Connect again after a while (at once: `soon`); a failed try schedules the next, waiting longer each time. */
+  const reconnect = (why: string, error?: string, soon = false): void => {
+    if (closed || reconnectTimer !== undefined) return
+    setState('connecting', error)
+    const delay = soon ? 0 : delays[Math.min(attempts, delays.length - 1)] ?? 0
+    attempts++
+    options.log.info(`qq: ${why}, connecting again in ${Math.round(delay / 1000)}s`)
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined
+      void open().catch(error => {
+        if (closed) return
+        if (isFatal(error)) setState('failed', messageOf(error))
+        else reconnect(`connecting failed (${messageOf(error)})`, messageOf(error))
+      })
+    }, delay)
+    reconnectTimer.unref?.()
+  }
+
+  /** Give up on a connection that went quiet or never became ready (its close may never come) and connect again. */
+  const drop = (ws: WebSocket, why: string, soon: boolean): void => {
+    if (!detach(ws)) return
+    try { ws.close(4000) } catch { /* already closing */ }
+    reconnect(why, undefined, soon)
+  }
+
+  const open = async (): Promise<void> => {
     if (closed) return
-    setState('connecting', undefined, onState)
+    if (state !== 'connecting') setState('connecting')
     const { url } = await request<{ url: string }>('获取连接地址', 'GET', '/gateway')
+    if (closed) return
     const ws = new Socket(url)
     socket = ws
+    readyTimer = setTimeout(() => drop(ws, 'the gateway was not ready in time', false), readyTimeout)
+    readyTimer.unref?.()
+    /** Whether QQ acknowledged the last heartbeat. */
+    let acked = true
     const send = (payload: object) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload)) }
     ws.addEventListener('message', event => {
+      if (socket !== ws) return
       let payload: { op?: number; d?: unknown; s?: number; t?: string }
       try { payload = JSON.parse(String(event.data)) as typeof payload } catch { return }
       if (typeof payload.s === 'number' && session !== undefined) session.seq = payload.s
       if (payload.op === 10) {
         const interval = Number((payload.d as { heartbeat_interval?: number } | undefined)?.heartbeat_interval ?? 41_250)
         clearInterval(heartbeat)
-        heartbeat = setInterval(() => send({ op: 1, d: session?.seq ?? null }), interval)
+        acked = true
+        heartbeat = setInterval(() => {
+          // The last one went unanswered: the connection is dead even if it never closed.
+          if (!acked) return drop(ws, 'a heartbeat was not acknowledged', true)
+          acked = false
+          send({ op: 1, d: session?.seq ?? null })
+        }, interval)
         heartbeat.unref?.()
         void token().then(t => {
           if (session !== undefined) send({ op: 6, d: { token: `QQBot ${t}`, session_id: session.id, seq: session.seq } })
           else send({ op: 2, d: { token: `QQBot ${t}`, intents: INTENTS, shard: [0, 1], properties: {} } })
-        }, error => { setState('failed', messageOf(error), onState); ws.close() })
-      } else if (payload.op === 0 && payload.t === 'READY') {
-        session = { id: String((payload.d as { session_id?: string }).session_id ?? ''), seq: payload.s ?? null }
+        }, error => {
+          if (!isFatal(error)) return drop(ws, `no token (${messageOf(error)})`, false)
+          detach(ws)
+          ws.close()
+          setState('failed', messageOf(error))
+        })
+      } else if (payload.op === 11) {
+        acked = true
+      } else if (payload.op === 0 && (payload.t === 'READY' || payload.t === 'RESUMED')) {
+        if (payload.t === 'READY') session = { id: String((payload.d as { session_id?: string }).session_id ?? ''), seq: payload.s ?? null }
+        clearTimeout(readyTimer)
+        readyTimer = undefined
         attempts = 0
-        setState('connected', undefined, onState)
-      } else if (payload.op === 0 && payload.t === 'RESUMED') {
-        attempts = 0
-        setState('connected', undefined, onState)
+        setState('connected')
       } else if (payload.op === 0 && payload.t === 'C2C_MESSAGE_CREATE') {
         const d = payload.d as { id?: string; content?: string; author?: { user_openid?: string; id?: string; username?: string }; attachments?: { content_type?: string; url?: string }[] }
         const id = String(d.id ?? '')
@@ -221,7 +307,7 @@ export function httpApi(options: HttpApiOptions): QQApi {
         const images = (d.attachments ?? [])
           .filter(a => typeof a.url === 'string' && a.url !== '' && (a.content_type === undefined || a.content_type.startsWith('image/')))
           .map(a => ({ url: /^https?:\/\//i.test(a.url!) ? a.url! : `https://${a.url!.replace(/^\/+/, '')}`, ...(a.content_type === undefined ? {} : { contentType: a.content_type }) }))
-        handlers.message({ id, openId, text: (d.content ?? '').trim(), ...(d.author?.username ? { name: d.author.username } : {}), ...(images.length === 0 ? {} : { images }) })
+        listeners?.handlers.message({ id, openId, text: (d.content ?? '').trim(), ...(d.author?.username ? { name: d.author.username } : {}), ...(images.length === 0 ? {} : { images }) })
       } else if (payload.op === 7) {
         ws.close(4009)
       } else if (payload.op === 9) {
@@ -231,21 +317,41 @@ export function httpApi(options: HttpApiOptions): QQApi {
       }
     })
     ws.addEventListener('close', event => {
-      clearInterval(heartbeat)
-      if (socket !== ws || closed) return
+      if (!detach(ws) || closed) return
       const fatal = FATAL_CLOSE[event.code]
       if (fatal !== undefined) {
-        setState('failed', fatal, onState)
+        setState('failed', fatal)
         return
       }
       if (event.code === 4006 || event.code === 4007) session = undefined
-      setState('connecting', undefined, onState)
-      const delay = RECONNECT_DELAYS_MS[Math.min(attempts++, RECONNECT_DELAYS_MS.length - 1)]!
-      options.log.info(`qq: gateway closed (${event.code}), connecting again in ${Math.round(delay / 1000)}s`)
-      reconnectTimer = setTimeout(() => { void open(handlers, onState).catch(error => setState('failed', messageOf(error), onState)) }, delay)
-      reconnectTimer.unref?.()
+      reconnect(`gateway closed (${event.code})`)
     })
     ws.addEventListener('error', () => { /* the close that follows says what to do */ })
+  }
+
+  /**
+   * The clock, checked every few seconds: a tick far later than due means the process did not run (the
+   * machine slept, the screen off). Its connection is most likely dead by now: connect again at once.
+   */
+  const startWatch = (): void => {
+    clearInterval(watch)
+    if (watchEvery <= 0) return
+    let last = now()
+    watch = setInterval(() => {
+      const at = now()
+      const late = at - last - watchEvery
+      last = at
+      if (late < SLEPT_MS || closed) return
+      options.log.info(`qq: the clock jumped ${Math.round(late / 1000)}s ahead (the computer slept?)`)
+      attempts = 0
+      if (socket !== undefined) drop(socket, 'woke up', true)
+      else if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = undefined
+        reconnect('woke up', undefined, true)
+      }
+    }, watchEvery)
+    watch.unref?.()
   }
 
   const sendMessage = async (openId: string, message: QQOutgoing, reply?: { readonly msgId: string; readonly seq: number }): Promise<string> => {
@@ -273,20 +379,26 @@ export function httpApi(options: HttpApiOptions): QQApi {
     async sendImage(openId, image, name) {
       const sent = await request<{ id?: string }>('发送图片', 'POST', `/v2/users/${encodeURIComponent(openId)}/files`, {
         file_type: 1, file_name: name, file_data: image.toString('base64'), srv_send_msg: true,
-      })
+      }, 120_000)
       return sent.id ?? ''
     },
     async connect(handlers, onState) {
       closed = false
-      await open(handlers, onState)
+      listeners = { handlers, onState }
+      attempts = 0
+      startWatch()
+      await open()
     },
     connectionState: () => state,
     close() {
       closed = true
-      clearInterval(heartbeat)
+      listeners = undefined
+      clearInterval(watch)
       clearTimeout(reconnectTimer)
-      socket?.close()
-      socket = undefined
+      reconnectTimer = undefined
+      const ws = socket
+      if (ws !== undefined) detach(ws)
+      ws?.close()
       session = undefined
       state = 'idle'
     },
@@ -311,6 +423,14 @@ export function keyboardOf(rows: readonly (readonly QQButton[])[]): object {
 function platformError(what: string, code: number | undefined, detail: string): QQError {
   const hint = code === undefined ? undefined : HINTS[code]
   return new QQError(`${what}失败：${hint ?? detail}${code === undefined ? '' : `（${code}）`}`, code)
+}
+
+/** Codes after which trying again cannot help: wrong credentials, a bot that is gone or banned. */
+const FATAL_CODES = new Set([100007, 100016, 10004, 11265])
+
+/** An error connecting again would only repeat (anything else — the network, a timeout, a 5xx — is worth another try). */
+function isFatal(error: unknown): boolean {
+  return error instanceof QQError && error.code !== undefined && FATAL_CODES.has(error.code)
 }
 
 function messageOf(error: unknown): string {

@@ -25,7 +25,7 @@ export interface FakeQQSent {
   readonly image?: { readonly name: string; readonly bytes: Buffer }
 }
 
-export async function startFakeQQ(options: { appId: string; secret: string; port?: number }) {
+export async function startFakeQQ(options: { appId: string; secret: string; port?: number; heartbeatMs?: number }) {
   const sent: FakeQQSent[] = []
   const identified: { intents: number }[] = []
   const resumed: string[] = []
@@ -33,7 +33,14 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
   let socket: WebSocket | undefined
   let seq = 0
   let messages = 0
+  let connections = 0
   const refuse = { keyboard: false, markdown: false, stream: false, tooFast: 0, image: false }
+  /**
+   * `silent`: the connection in use stays open but nothing comes through either way (a machine asleep, a
+   * network gone without a close); a new connection is answered again. `gateway`: this many next /gateway
+   * requests fail (the network not back yet).
+   */
+  const outage: { silent: WebSocket | undefined; gateway: number } = { silent: undefined, gateway: 0 }
   const streams = new Map<string, { message: { text: string; stream: { id: string; pieces: string[]; done: boolean } } & FakeQQSent; index: number }>()
   const token = `tok-${options.appId}`
 
@@ -52,7 +59,10 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
       return reply(200, { access_token: token, expires_in: '7200' })
     }
     if (req.headers.authorization !== `QQBot ${token}`) return reply(401, { err_code: 11243, message: 'token invalid' })
-    if (url.pathname === '/gateway') return reply(200, { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/websocket` })
+    if (url.pathname === '/gateway') {
+      if (outage.gateway > 0) { outage.gateway--; return reply(502, { code: 502, message: 'bad gateway' }) }
+      return reply(200, { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/websocket` })
+    }
     const streamTo = /^\/v2\/users\/([^/]+)\/stream_messages$/.exec(url.pathname)
     if (streamTo !== null && req.method === 'POST') {
       const body = JSON.parse(await read(req)) as { input_mode?: string; input_state?: number; index?: number; content_raw?: string; msg_id?: string; msg_seq?: number; stream_msg_id?: string; is_wakeup?: boolean }
@@ -115,8 +125,10 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
   const wss = new WebSocketServer({ server, path: '/websocket' })
   wss.on('connection', ws => {
     socket = ws
-    ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } }))
+    connections++
+    ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: options.heartbeatMs ?? 30_000 } }))
     ws.on('message', data => {
+      if (outage.silent === ws) return
       const payload = JSON.parse(String(data)) as { op: number; d: { token?: string; intents?: number; session_id?: string } }
       if (payload.op === 2) {
         if (payload.d.token !== `QQBot ${token}`) { ws.close(4004); return }
@@ -141,13 +153,20 @@ export async function startFakeQQ(options: { appId: string; secret: string; port
     /** Turn down messages with a keyboard, any markdown, or streams; `tooFast`: this many next pieces of a stream, as too frequent. */
     refuse,
     connected: () => socket !== undefined && socket.readyState === socket.OPEN,
+    outage,
+    /** How many times the bot has opened the gateway connection. */
+    connections: () => connections,
+    /** The connection in use goes quiet without closing (see `outage.silent`). */
+    silence() { outage.silent = socket },
     /** A person's direct message to the bot; `repeat` sends the same message twice, as QQ may; `images`: pictures with it (their addresses). @returns its id. */
     sendMessage(input: { openId: string; text: string; repeat?: boolean; images?: { url: string; contentType?: string }[] }): string {
       const id = `ROBOT1.0_in_${++messages}`
       const attachments = input.images?.map(i => ({ content_type: i.contentType ?? 'image/jpeg', filename: 'photo.jpg', url: i.url }))
       const frame = JSON.stringify({ op: 0, s: ++seq, t: 'C2C_MESSAGE_CREATE', id: `C2C_MESSAGE_CREATE:${id}`, d: { id, content: input.text, author: { id: input.openId, user_openid: input.openId }, timestamp: new Date().toISOString(), ...(attachments === undefined ? {} : { attachments }) } })
-      socket?.send(frame)
-      if (input.repeat === true) socket?.send(frame)
+      if (outage.silent !== socket) {
+        socket?.send(frame)
+        if (input.repeat === true) socket?.send(frame)
+      }
       return id
     },
     /** Drop the connection the way the gateway does when it wants a reconnect. */

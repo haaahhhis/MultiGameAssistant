@@ -118,6 +118,65 @@ test('after the gateway drops the connection, it resumes the session', async () 
   }
 })
 
+/** The gateway alone, on a fake QQ: its states as they come, and a clock that can jump ahead. */
+async function gateway(options: { heartbeatMs?: number; watchEveryMs?: number; reconnectDelaysMs?: number[] } = {}) {
+  const fake = await startFakeQQ({ appId: APP_ID, secret: 'secret-ok', ...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }) })
+  let skew = 0
+  const states: { state: string; error?: string | undefined }[] = []
+  const api = httpApi({
+    appId: APP_ID, secret: 'secret-ok', base: fake.base, log, now: () => Date.now() + skew,
+    reconnectDelaysMs: options.reconnectDelaysMs ?? [20], watchEveryMs: options.watchEveryMs ?? 0,
+  })
+  await api.connect({ message() {} }, (state, error) => states.push({ state, error }))
+  await until('connected', () => api.connectionState() === 'connected')
+  return { fake, api, states, jump: (ms: number) => { skew += ms } }
+}
+
+test('a connection that goes quiet without closing (heartbeats unanswered) is dropped and resumed', async () => {
+  const { fake, api } = await gateway({ heartbeatMs: 40 })
+  try {
+    fake.silence()
+    await until('resumed', () => fake.resumed.length === 1, 4000)
+    assert.deepEqual(fake.resumed, ['sess-1'])
+    assert.equal(fake.connections(), 2)
+    await until('connected again', () => api.connectionState() === 'connected')
+  } finally {
+    api.close()
+    await fake.close()
+  }
+})
+
+test('connecting again keeps trying while the network is not back, then resumes', async () => {
+  const { fake, api, states } = await gateway()
+  try {
+    fake.outage.gateway = 3
+    fake.drop(4009)
+    await until('resumed', () => fake.resumed.length === 1, 4000)
+    await until('connected again', () => api.connectionState() === 'connected')
+    assert.equal(fake.outage.gateway, 0)
+    assert.ok(states.some(s => s.state === 'connecting' && s.error !== undefined && s.error.includes('获取连接地址失败')), JSON.stringify(states))
+    assert.ok(!states.some(s => s.state === 'failed'), JSON.stringify(states))
+  } finally {
+    api.close()
+    await fake.close()
+  }
+})
+
+test('the clock jumping ahead (the computer slept) connects again at once', async () => {
+  const { fake, api, jump } = await gateway({ watchEveryMs: 30 })
+  try {
+    await delay(80)
+    assert.equal(fake.connections(), 1)
+    jump(10 * 60_000)
+    await until('resumed', () => fake.resumed.length === 1, 4000)
+    assert.equal(fake.connections(), 2)
+    await until('connected again', () => api.connectionState() === 'connected')
+  } finally {
+    api.close()
+    await fake.close()
+  }
+})
+
 test('buttons or markdown QQ refuses are dropped — the text then says what to reply — and not tried again', async () => {
   const { fake, bot } = await setup()
   try {
