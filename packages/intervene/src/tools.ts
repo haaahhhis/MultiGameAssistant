@@ -6,6 +6,14 @@
  * Acting needs the screen's lock: an intervention may act on the screen of
  * the run it paused; anywhere else the screen must be free, and the agent
  * asks the user once per session before it first acts. Looking needs no lock.
+ *
+ * Before an agent starts working on the person's own desktop (its first
+ * action there, or the first after a while), the desktop is cleared the way
+ * Win+D does: every window minimized but the one it works in, so nothing
+ * covers what it looks for and the person sees what it does. A click on the
+ * whole desktop or a monitor then waits for a new screenshot (the picture
+ * changed); a window's own coordinates still hold, so its action goes on.
+ * Not in an intervention: the paused run's windows stay as they are.
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -16,6 +24,11 @@ import { z } from 'zod'
 import { coveredShare } from './hidden.ts'
 import type { Interventions } from './interventions.ts'
 import { monitorOf, type Desk, type Frame, type Screens, type TargetKind } from './screens.ts'
+
+/** Acting on the person's desktop again after this long clears it again: they may have used the computer in between. */
+export const CLEAR_AGAIN_MS = 10 * 60_000
+/** The targets on the person's own desktop. */
+const MAIN_DESK: ReadonlySet<TargetKind> = new Set(['desktop', 'monitor', 'window'])
 
 /**
  * Why screen_capture refuses a model that cannot take images. An agent that went on another way (a
@@ -83,11 +96,41 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     return deps.locks.acquire([frame.lockKey], { runId: `agent:${sessionId}`, label: 'agent 正在操作' })
   }
 
+  /** session → when it last acted on the person's own desktop. */
+  const actedAt = new Map<string, number>()
+
+  /**
+   * Clear the person's desktop as Win+D does (all but `keep`) when this session starts working on it: its
+   * first action there, or the first in CLEAR_AGAIN_MS. Never in an intervention, never on another desk.
+   * @returns the windows minimized; undefined when it was not cleared. Never throws.
+   */
+  const clearFirst = async (exec: ToolRunContext, target: TargetKind, keep?: number): Promise<string[] | undefined> => {
+    if (!MAIN_DESK.has(target)) return undefined
+    const sessionId = sessionOf(exec) ?? ''
+    if (deps.interventions.forSession(sessionId) !== undefined) return undefined
+    const last = actedAt.get(sessionId)
+    actedAt.set(sessionId, Date.now())
+    if (last !== undefined && Date.now() - last < CLEAR_AGAIN_MS) return undefined
+    return deps.screens.clearDesk(keep).catch(() => undefined)
+  }
+
   const act = async (exec: ToolRunContext, target: TargetKind, work: (frame: Frame) => Promise<void>, settleMs = 600) => {
     const frame = frameFor(exec, target)
     const release = await permit(exec, frame)
     try {
+      const cleared = await clearFirst(exec, target, frame.hwnd)
+      // The whole desktop or a monitor looks different now: its screenshot's coordinates no longer point where they did.
+      if (cleared !== undefined && cleared.length > 0 && target !== 'window') {
+        return {
+          ok: false, done: false, cleared_desktop: cleared.slice(0, 20),
+          next: '开始操作你的桌面前，已经像 Win+D 一样把窗口都最小化了（上面这些），画面变了，所以这一步没有执行：先用 screen_capture 重新截图，再按新图的坐标操作；要用的窗口用 window_focus 切回来',
+        }
+      }
       await work(frame)
+      if (cleared !== undefined && cleared.length > 0) {
+        await new Promise(resolve => setTimeout(resolve, settleMs))
+        return { ok: true, cleared_desktop: cleared.slice(0, 20), next: `开始操作前已经像 Win+D 一样把其他窗口都最小化了，只留下${frame.label}；用 screen_capture 再截一张图确认结果` }
+      }
     } finally {
       release()
     }
@@ -153,7 +196,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'screen_tap',
-      description: '在最近一次截图的坐标 (x, y) 处点击（模拟器是点按，桌面是鼠标点击）。点完会等一下，再截图确认。',
+      description: '在最近一次截图的坐标 (x, y) 处点击（模拟器是点按，桌面是鼠标点击）。点完会等一下，再截图确认。在用户的桌面上开始操作时（这个对话第一次，或隔了 10 分钟以上），会先像 Win+D 一样把窗口都最小化（target=window 时留下这个窗口）：整个桌面或一块屏幕的那一步不执行，按返回的提示重新截图再点。',
       properties: {
         target: TARGET,
         x: { type: 'number', description: '截图里的横坐标（像素）。' },
@@ -255,8 +298,10 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
           : { target: 'desktop', label: '桌面', lockKey: 'desktop', originX: 0, originY: 0, scale: 1, width: 1, height: 1 }
         const release = await permit(exec, frame)
         try {
+          // Starting to work on the person's desktop: everything else out of the way first (Win+D), this window kept.
+          const cleared = back ? undefined : await clearFirst(exec, 'window', (await deps.screens.findWindow(a.title)).hwnd)
           const found = await deps.screens.focus(a.title, back ? 'back' : 'main')
-          return { ok: true, window: found.title }
+          return { ok: true, window: found.title, ...(cleared === undefined || cleared.length === 0 ? {} : { cleared_desktop: cleared.slice(0, 20) }) }
         } finally {
           release()
         }

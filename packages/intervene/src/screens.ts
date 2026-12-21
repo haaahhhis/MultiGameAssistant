@@ -289,6 +289,11 @@ export class Screens {
     return { png: (await win.capture(0)).png, raised, hidden, area: '桌面' }
   }
 
+  /** The person's desktop cleared as Win+D does, but for `keep` (a window's handle). @returns the titles of the windows minimized. */
+  clearDesk(keep?: number): Promise<string[]> {
+    return this.#main.minimizeAll(keep === undefined ? [] : [keep])
+  }
+
   async focus(title: string, desk: Desk = 'main'): Promise<WinWindow> {
     const found = await this.findWindow(title, desk)
     await this.#win(desk).focus(found.hwnd)

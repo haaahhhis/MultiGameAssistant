@@ -129,6 +129,27 @@ public static class AdgWin {
     System.Threading.Thread.Sleep(400);
   }
 
+  /**
+   * Show the desktop as Win+D does: every window minimized but those in keep (and the windows they own).
+   * A window owned by a visible one goes with its owner; the desktop, the taskbar and overlays stay.
+   * @returns the titles of the windows minimized.
+   */
+  public static string[] MinimizeAll(long[] keep) {
+    var kept = new HashSet<long>(keep);
+    var done = new List<string>();
+    foreach (var w in Windows()) {
+      if (w.minimized || w.transparent || kept.Contains(w.hwnd)) continue;
+      if (w.className == "Progman" || w.className == "WorkerW" || w.className == "Shell_TrayWnd" || w.className == "Shell_SecondaryTrayWnd") continue;
+      var handle = new IntPtr(w.hwnd);
+      var owner = GetWindow(handle, 4);
+      if (owner != IntPtr.Zero && IsWindowVisible(owner)) continue;
+      ShowWindowAsync(handle, 6);
+      done.Add(w.title);
+    }
+    if (done.Count > 0) System.Threading.Thread.Sleep(400);
+    return done.ToArray();
+  }
+
   /** Whole virtual screen, or one window (PrintWindow works for windows behind others). Returns x, y, width, height. */
   public static int[] Capture(long hwnd, string path) {
     Bitmap bmp;
@@ -324,6 +345,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'windows' { @([AdgWin]::Windows() | ForEach-Object { @{ hwnd = $_.hwnd; title = $_.title; className = $_.className; pid = $_.pid; x = $_.x; y = $_.y; width = $_.width; height = $_.height; minimized = $_.minimized; dialog = $_.dialog; topmost = $_.topmost; transparent = $_.transparent; process = (Get-Process -Id $_.pid -ErrorAction SilentlyContinue).ProcessName } }) }
       'tree' { @(Get-Tree ([int]$req.pid)) }
       'raise' { [AdgWin]::Raise([long[]]@($req.hwnds)); $true }
+      'minimizeAll' { ,[string[]]@([AdgWin]::MinimizeAll([long[]]@($req.keep | Where-Object { $null -ne $_ }))) }
       'capture' { $r = [AdgWin]::Capture([long]$req.hwnd, [string]$req.path); @{ x = $r[0]; y = $r[1]; width = $r[2]; height = $r[3] } }
       'captureRect' { [AdgWin]::CaptureRect([int]$req.x, [int]$req.y, [int]$req.width, [int]$req.height, [string]$req.path); $true }
       'monitors' { @([AdgWin]::Monitors() | ForEach-Object { @{ x = $_[0]; y = $_[1]; width = $_[2]; height = $_[3]; primary = ($_[4] -eq 1) } }) }
@@ -398,6 +420,12 @@ export abstract class WinOps {
   /** Bring windows (topmost first) above the others without taking the focus; minimized ones are restored. */
   async raise(hwnds: readonly number[]): Promise<void> {
     if (hwnds.length > 0) await this.call('raise', { hwnds })
+  }
+
+  /** Show the desktop as Win+D does: every window minimized but `keep`. @returns the titles of the windows minimized. */
+  minimizeAll(keep: readonly number[] = []): Promise<string[]> {
+    // An empty list may come back as null or {} (PowerShell unrolls it).
+    return this.call<unknown>('minimizeAll', { keep }).then(r => (Array.isArray(r) ? r.filter((t): t is string => typeof t === 'string') : typeof r === 'string' ? [r] : []))
   }
 
   /** @returns whether the window has the keyboard focus now. */

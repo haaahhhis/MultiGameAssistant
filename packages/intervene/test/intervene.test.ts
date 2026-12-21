@@ -299,6 +299,37 @@ test('screen tools: strict schemas; acting needs the lock, an intervention may a
   await assert.rejects(byName('screen_tap').execute({ target: 'desktop', x: 1, y: 1 }, exec('chat')), /先用 screen_capture/)
 })
 
+test('starting to work on the person\'s desktop clears it first, as Win+D does; a whole-desktop click then waits for a new screenshot', async () => {
+  const { win, calls } = fakeWin()
+  const minimized: number[][] = []
+  Object.assign(win, { minimizeAll: async (keep: readonly number[]) => { minimized.push([...keep]); return ['MultiGameAssistant', '记事本'] } })
+  const tools = screenTools({
+    screens: new Screens({ adb: () => undefined, win, maxEdge: () => 1280 }),
+    interventions: interventions({}).iv(),
+    locks: { held: () => new Map(), acquire: () => () => {} },
+    saveImage: async () => ({}), checkVision: async () => {}, approve: async () => true, sendToSession: async () => false,
+  })
+  const run = (name: string, args: Record<string, unknown>, session: string) => tools.find(t => t.name === name)!.execute(args as never, { agent: { session: { id: session } }, signal: AbortSignal.timeout(5000) } as never) as Promise<Record<string, unknown>>
+  const clicks = () => calls.filter(c => c['op'] === 'click').length
+
+  await run('screen_capture', { target: 'desktop' }, 'a')
+  const first = await run('screen_tap', { target: 'desktop', x: 10, y: 10 }, 'a')
+  assert.deepEqual([first['ok'], first['cleared_desktop'], clicks()], [false, ['MultiGameAssistant', '记事本'], 0], 'cleared, and the stale click not made')
+  assert.match(String(first['next']), /Win\+D.*重新截图/)
+  assert.deepEqual(minimized, [[]])
+  await run('screen_capture', { target: 'desktop' }, 'a')
+  const second = await run('screen_tap', { target: 'desktop', x: 10, y: 10 }, 'a')
+  assert.deepEqual([second['ok'], second['cleared_desktop'], clicks(), minimized.length], [true, undefined, 1, 1], 'not cleared again while it works')
+
+  // A window keeps its place: everything else is minimized and the click goes on.
+  await run('screen_capture', { target: 'window', window: '终末' }, 'b')
+  const inWindow = await run('screen_tap', { target: 'window', x: 10, y: 10 }, 'b')
+  assert.deepEqual([inWindow['ok'], clicks(), minimized.at(-1)], [true, 2, [42]])
+
+  const focused = await run('window_focus', { title: '终末' }, 'c')
+  assert.deepEqual([focused['window'], focused['cleared_desktop'], minimized.at(-1)], ['终末地', ['MultiGameAssistant', '记事本'], [42]])
+})
+
 test('a conclusion after the intervention ended (it timed out) still reruns or resumes the task', async () => {
   const late = interventions({ ask: () => new Promise((_, reject) => setTimeout(() => reject(new Error('aborted')), 800)) })
   const out = await late.iv().handle(incident, 'act', undefined)
