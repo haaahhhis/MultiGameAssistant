@@ -2270,3 +2270,50 @@ button.link-button.memory-forget { color: var(--error); }
 .tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .tour-actions button { min-width: 72px; }
 @media (prefers-reduced-motion: reduce) { .tour-card { transition: none; } .tour-spot.press { animation: none; } }
+
+/* 设置 → 用量 (UsagePage.tsx): a bar per hour or day, stacked by agent in the chart palette's fixed order. */
+.usage-page {
+  --usage-1: #257de0; --usage-2: #f47230; --usage-3: #00b894; --usage-4: #f2a600;
+  --usage-5: #ee7fac; --usage-6: #008a17; --usage-7: #6a4ce2; --usage-8: #ec4647; --usage-other: #9a9a9a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .usage-page {
+    --usage-1: #338ced; --usage-2: #e76624; --usage-3: #00a888; --usage-4: #d28e05;
+    --usage-5: #e24d8b; --usage-6: #0aac23; --usage-7: #9887ef; --usage-8: #eb6263; --usage-other: #7a7a7a;
+  }
+}
+:root[data-theme="dark"] .usage-page {
+  --usage-1: #338ced; --usage-2: #e76624; --usage-3: #00a888; --usage-4: #d28e05;
+  --usage-5: #e24d8b; --usage-6: #0aac23; --usage-7: #9887ef; --usage-8: #eb6263; --usage-other: #7a7a7a;
+}
+.usage-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.usage-filters .segmented-control { margin: 0; }
+.usage-filters button.ghost .ui-icon { width: 14px; height: 14px; }
+.usage-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.usage-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--raised); }
+.usage-tile strong { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-tile-label { color: var(--muted); font-size: 12px; }
+.usage-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; font-size: 12.5px; color: var(--text); }
+.usage-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.usage-swatch { display: inline-block; flex-shrink: 0; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+.usage-chart { position: relative; }
+.usage-plot { display: flex; align-items: stretch; gap: 2px; height: 180px; border-bottom: 1px solid var(--border); }
+.usage-col { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; min-width: 0; border-radius: 4px 4px 0 0; outline: none; cursor: default; }
+.usage-col.hover, .usage-col:focus-visible { background: var(--hover); }
+.usage-stack { display: flex; flex-direction: column-reverse; gap: 2px; margin: 0 2px; overflow: hidden; border-radius: 4px 4px 0 0; }
+.usage-seg { min-height: 1px; flex-basis: 0; background: var(--c); }
+.usage-axis { display: flex; gap: 2px; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.usage-axis span { flex: 1; min-width: 0; overflow: visible; white-space: nowrap; }
+.usage-tip { position: absolute; top: 0; right: 0; z-index: 5; display: flex; flex-direction: column; gap: 4px; min-width: 220px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-pop); font-size: 12.5px; pointer-events: none; }
+.usage-tip-row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.usage-table th { padding: 4px 6px; color: var(--muted); font-size: 12px; font-weight: 500; text-align: right; white-space: nowrap; }
+.usage-table td { padding: 6px; border-top: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.usage-table th:first-child, .usage-table td:first-child { text-align: left; }
+.usage-table td:first-child { display: flex; flex-direction: column; gap: 1px; white-space: normal; }
+.usage-model { font-weight: 500; }
+input.usage-price { width: 84px; margin: 0 0 0 auto; padding: 4px 8px; text-align: right; font-family: inherit; }
+.usage-currency { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.usage-currency input { width: 56px; margin: 0; padding: 4px 8px; font-family: inherit; }
+.usage-save { display: flex; gap: 8px; margin-top: 10px; }
+@media (max-width: 720px) { .usage-table { display: block; overflow-x: auto; } }

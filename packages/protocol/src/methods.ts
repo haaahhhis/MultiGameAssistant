@@ -22,6 +22,7 @@ import { InstancesNotifications, InstancesRequests } from './instances.ts'
 import { SkillsNotifications, SkillsRequests } from './skills.ts'
 import { SkillHubNotifications, SkillHubRequests } from './skillhub.ts'
 import { PersonaRequests } from './persona.ts'
+import { UsageRequests } from './usage.ts'
 import { CompactionRequests } from './compaction.ts'
 import { UiStateRequests } from './ui-state.ts'
 import { MemoryNotifications, MemoryRequests } from './memory.ts'
@@ -758,6 +759,7 @@ export const Requests = {
   ...SkillsRequests,
   ...SkillHubRequests,
   ...PersonaRequests,
+  ...UsageRequests,
   ...CompactionRequests,
   ...UiStateRequests,
   ...MemoryRequests,

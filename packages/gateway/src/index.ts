@@ -36,12 +36,13 @@ import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
-import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, UI_STATE_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
+import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, UI_STATE_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, USAGE_CAPABILITY, timetableText, type AgentReminder, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
 import { ApprovalBroker, type ApprovalAnswerer } from './approvals.ts'
 import { importedSkills, importSkill, importUnchanged, removeSkill, saveSkill, skillSaveTool, userSkills, type ImportedSkill, type SkillImport, type SkillSaveDeps } from './skill-save.ts'
 import { invokedSkills, SkillScope, type ScopedSkillInput, type SkillOwner } from './skill-scope.ts'
 import { skillFocusTool } from './skill-focus-tool.ts'
 import { IDENTITY_PROMPT, PersonaStore, personaOf, personaPrompt, voicedPrompt } from './persona.ts'
+import { UsageLedger, UsagePriceStore } from './usage.ts'
 import { timeFacts, timeMessage, timeNote, type TimedEvent } from './time-context.ts'
 import { compactSession } from './compact.ts'
 import { CompactionStore, type OutputLimit } from './compaction-settings.ts'
@@ -1098,6 +1099,34 @@ export class AdgGateway extends Service {
       this.persona = persona
     }
 
+    // 用量分析 (usage@1, usage.ts): each agent's tokens by hour and model, read from its conversations' trajectories.
+    const ledger = new UsageLedger({
+      list: async signal => (await this.ctx.sessionController.list({}, signal)).items.map(s => ({
+        id: String(s.sessionId),
+        sub: s.origin === 'subagent',
+        ...(s.parentSessionId === undefined ? {} : { parentId: String(s.parentSessionId) }),
+        ...(typeof s.updatedAt === 'number' ? { updatedAt: s.updatedAt } : {}),
+        title: ((s.projections?.values as { title?: unknown } | undefined)?.title as string | undefined) ?? null,
+      })),
+      read: (session, signal) => this.sessionEvents(session.id, 1_000_000, signal, -1, session.sub ? session.parentId : undefined),
+      agentOf: (sessionId, title) => (this.isOwn(sessionId) ? this.homes.agentOf(sessionId) ?? this.roles.of(sessionId, title) ?? MAIN_AGENT.id : undefined),
+      agents: () => [{ id: MAIN_AGENT.id, name: MAIN_AGENT.name }, ...this.roles.list().map(role => ({ id: role.id, name: role.name }))],
+      log,
+    })
+    const prices = new UsagePriceStore(config.dataDir === undefined ? undefined : join(config.dataDir, 'usage-prices.json'))
+    ctx.effect(() => this.registry.register({
+      id: USAGE_CAPABILITY,
+      version: 1,
+      methods: {
+        'usage/report': async (params, call) => {
+          const { since, until } = params as RequestParams<'usage/report'>
+          return ledger.report({ since, until: until ?? Date.now() }, call.signal)
+        },
+        'usage/prices': async () => { await prices.loaded; return prices.current },
+        'usage/prices/set': async params => { await prices.loaded; return prices.set(params as RequestParams<'usage/prices/set'>) },
+      },
+    }), 'adg-gateway capability usage')
+
     // Long-term memory (memory@1): who the user is and what was done, across conversations. Each agent's prompt
     // gets its part of it (narrow); the tools write it as the agents work; 设置 → 记忆 reads and changes it.
     if (config.dataDir !== undefined) {
@@ -1536,12 +1565,16 @@ Content-Length: 0
    * A session's records as protocol events, oldest first, back to about
    * `maxMessages` messages (history.ts), or only as far back as the record
    * after `stopAt` when that comes first (automatic memory, memory-auto.ts).
+   * A sub-agent's needs its parent (`parentId`).
    */
-  private async sessionEvents(sessionId: string, maxMessages: number, signal: AbortSignal, stopAt = -1): Promise<SessionEvent[]> {
+  private async sessionEvents(sessionId: string, maxMessages: number, signal: AbortSignal, stopAt = -1, parentId?: string): Promise<SessionEvent[]> {
     const controller = new AbortController()
     const stop = () => controller.abort()
     signal.addEventListener('abort', stop, { once: true })
-    const address = { kind: 'session', sessionId: sessionId as never } as const
+    // dsh reaches a sub-agent's log only through its parent.
+    const address = parentId === undefined
+      ? { kind: 'session', sessionId: sessionId as never } as const
+      : { kind: 'subagent', parentSessionId: parentId as never, childSessionId: sessionId as never, mode: 'unknown' } as const
     const PAGE = 400
     try {
       const iterator = this.ctx.sessionController.follow({ address, maxMessages: Math.min(PAGE, maxMessages) }, controller.signal)[Symbol.asyncIterator]()

@@ -5,6 +5,7 @@ import { CompactionPage } from './CompactionPage.tsx'
 import { MemoryPage } from './MemoryPage.tsx'
 import { PermissionsPage } from './PermissionsPage.tsx'
 import { PersonaPage } from './PersonaPage.tsx'
+import { UsagePage } from './UsagePage.tsx'
 
 export const settingsPlugin: UiPlugin = {
   id: 'settings-credentials',
@@ -39,6 +40,14 @@ export const memoryPlugin: UiPlugin = {
   title: '记忆',
   requires: ['memory'],
   settingsPages: [{ id: 'memory', title: '记忆', order: 2.5, component: MemoryPage }],
+}
+
+/** 用量: tokens by agent and time, from the trajectories, with costs at the person's prices. */
+export const usagePlugin: UiPlugin = {
+  id: 'usage',
+  title: '用量',
+  requires: ['usage'],
+  settingsPages: [{ id: 'usage', title: '用量', order: 0.5, component: UsagePage }],
 }
 
 /** Version, license and source: always there, nothing on the host needed. */
