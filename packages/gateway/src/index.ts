@@ -31,7 +31,8 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import { credentialsCapability } from './credentials.ts'
 import { addRouteDefaults, declaredMaxTokens, modelRoute, providersCapability, type ModelRoute } from './providers.ts'
-import { aboutCapability } from './about.ts'
+import { aboutCapability, pluginVersion } from './about.ts'
+import { ErrorLog } from './error-log.ts'
 import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
@@ -419,6 +420,10 @@ export class AdgGateway extends Service {
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'adgGateway')
+    // First, so that what goes wrong while starting is in it too.
+    const errorLog = new ErrorLog({ dataDir: config.dataDir, outputFile: process.env['ADG_LOG_FILE'], version: process.env['ADG_APP_VERSION'] ?? pluginVersion() })
+    ctx.logger.exporter(errorLog.exporter as never)
+    ctx.effect(() => errorLog.watchProcess(), 'adg-gateway error log')
     const log = ctx.logger('adg-gateway')
     this.log = log
     this.workspace = config.workspaceDir
@@ -452,7 +457,7 @@ export class AdgGateway extends Service {
       methods: { 'instances/others': async () => { await this.instances.beat(); return { others: this.instances.others() } } },
     }), 'adg-gateway capability instances')
     // 设置 → 关于 in the dsh plugin package: its version, and whether a newer one is out (about.ts).
-    ctx.effect(() => this.registry.register(aboutCapability()), 'adg-gateway capability about')
+    ctx.effect(() => this.registry.register(aboutCapability({ errorLog: () => errorLog.text() })), 'adg-gateway capability about')
 
     this.approvals = new ApprovalBroker({
       broadcastRequested: request => this.broadcast('approval/requested', request),
@@ -1088,6 +1093,13 @@ export class AdgGateway extends Service {
       ]
       return () => { for (const off of offs) off() }
     })
+    // A turn that failed is in the conversation, not in dsh's log: the error log has it too.
+    this.agentPart('adg-gateway failed turns', scope => scope.on('agent/error' as never, (({ agent, error }: { agent: ResumableAgent; error: unknown }) => {
+      if (!this.isOwn(agent.session.id)) return
+      const code = (error as { code?: unknown } | null)?.code
+      const words = error instanceof Error ? error.stack ?? error.message : String(error)
+      errorLog.record('turn', `${this.specOf(agent.session.id)?.name ?? '子 agent'} ${agent.session.id}`, `${typeof code === 'string' ? `(${code}) ` : ''}${words}`)
+    }) as never))
     // The services' and models' names the card shows, and which models can be used now.
     ctx.on('llm/adapters-updated' as never, (() => this.readCatalog(true)) as never)
     void this.agentModels.loaded.then(() => this.readCatalog(true))

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
 import { Icon } from '../../components/Icons.tsx'
 import { desktop } from '../../desktop.ts'
+import { ExportErrorLog } from '../../components/ExportErrorLog.tsx'
 import { startTour } from '../../components/Tour.tsx'
 import { PluginUpdateSteps, ReleaseNotes, UpdateActions, usePluginEdition, usePluginUpdates, useUpdates } from '../../components/Updates.tsx'
 
@@ -58,6 +59,8 @@ export function AboutPage({ client }: { client: AdgClient }) {
         ? <section className="card about-card"><h3>更新</h3><p className="muted">从源码运行：在项目目录 git pull 后重新构建（pnpm install、pnpm build）。</p></section>
         : info !== null && info !== undefined ? <UpdateSection />
           : typeof plugin === 'string' && <PluginUpdateSection client={client} />}
+
+      <ExportErrorLog client={client} />
 
       <section className="card about-card">
         <h3>许可证</h3>

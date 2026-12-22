@@ -17,6 +17,7 @@ import { backdeskPlugin, emulatorsPlugin, scriptsPlugin } from './plugins/script
 import { aboutPlugin, compactionPlugin, memoryPlugin, permissionsPlugin, personaPlugin, settingsPlugin, usagePlugin } from './plugins/settings/index.ts'
 import { statusPlugin } from './plugins/status/index.ts'
 import { trajectoryPlugin } from './plugins/trajectory/index.ts'
+import { watchPageErrors } from './error-log.ts'
 import { applyTheme } from './theme.ts'
 import { desktop } from './desktop.ts'
 import '@fontsource-variable/geist'
@@ -26,6 +27,7 @@ import '@fontsource/noto-serif-sc/600.css'
 import './styles.css'
 import './plugins/trajectory/trajectory.css'
 
+watchPageErrors()
 applyTheme()
 // No desktop window: the page draws a strip of its own where the title bar is (styles.css .own-title-bar).
 if (desktop() === undefined) document.documentElement.classList.add('own-title-bar')
@@ -59,7 +61,7 @@ const root = createRoot(document.getElementById('root')!)
 function boot(token: string | null) {
   const client = new AdgClient({ url: gatewayUrl(token), clientInfo: { name: 'adg-web', version: '0.1.0' } })
   client.start()
-  root.render(<CrashScreen><App client={client} /><BootScreen client={client} /><DialogHost /><TooltipHost /></CrashScreen>)
+  root.render(<CrashScreen client={client}><App client={client} /><BootScreen client={client} /><DialogHost /><TooltipHost /></CrashScreen>)
 }
 
 // Under dsh's web server its login is the key (config.ts MOUNTED).

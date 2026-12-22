@@ -114,6 +114,8 @@ export interface AboutDeps {
   readonly version?: () => string | undefined
   readonly fetch?: typeof fetch
   readonly now?: () => number
+  /** The service's part of the exported error log (error-log.ts). */
+  readonly errorLog?: () => string
 }
 
 export function aboutCapability(deps: AboutDeps = {}): CapabilityRegistration {
@@ -162,6 +164,7 @@ export function aboutCapability(deps: AboutDeps = {}): CapabilityRegistration {
         return v === undefined ? { edition: 'other' } : { edition: 'plugin', version: v }
       },
       'about/checkUpdate': (_params, call) => checkUpdate(call),
+      'about/errorLog': () => ({ text: deps.errorLog?.() ?? '' }),
     },
   }
 }

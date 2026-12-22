@@ -611,6 +611,8 @@ async function launchHost() {
       ADG_APP_START: everReady || woken ? '0' : '1',
       // For a downloaded skill's `requires` (the skills repository); none when run from the repository.
       ...(installed?.version === undefined ? {} : { ADG_APP_VERSION: installed.version }),
+      // Its end goes into 「设置 → 关于 → 导出报错日志」 (packages/gateway/src/error-log.ts).
+      ADG_LOG_FILE: join(logDir(), 'dsh.log'),
       ...(scriptsDir() === undefined ? {} : { ADG_TOOLS_DIR: scriptsDir() }),
       ...(browserBridge === null ? {} : { ADG_BROWSER_URL: browserBridge.url, ADG_BROWSER_TOKEN: browserBridge.token }),
     },

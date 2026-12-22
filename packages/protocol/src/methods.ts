@@ -682,6 +682,15 @@ export const Requests = {
       checkedAt: z.number(),
     }),
   },
+  /**
+   * The agent service's part of 设置 → 关于 「导出报错日志」, as text for people: its build and system, the warnings
+   * and errors it kept, and the end of its output. Keys, tokens and account names are taken out; no conversations.
+   */
+  'about/errorLog': {
+    capability: 'about',
+    params: Empty,
+    result: z.object({ text: z.string() }),
+  },
   'providers/list': {
     capability: 'providers',
     params: Empty,

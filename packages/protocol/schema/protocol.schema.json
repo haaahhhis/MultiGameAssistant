@@ -120,6 +120,9 @@
     "about/checkUpdate": {
       "capability": "about"
     },
+    "about/errorLog": {
+      "capability": "about"
+    },
     "providers/list": {
       "capability": "providers"
     },
@@ -6982,6 +6985,25 @@
       "required": [
         "current",
         "checkedAt"
+      ],
+      "additionalProperties": false
+    },
+    "about/errorLog.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "about/errorLog.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "additionalProperties": false
     },

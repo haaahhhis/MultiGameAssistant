@@ -189,6 +189,7 @@
 .boot-actions button { height: 34px; padding: 0 16px; border: 1px solid var(--b-border-strong); border-radius: 10px; background: var(--b-panel); color: var(--b-text-2); font: inherit; font-size: 13px; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
 .boot-actions button:hover { border-color: var(--b-line); color: var(--b-text); }
 .boot-actions button.primary { border-color: transparent; background: var(--b-fill); color: var(--b-on-fill); font-weight: 600; }
+.boot-said { margin: 14px 0 0; color: var(--b-text-2); font-size: 13px; text-align: center; }
 .boot-actions button.primary:hover { background: var(--b-fill-hover); }
 .boot-actions button:focus-visible, .boot-skip:focus-visible { outline: 2px solid var(--b-line); outline-offset: 2px; }
 

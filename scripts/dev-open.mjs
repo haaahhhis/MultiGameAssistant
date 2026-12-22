@@ -59,7 +59,8 @@ function start(name, script, scriptArgs) {
   const out = openSync(join(logs, `dev-${name}.log`), 'a')
   const child = spawn(process.execPath, [script, ...scriptArgs], {
     cwd: root,
-    env: { ...process.env, ADG_GATEWAY_TOKEN: TOKEN },
+    // ADG_LOG_FILE: its end goes into 「设置 → 关于 → 导出报错日志」.
+    env: { ...process.env, ADG_GATEWAY_TOKEN: TOKEN, ...(name === 'host' ? { ADG_LOG_FILE: join(logs, 'dev-host.log') } : {}) },
     detached: true,
     stdio: ['ignore', out, out],
     windowsHide: true,
