@@ -10,6 +10,7 @@ import { Markdown } from '../../components/Markdown.tsx'
 import { MessageActions, QuotePreview, readQuote, ReplyDraft } from '../../components/MessageReply.tsx'
 import { needsTime, TimeDivider } from '../../components/TimeDivider.tsx'
 import { useStore } from '../../hooks.ts'
+import { findLast } from '../../lists.ts'
 import { Icon, AdgMark } from '../../components/Icons.tsx'
 import { ImageClient, StoredImage } from '../../components/StoredImage.tsx'
 import type { SessionViewProps } from '../../plugins.ts'
@@ -98,8 +99,8 @@ export function ChatView({ client, session, state, readOnly }: SessionViewProps)
   const handOffs = useHandOffs(client, session.id)
   const appWork = handOffs.filter(h => h.fromSession === session.id && h.callId === undefined && (h.state === 'running' || h.state === 'waiting'))
   const report = level === 1
-  const lastStart = state.events.findLast(e => e.type === 'turn/start')
-  const activeTool = state.running ? items.findLast((i): i is ToolItem =>
+  const lastStart = findLast(state.events, e => e.type === 'turn/start')
+  const activeTool = state.running ? findLast(items, (i): i is ToolItem =>
     i.kind === 'tool' && i.status === 'running' && i.time >= (lastStart?.time ?? 0)) : undefined
   const haveTask = subAgents.some(s => s.running) || handOffs.some(h => h.state === 'running' || h.state === 'waiting')
   const replying = items.at(-1)

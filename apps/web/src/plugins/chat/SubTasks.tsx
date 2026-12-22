@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icons.tsx'
 import { Markdown } from '../../components/Markdown.tsx'
 import { relativeTime } from '../../components/SessionList.tsx'
 import { useNow, useSessionHandle, useStore } from '../../hooks.ts'
+import { findLast } from '../../lists.ts'
 import { ChatView } from './ChatView.tsx'
 import { ConversationAgent } from './Delegation.tsx'
 
@@ -78,9 +79,9 @@ export function settledTasks(items: readonly ChatItem[], ids: ReadonlyMap<string
   // Native settlements can already be in the inbox while the parent's next turn is queued.
   for (const event of events) {
     if (event.type !== 'unknown' || event.upstreamType !== 'agent/inbox/spliced') continue
-    const data = event.data as { inserted?: { source?: { kind?: string; senderSessionId?: string; stopReason?: string } }[] } | null
+    const data = event.data as { inserted?: ({ source?: { kind?: string; senderSessionId?: string; stopReason?: string } } | null)[] } | null
     for (const entry of data?.inserted ?? []) {
-      const source = entry.source
+      const source = entry?.source
       if (source?.kind !== 'subagent-settled' || !source.senderSessionId || !source.stopReason) continue
       const state = source.stopReason === 'completed' ? DONE : ['aborted', 'interrupted'].includes(source.stopReason) ? STOPPED : FAILED
       ended.set(source.senderSessionId, { ...state, at: event.time })
@@ -134,8 +135,8 @@ function useTaskTools(handle: NonNullable<ReturnType<typeof useSessionHandle>>) 
 
 function LiveAction({ handle, label }: { handle: NonNullable<ReturnType<typeof useSessionHandle>>; label: string }) {
   const { tools, events } = useTaskTools(handle)
-  const start = events.findLast(e => e.type === 'turn/start')
-  const active = tools.findLast(t => t.status === 'running' && t.time >= (start?.time ?? 0))
+  const start = findLast(events, e => e.type === 'turn/start')
+  const active = findLast(tools, t => t.status === 'running' && t.time >= (start?.time ?? 0))
   const action = active && reportToolActivity(active)
   return action && action !== label ? <span title={action}>{action}</span> : RUNNING.label
 }

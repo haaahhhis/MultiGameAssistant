@@ -96,7 +96,8 @@ const COMMAND_TOOLS = new Set(['pwsh', 'bash', 'run_code'])
 /** What a command call ran, and what for. */
 export function commandOf(item: ToolItem): { text: string; description: string; program: boolean } {
   let args: Record<string, unknown> = {}
-  try { args = JSON.parse(item.arguments) as Record<string, unknown> } catch { /* still streaming */ }
+  // A model can call a tool with `null`: valid JSON, but nothing to read from.
+  try { args = (JSON.parse(item.arguments) ?? {}) as Record<string, unknown> } catch { /* still streaming */ }
   const program = item.name === 'run_code'
   const text = typeof (program ? args['code'] : args['command']) === 'string' ? String(program ? args['code'] : args['command']) : ''
   return { text, description: typeof args['description'] === 'string' ? args['description'] : '', program }
