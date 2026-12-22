@@ -38,13 +38,14 @@ function device() {
 
 /** The service's side, driven by the test. */
 function service() {
-  const box = { events: undefined as unknown as VoiceEvents, setup: undefined as unknown as VoiceSetup, refuse: undefined as string | undefined, results: [] as Array<{ id: string; text: string; silent: boolean }>, pictures: 0, audio: [] as Array<string | undefined>, muted: [] as boolean[], closed: false, calls: 0 }
+  const box = { events: undefined as unknown as VoiceEvents, setup: undefined as unknown as VoiceSetup, speaks: true, refuse: undefined as string | undefined, results: [] as Array<{ id: string; text: string; silent: boolean }>, pictures: 0, audio: [] as Array<string | undefined>, muted: [] as boolean[], closed: false, calls: 0 }
   const link: VoiceLink = {
+    get speaks() { return box.speaks },
     open: async () => { if (box.refuse !== undefined) throw new Error(box.refuse) },
     audio: (_pcm, change) => { box.audio.push(change) },
     muted: m => { box.muted.push(m) },
     picture: () => { box.pictures++ },
-    result: async (call, text, silent) => { await box.events.picture(); box.results.push({ id: call.id, text, silent }) },
+    result: async (call, text, silent, reminder) => { await box.events.picture(); box.results.push({ id: call.id, text: reminder === undefined ? text : `${text}\n${reminder}`, silent }) },
     close: () => { box.closed = true },
   }
   return {
@@ -64,11 +65,11 @@ async function until(what: () => boolean, ms = 4000): Promise<void> {
 
 async function started(options: { speak?: boolean; idleMs?: number; pictureMs?: number } = {}) {
   const window = device(), model = service()
-  const voice: Array<string | null> = [], ends: Array<string | undefined> = []
-  const mode = new LiveMode({ device: window as never, begin: async () => { window.sent.push('begin') }, connect: model.connect, speak: options.speak ?? true, onChange: () => {}, onVoice: v => { voice.push(v) }, onEnd: why => { ends.push(why) }, settleMs: 5, pictureMs: options.pictureMs ?? 20, ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }) })
+  const voice: Array<string | null> = [], read: string[] = [], ends: Array<string | undefined> = []
+  const mode = new LiveMode({ device: window as never, begin: async () => { window.sent.push('begin') }, connect: model.connect, speak: options.speak ?? true, onChange: () => {}, onVoice: v => { voice.push(v) }, onSay: text => { read.push(text) }, onEnd: why => { ends.push(why) }, settleMs: 5, pictureMs: options.pictureMs ?? 20, ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }) })
   await mode.start()
   await until(() => model.box.pictures > 0)
-  return { window, model, voice, ends, mode, log: () => mode.snapshot().log.map(e => `${e.kind}: ${e.text}`), speak: (ms = 400) => { for (const p of fakeSpeech(ms)) mode.audio(p) } }
+  return { window, model, voice, read, ends, mode, log: () => mode.snapshot().log.map(e => `${e.kind}: ${e.text}`), speak: (ms = 400) => { for (const p of fakeSpeech(ms)) mode.audio(p) } }
 }
 
 test('what it is asked for is done in the window: a click follows from the picture it names, and each command\'s fate goes back', async () => {
@@ -179,6 +180,11 @@ test('its voice is played, or kept back when it is to be silent; its microphone 
   const loud = await started()
   loud.model.box.events.voice('AAAA')
   assert.deepEqual(loud.voice, ['AAAA'])
+  // One with a voice says it itself; what one without writes is read out.
+  loud.model.box.events.said('好')
+  loud.model.box.speaks = false
+  loud.model.box.events.said('的')
+  assert.deepEqual([loud.read, loud.log()], [['的'], ['said: 好的']])
   loud.mode.mute(true)
   loud.speak()
   assert.deepEqual([loud.model.box.muted, loud.model.box.audio, loud.mode.snapshot().muted], [[true], [], true])
@@ -188,7 +194,9 @@ test('its voice is played, or kept back when it is to be silent; its microphone 
   await loud.mode.stop()
   const quiet = await started({ speak: false })
   quiet.model.box.events.voice('AAAA')
-  assert.deepEqual(quiet.voice, [])
+  quiet.model.box.speaks = false
+  quiet.model.box.events.said('好')
+  assert.deepEqual([quiet.voice, quiet.read], [[], []])
   await quiet.mode.stop()
 })
 
@@ -236,7 +244,7 @@ const WINDOWS: WinWindow[] = [
 function page(id: string) {
   const gone = new AbortController()
   const voice: Array<string | null> = []
-  const peer: ModePeer = { id, notify: (_method, params) => { voice.push((params as { data: string | null }).data) }, openSubscription: prefix => ({ id: `${prefix}:${id}`, signal: gone.signal }), closeSubscription: () => true }
+  const peer: ModePeer = { id, notify: (_method, params) => { const { data, text } = params as { data?: string; text?: string }; voice.push(data ?? text ?? null) }, openSubscription: prefix => ({ id: `${prefix}:${id}`, signal: gone.signal }), closeSubscription: () => true }
   return { peer, voice, leave: () => gone.abort() }
 }
 
@@ -285,6 +293,20 @@ test('turned on for a window: the desktop is taken for as long, only the page th
   const off = await call<LiveModeState>('liveMode/stop', {}, other.peer)
   await until(() => held.length === 0)
   assert.deepEqual([off.phase, off.ended, window.sent.at(-1)], ['off', undefined, 'close'])
+  await done()
+})
+
+test('the chosen model is tried out: whether it can be reached, and what stands in the way', async () => {
+  const { model, call, done, held } = await host()
+  const mine = page('a')
+  await assert.rejects(call('liveMode/test', {}, mine.peer), /还没有选实时模式的模型/)
+  await call('liveMode/set', { model: MODEL, speak: true }, mine.peer)
+  const fine = await call<{ ok: boolean; text: string }>('liveMode/test', {}, mine.peer)
+  assert.ok(fine.ok && /秒连上了/.test(fine.text) && model.box.closed)
+  model.box.speaks = false
+  assert.match((await call<{ text: string }>('liveMode/test', {}, mine.peer)).text, /听到了声音/)
+  model.box.refuse = '余额不足'
+  assert.deepEqual([await call('liveMode/test', {}, mine.peer), held], [{ ok: false, text: '不能用：余额不足' }, []])
   await done()
 })
 

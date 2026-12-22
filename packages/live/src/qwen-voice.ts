@@ -109,7 +109,8 @@ export class QwenVoice extends VoiceSocket {
     if (this.usable && this.speaking) this.show(jpeg)
   }
 
-  async result(call: VoiceCall, text: string, silent: boolean): Promise<void> {
+  async result(call: VoiceCall, outcome: string, silent: boolean, reminder?: string): Promise<void> {
+    const text = reminder === undefined ? outcome : `${outcome}\n${reminder}`
     if (!this.calls.delete(call.id)) return
     this.results.push({ id: call.id, text, silent })
     await this.advance()

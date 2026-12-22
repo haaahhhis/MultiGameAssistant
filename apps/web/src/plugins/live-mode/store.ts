@@ -36,7 +36,11 @@ class LiveModePage {
     this.client = client
     const { connection } = client
     connection.on('liveMode/changed', state => this.take(state))
-    connection.on('liveMode/voice', ({ data }) => { if (data === null) this.voice?.clear(); else this.voice?.play(data) })
+    connection.on('liveMode/voice', ({ data, text }) => {
+      if (data !== undefined) this.voice?.play(data)
+      else if (text !== undefined) this.voice?.read(text)
+      else this.voice?.clear()
+    })
     connection.onReady(() => {
       // A new connection: the server turned it off with the old one.
       this.hush()
@@ -86,8 +90,10 @@ class LiveModePage {
   private hear(pcm: string, level: number): void {
     const { state, here } = this.view.get()
     if (!here || state === undefined || state.phase === 'off' || state.phase === 'starting' || state.muted) return
-    this.level.set(level)
-    if (this.waiting >= MAX_WAITING) return
+    // The computer's own voice is not taken out of the microphone as the model's is: it would answer itself.
+    const deaf = this.voice?.reading === true
+    this.level.set(deaf ? 0 : level)
+    if (deaf || this.waiting >= MAX_WAITING) return
     this.waiting++
     this.client.connection.call('liveMode/audio', { data: pcm }).catch(() => {}).finally(() => { this.waiting-- })
   }

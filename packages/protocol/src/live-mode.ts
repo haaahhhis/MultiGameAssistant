@@ -3,7 +3,8 @@
  * model that takes sound and pictures itself hears them, watches a window and
  * plays it. No speech is turned into text for it first, and no agent is
  * between them (`live-control@1` is the agents' way to such a control). The
- * page that turned it on sends the microphone and plays the model's voice.
+ * page that turned it on sends the microphone and plays the model's voice, or
+ * reads out what a model without a voice writes.
  * Served by `@adg/live`.
  */
 import { z } from 'zod'
@@ -55,13 +56,26 @@ export type LiveModeWindow = z.infer<typeof LiveModeWindow>
 export const LIVE_MODE_MIC_RATE = 16_000
 export const LIVE_MODE_VOICE_RATE = 24_000
 
-/** Models that take sound and pictures on one open connection, by name; whether their service is one this app can talk to is checked when chosen. */
-export const isLiveModeModel = (model: string): boolean => (/(^|[-/])live([-.]|$)/.test(model) && !/translate|transcribe|duplex/.test(model)) || /omni.*realtime/.test(model)
+/**
+ * How a model that takes sound and pictures is talked to, by its name; whether
+ * it can really hear is what `liveMode/test` is for. `live`: on a connection
+ * that stays open, with a voice of its own, at its maker's service only.
+ * `turns`: a request each time somebody has spoken, also through relays; it
+ * answers in text. Undefined: not known to hear.
+ */
+export function liveModeKind(name: string): 'live' | 'turns' | undefined {
+  const model = name.toLowerCase()
+  if (/tts|image|embedding|moderation|translate|transcribe|duplex/.test(model)) return undefined
+  if (/(^|[-/])live([-.]|$)/.test(model) || /omni.*realtime/.test(model)) return 'live'
+  return /(^|[-/])gemini-|(^|[-/.\d])omni([-.]|$)/.test(model) ? 'turns' : undefined
+}
 
 export const LiveModeRequests = {
   'liveMode/get': { capability: LIVE_MODE_CAPABILITY, params: z.object({}), result: LiveModeState },
   /** @returns the state. Fails for a model that cannot do it, saying why. What is on keeps the model it has. */
   'liveMode/set': { capability: LIVE_MODE_CAPABILITY, params: LiveModeSettings, result: LiveModeState },
+  /** Whether the chosen model can be reached and hears, in people's words; fails when no model is chosen. */
+  'liveMode/test': { capability: LIVE_MODE_CAPABILITY, params: z.object({}), result: z.object({ ok: z.boolean(), text: z.string() }) },
   /** The windows it can be given, topmost first. */
   'liveMode/windows': { capability: LIVE_MODE_CAPABILITY, params: z.object({}), result: z.object({ windows: z.array(LiveModeWindow) }) },
   /** Turn it on for a window. The connection that asks sends the microphone and gets the voice; the mode ends with it. */
@@ -74,6 +88,6 @@ export const LiveModeRequests = {
 
 export const LiveModeNotifications = {
   'liveMode/changed': LiveModeState,
-  /** To the connection that turned it on: a piece of the model's voice, or `null` — stop playing, what is left of it no longer holds. */
-  'liveMode/voice': z.object({ data: z.string().nullable() }),
+  /** To the connection that turned it on: a piece of the model's voice; or words to be read out, of a model that has none; or neither — be quiet, what is left of it no longer holds. */
+  'liveMode/voice': z.object({ data: z.string().optional(), text: z.string().optional() }),
 } as const

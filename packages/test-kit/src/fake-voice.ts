@@ -9,6 +9,7 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { startFakeLlm, type FakeLlm, type FakeReply } from './fake-llm.ts'
 
 export interface FakeTurn {
   readonly by: 'speech' | 'result'
@@ -245,4 +246,53 @@ function tone(ms: number, height: number): string[] {
     pieces.push(pcm.toString('base64'))
   }
   return pieces
+}
+
+export interface FakeChatVoiceOptions {
+  readonly respond: (turn: FakeTurn) => FakeTurnAnswer & { readonly reply?: FakeReply }
+  /** It leaves recordings out, as some relays do. */
+  readonly deaf?: boolean
+}
+export interface FakeChatVoice {
+  readonly baseURL: string
+  /** What came that it could make nothing of. */
+  readonly problems: string[]
+  /** The requests, without the first one: whether it hears. */
+  readonly requests: ReadonlyArray<Record<string, unknown>>
+  /** The recordings that came with them, as WAV files. */
+  readonly recordings: ReadonlyArray<Buffer | undefined>
+  close(): Promise<void>
+}
+
+/**
+ * A model that hears and sees and is asked one request at a time over Chat
+ * Completions, as gemini-3.8-flash is: `input_audio` is what it hears, the
+ * last picture the present. It answers in the lines it is told to
+ * (`call.args.commands` are the commands), or with `reply` as it is.
+ */
+export async function startFakeChatVoice(options: FakeChatVoiceOptions & { readonly model: string }): Promise<FakeChatVoice> {
+  const problems: string[] = [], requests: Array<Record<string, unknown>> = [], recordings: Array<Buffer | undefined> = []
+  const data = (url: unknown): Buffer => Buffer.from(String(url).replace(/^data:[^,]*,/, ''), 'base64')
+  const llm: FakeLlm = await startFakeLlm({
+    models: [options.model],
+    respond: body => {
+      const parts = ((body['messages'] as Array<{ content: unknown }>).at(-1)!.content as Array<Record<string, any>>)
+      const sound = parts.find(part => part['type'] === 'input_audio')?.['input_audio']
+      const wav = sound === undefined ? undefined : data(sound.data)
+      if (wav !== undefined && (sound.format !== 'wav' || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.readUInt32LE(40) !== wav.length - 44 || !loud(wav.subarray(44)))) problems.push('a recording that is no WAV file with sound')
+      const text = String(parts.find(part => part['type'] === 'text')?.['text'] ?? '')
+      const picture = parts.filter(part => part['type'] === 'image_url').at(-1)?.['image_url'].url
+      if (picture === undefined) {
+        if (wav === undefined) problems.push('neither a picture nor a recording')
+        return { text: options.deaf === true ? 'none' : '3' }
+      }
+      const answer = options.respond({ by: wav === undefined ? 'result' : 'speech', n: requests.length, connection: 0, picture: data(picture), text })
+      requests.push(body)
+      recordings.push(wav)
+      if (answer.reply !== undefined) return answer.reply
+      const commands = (answer.call?.args as { commands?: string[] } | undefined)?.commands ?? []
+      return { text: [...(answer.heard === undefined ? [] : [`heard ${answer.heard}`]), ...(answer.say === undefined ? [] : [`say ${answer.say}`]), ...commands].join('\n') }
+    },
+  })
+  return { baseURL: `${llm.url}/v1`, problems, requests, recordings, close: () => llm.close() }
 }

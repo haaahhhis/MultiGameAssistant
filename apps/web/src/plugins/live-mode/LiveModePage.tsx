@@ -5,12 +5,13 @@
  */
 import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
-import type { LiveModeEntry, LiveModeState, LiveModeWindow } from '@adg/protocol'
+import { liveModeKind, type LiveModeEntry, type LiveModeState, type LiveModeWindow } from '@adg/protocol'
 import type { PageProps } from '../../plugins.ts'
 import { Icon } from '../../components/Icons.tsx'
 import { Select } from '../../components/Select.tsx'
 import { useNow, useStore } from '../../hooks.ts'
 import { errorText } from '../scripts/data.ts'
+import { systemVoice } from './sound.ts'
 import { liveMode, useLiveModeState } from './store.ts'
 import './live-mode.css'
 
@@ -24,6 +25,8 @@ export function LiveModePage({ client, openSettings }: PageProps) {
   useLiveModeState(client, true)
   const { state, here, busy, error } = useStore(page.view)
   const on = state !== undefined && state.phase !== 'off'
+  const inTurns = liveModeKind(state?.settings.model?.model ?? '') === 'turns'
+  const reads = useChineseVoice()
   return (
     <section className="main live-mode-page">
       <header className="page-header">
@@ -42,6 +45,7 @@ export function LiveModePage({ client, openSettings }: PageProps) {
               <input type="checkbox" checked={state.settings.speak} disabled={busy || on} onChange={e => void page.save({ ...state.settings, speak: e.target.checked })} />
               它说话时出声（关掉后只显示文字{on ? '；下次开启时才能改' : ''}）
             </label>
+            {inTurns && state.settings.speak && !reads && <p className="muted small">这个模型没有自己的声音，要用 Windows 自带的语音读出来，而这台电脑没有中文语音，所以中文回答只显示文字。要听声音，在 Windows「设置 → 时间和语言 → 语音」里添加中文语音，再重新打开本软件。</p>}
           </section>
         )}
         {state !== undefined && state.log.length > 0 && <Log state={state} />}
@@ -49,11 +53,12 @@ export function LiveModePage({ client, openSettings }: PageProps) {
           <h3>怎么用</h3>
           <ul className="live-mode-help muted small">
             <li>选好游戏窗口，点「开启」，直接说要做什么，例如「把每日任务领了」「往前走，看到怪就打」。它直接听你的声音、看窗口的画面，不先转成文字。</li>
-            <li>说「停」或再说一句话，它会马上停下手里的操作。动一下鼠标或切到别的窗口，它也会停下，等你再开口。</li>
+            {inTurns && <li>现在选的模型是一次一问：你说完一句，这句话和当时的画面才一起发过去，等几秒它才动手；每做完一步再看一次画面，直到做完。想要反应快，换成一直连着的模型。</li>}
+            <li>说「停」或再说一句话，它会马上停下手里的操作{inTurns && reads && state?.settings.speak === true ? '（它正在读出回答时听不到你，这时动一下鼠标）' : ''}。动一下鼠标或切到别的窗口，它也会停下，等你再开口。</li>
             <li>说「退出实时模式」、回到这里点「退出」或关掉本软件就会关掉；10 分钟没有人说话也会自己关掉。</li>
             <li>最好戴耳机：游戏里的人说话从音箱放出来，它可能当成是你说的。</li>
-            <li>开着的时候，麦克风的声音和这个窗口的画面会一直发给所选模型的服务，按它的价格计费；本软件不保存声音和画面，说过的话和操作记录只留到本软件关闭。</li>
-            <li>开着时占用鼠标键盘：流水线里要操作屏幕的脚本会等它关掉，手动运行的脚本和 agent 会提示桌面被占用。从看到画面到操作要晚一两秒，格挡、音游这类要马上反应的做不好。</li>
+            <li>{inTurns ? '有人说话时，那段声音和这个窗口的画面会发给所选模型的服务，操作时每一步也会发一次画面，按它的价格计费；没人说话、也不在操作时什么都不发' : '开着的时候，麦克风的声音和这个窗口的画面会一直发给所选模型的服务，按它的价格计费'}。本软件不保存声音和画面，说过的话和操作记录只留到本软件关闭。</li>
+            <li>开着时占用鼠标键盘：流水线里要操作屏幕的脚本会等它关掉，手动运行的脚本和 agent 会提示桌面被占用。从看到画面到操作要晚{inTurns ? '几秒' : '一两秒'}，格挡、音游这类要马上反应的做不好。</li>
           </ul>
         </section>
       </div>
@@ -85,7 +90,7 @@ function Off({ client, state, busy, openSettings }: { client: AdgClient; state: 
       {model === null ? (
         <div className="notice info left">
           <Icon name="info" />
-          <span>先选一个能直接听声音、看画面的模型（Gemini 的 live 模型，或千问的 Omni 实时模型）。<button className="link-button" onClick={() => openSettings('api-keys')}>去「设置 → 模型 → 实时模式」选</button></span>
+          <span>先选一个能直接听声音、看画面的模型（例如 gemini-3.8-flash，或反应更快的 Gemini live 模型、千问 Omni 实时模型）。<button className="link-button" onClick={() => openSettings('api-keys')}>去「设置 → 模型 → 实时模式」选</button></span>
         </div>
       ) : (
         <p className="muted small live-mode-model">模型：{model.model} <button className="link-button" onClick={() => openSettings('api-keys')}>更换</button></p>
@@ -178,6 +183,20 @@ export function LiveModeCard({ client, onOpen }: { client: AdgClient; onOpen: ()
       <Controls client={client} state={state} here={here} />
     </div>
   )
+}
+
+/** Whether this computer can read Chinese out. */
+function useChineseVoice(): boolean {
+  const [found, setFound] = useState(() => systemVoice(true) !== undefined)
+  useEffect(() => {
+    if (typeof speechSynthesis === 'undefined') return
+    const look = () => setFound(systemVoice(true) !== undefined)
+    // The list comes only after it was first asked for.
+    look()
+    speechSynthesis.addEventListener('voiceschanged', look)
+    return () => speechSynthesis.removeEventListener('voiceschanged', look)
+  }, [])
+  return found
 }
 
 function useWindows(client: AdgClient) {

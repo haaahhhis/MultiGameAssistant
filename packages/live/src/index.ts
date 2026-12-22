@@ -26,13 +26,14 @@ import type {} from '@deepseek-ai/dsh-user-approval/types'
 import type {} from '@adg/gateway'
 import type {} from '@adg/intervene'
 import type {} from '@adg/runner'
-import { LIVE_CONTROL_CAPABILITY, LiveControlSettings, type RequestParams } from '@adg/protocol'
+import { LIVE_CONTROL_CAPABILITY, liveModeKind, LiveControlSettings, type RequestParams } from '@adg/protocol'
 import { writeFileAtomic } from '@adg/protocol/node'
 import { z } from 'zod'
 import { checkModel } from './check.ts'
 import { GeminiLiveModel, isGeminiLive } from './gemini-live.ts'
 import { LiveHelper } from './helper.ts'
 import { ChatModel, type LiveModel } from './model.ts'
+import { ChatVoice } from './chat-voice.ts'
 import { ModeHost } from './mode-host.ts'
 import { GeminiVoice, isGeminiVoice } from './gemini-voice.ts'
 import { isQwenRealtime, qwenHasTools, QwenVoice } from './qwen-voice.ts'
@@ -45,7 +46,9 @@ export { CLIP_MS, FPS, LiveHelper, PICTURES, type Device } from './helper.ts'
 export { keyCodes, LineSplitter, MAX_LINE_MS, parseLine, type Command } from './lines.ts'
 export { ChatModel, LiveModelRefused, type ChatEndpoint, type LiveModel, type Look, type LookKind, type Tokens } from './model.ts'
 export { GeminiVoice, isGeminiVoice, type GeminiVoiceEndpoint } from './gemini-voice.ts'
-export { commandText, LiveMode, MODE_PROMPT, type LiveModeOptions, type ModeDevice, type ModeSnapshot } from './mode.ts'
+export { ChatVoice, type ChatVoiceOptions } from './chat-voice.ts'
+export { linesPrompt, MODE_PROMPT } from './mode-prompt.ts'
+export { commandText, LiveMode, type LiveModeOptions, type ModeDevice, type ModeSnapshot } from './mode.ts'
 export { ModeHost, type ModeHostDeps, type ModePeer } from './mode-host.ts'
 export { isQwenRealtime, qwenHasTools, QwenVoice, type QwenVoiceEndpoint } from './qwen-voice.ts'
 export { serviceOf, type Service } from './services.ts'
@@ -145,15 +148,19 @@ export function apply(ctx: Context, config: Config): void {
       windows: () => ctx.adgIntervene.screens.windows(),
       openDevice: () => LiveHelper.open(bin),
       connector: async pick => {
-        const route = await gateway.adgGateway.modelRoute(pick.provider, pick.model)
+        const route = await gateway.adgGateway.modelRoute(pick.provider, pick.model, pick.reasoningEffort)
         if (route === undefined) throw new Error(`实时模式选的模型 ${pick.model} 现在不能用：它的模型服务没有配好，或不是自己添加的服务。在${MODE_WHERE}里重新选`)
-        const gemini = isGeminiVoice(route.baseURL, pick.model)
-        if (!gemini && !isQwenRealtime(route.baseURL, pick.model)) throw new Error(`${pick.model} 不能用于实时模式：要能直接听声音、看画面的模型，并且直接用它自己的服务（Google 的 Gemini，名字里带 live；或阿里云百炼的 Qwen-Omni-Realtime）。中转服务一般没有这种连接`)
-        if (!gemini && !qwenHasTools(pick.model)) throw new Error(`${pick.model} 只能聊天，不能操作窗口：请选 qwen3.8-omni-flash-realtime 或更新的`)
-        const { key, baseURL } = route
+        const { key, baseURL, api, effort, off } = route
         if (key === undefined) throw new Error(`模型 ${pick.model} 的服务还没有填 API Key：在「设置 → 模型」里填`)
         const endpoint = { baseURL, key, model: pick.model }
-        return (setup, events) => (gemini ? new GeminiVoice(endpoint, setup, events) : new QwenVoice(endpoint, setup, events))
+        if (isGeminiVoice(baseURL, pick.model)) return (setup, events) => new GeminiVoice(endpoint, setup, events)
+        if (isQwenRealtime(baseURL, pick.model)) {
+          if (!qwenHasTools(pick.model)) throw new Error(`${pick.model} 只能聊天，不能操作窗口：请选 qwen3.8-omni-flash-realtime 或更新的`)
+          return (setup, events) => new QwenVoice(endpoint, setup, events)
+        }
+        if (liveModeKind(pick.model) === 'live') throw new Error(`${pick.model} 要一直连着用，只有它自己的服务有这种连接（Google 的 Gemini，或阿里云百炼的千问），中转服务一般没有。通过中转可以改选 gemini-3.8-flash 这类能听声音的普通模型`)
+        if (api !== 'openai-completions') throw new Error(`实时模式只支持 OpenAI Chat Completions 接口的模型服务，${pick.model} 的服务用的是 ${api}`)
+        return (_setup, events) => new ChatVoice(new ChatModel({ ...endpoint, effort, off }), events)
       },
       permit: async () => {
         // Turned on by the person, so 先问我 has its answer; 不允许 stays not allowed.

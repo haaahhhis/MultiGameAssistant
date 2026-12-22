@@ -55,11 +55,29 @@ export function microphoneProblem(error: unknown): string {
   return `麦克风打不开：${error instanceof Error ? error.message : String(error)}`
 }
 
+/**
+ * A voice of this computer for reading out Chinese or other text. Only one that
+ * runs here: some browsers offer voices that send the text to their maker.
+ */
+export function systemVoice(chinese: boolean): SpeechSynthesisVoice | undefined {
+  if (typeof speechSynthesis === 'undefined') return undefined
+  const here = speechSynthesis.getVoices().filter(v => v.localService)
+  return chinese ? here.find(v => /^zh[-_]CN/i.test(v.lang)) ?? here.find(v => /^zh/i.test(v.lang)) : here.find(v => v.lang.startsWith(navigator.language.slice(0, 2)) && !/^zh/i.test(v.lang)) ?? here.find(v => /^en/i.test(v.lang))
+}
+
 /** Plays pieces one after the other. Make it on a click: a page may not make a sound before one. */
 export class Voice {
   private readonly context = new AudioContext({ sampleRate: LIVE_MODE_VOICE_RATE })
   private readonly playing = new Set<AudioBufferSourceNode>()
   private until = 0
+  /** What is being read out, and when that is over at the latest: some browsers never say that it is. */
+  private readonly aloud = new Set<SpeechSynthesisUtterance>()
+  private readUntil = 0
+
+  constructor() {
+    // The list of voices comes only after it was first asked for.
+    if (typeof speechSynthesis !== 'undefined') speechSynthesis.getVoices()
+  }
 
   play(pcm: string): void {
     const bytes = fromBase64(pcm)
@@ -79,8 +97,28 @@ export class Voice {
     source.start(at)
   }
 
+  /** Read out with the computer's own voice, when it has one for the language. */
+  read(text: string): void {
+    const voice = systemVoice(/\p{Script=Han}/u.test(text))
+    if (voice === undefined) return
+    const words = new SpeechSynthesisUtterance(text)
+    words.voice = voice
+    words.lang = voice.lang
+    words.rate = 1.15
+    words.onend = words.onerror = () => this.aloud.delete(words)
+    this.aloud.add(words)
+    this.readUntil = Math.max(this.readUntil, performance.now()) + 2000 + text.length * 350
+    speechSynthesis.speak(words)
+  }
+
+  /** It is reading out now. */
+  get reading(): boolean { return this.aloud.size > 0 && performance.now() < this.readUntil }
+
   /** Be quiet now: what is left no longer holds. */
   clear(): void {
+    if (this.aloud.size > 0) speechSynthesis.cancel()
+    this.aloud.clear()
+    this.readUntil = 0
     for (const source of this.playing) source.stop()
     this.playing.clear()
     this.until = 0

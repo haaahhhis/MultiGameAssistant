@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * End-to-end check of 实时模式 (@adg/live, mode.ts) against a running host,
- * with no game and no API key: fakes of Gemini's Live API and of Qwen's
- * realtime service hear a tone as speech and answer with a click; a small
- * window with one big button plays the game. Needs a Windows desktop nobody is
+ * with no game and no API key: fakes of Gemini's Live API, of Qwen's realtime
+ * service and of a model asked one request at a time (gemini-3.8-flash) hear a
+ * tone as speech and answer with a click; a small window with one big button plays the game. Needs a Windows desktop nobody is
  * using: it takes the mouse for a few seconds.
  *
  * For each service: turn it on for the window (minimized the first time, as a
@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fakeQuiet, fakeSpeech, startFakeGeminiVoice, startFakeQwenVoice } from '../packages/test-kit/lib/index.js'
+import { fakeQuiet, fakeSpeech, startFakeChatVoice, startFakeGeminiVoice, startFakeQwenVoice } from '../packages/test-kit/lib/index.js'
 import { connectGateway } from './lib/gateway.mjs'
 
 const TITLE = `ADG E2E Live Mode ${process.pid}`
@@ -51,6 +51,7 @@ const until = async (what, check, ms = 20_000) => {
 const SERVICES = [
   { name: 'Gemini', provider: 'adg-e2e-gemini-voice', model: 'gemini-live-1', start: startFakeGeminiVoice },
   { name: 'Qwen', provider: 'adg-e2e-qwen-voice', model: 'qwen3.8-omni-flash-realtime', start: startFakeQwenVoice },
+  { name: 'Requests', provider: 'adg-e2e-chat-voice', model: 'gemini-3.8-flash', start: startFakeChatVoice },
 ]
 const gateway = await connectGateway({ name: 'adg-e2e-live-mode' })
 const { call: rpc } = gateway
@@ -78,6 +79,8 @@ try {
     await until(`the fake ${name} route`, () => rpc('liveMode/set', { model: { provider, model }, speak: true }).then(() => true, () => false))
     const { windows } = await rpc('liveMode/windows', {})
     const target = windows.find(w => w.title === TITLE) ?? fail('the test window is not in the list')
+    const tried = await rpc('liveMode/test', {})
+    if (!tried.ok) fail(`the test says: ${tried.text}`)
     const presses = existsSync(clicked) ? readFileSync(clicked).length : 0
 
     const began = Date.now()

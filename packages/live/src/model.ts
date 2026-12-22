@@ -1,7 +1,8 @@
 /**
  * The model behind the live control, as one small interface: it is handed the
  * newest look and streams its answer back. The pilot knows nothing else about
- * it. It is sent pictures and text, never sound.
+ * it. Live control sends it pictures and text, never sound; the live mode
+ * (chat-voice.ts) asks a ChatModel with a recording as well.
  *
  * ChatModel: OpenAI's Chat Completions. Every look is a request of its own,
  * so every look brings its last moments: as a `video_url` part, as Gemini
@@ -76,8 +77,23 @@ export const notUnderstood = (error: unknown): boolean => error instanceof LiveM
 
 const jpeg = (data: string) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${data}` } })
 
+export interface ChatRequest {
+  readonly system: string
+  readonly text: string
+  readonly look?: Look
+  /** How to show the look this time. @default the model's own `takes` */
+  readonly takes?: LookKind
+  /** What was said: a WAV file in base64. */
+  readonly sound?: string
+  readonly signal: AbortSignal
+  readonly onText: (text: string) => void
+}
+
 export class ChatModel implements LiveModel {
   readonly takes: LiveControlSend
+  /** Its name, for messages. */
+  readonly name: string
+  private readonly soundAsUrl: boolean
   private readonly endpoint: ChatEndpoint
   private readonly video: Readonly<Record<string, unknown>> | undefined
   /** Request fields about thinking. */
@@ -89,13 +105,15 @@ export class ChatModel implements LiveModel {
     this.endpoint = endpoint
     const { effort, off = false, send, baseURL } = endpoint
     const service = serviceOf(baseURL)
+    this.name = endpoint.model
     this.takes = send ?? service.send
+    this.soundAsUrl = service.soundAsUrl === true
     this.video = service.video
     this.thinking = effort !== undefined && !off ? { reasoning_effort: effort } : service.least ?? (off ? { reasoning_effort: 'none' } : {})
     this.guessed = effort === undefined && !off && service.least !== undefined
   }
 
-  async ask(request: Parameters<LiveModel['ask']>[0]): Promise<Tokens> {
+  async ask(request: ChatRequest): Promise<Tokens> {
     try {
       return await this.request(request)
     } catch (error) {
@@ -106,7 +124,7 @@ export class ChatModel implements LiveModel {
     }
   }
 
-  private async request({ system, text, look, signal, onText }: Parameters<LiveModel['ask']>[0]): Promise<Tokens> {
+  private async request({ system, text, look, takes = this.takes, sound, signal, onText }: ChatRequest): Promise<Tokens> {
     const { baseURL, key, model } = this.endpoint
     const response = await (this.endpoint.fetch ?? fetch)(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
@@ -118,8 +136,11 @@ export class ChatModel implements LiveModel {
           { role: 'system', content: system },
           {
             role: 'user', content: [
-              ...(this.takes === 'video' ? [{ type: 'video_url', video_url: { url: `data:video/mp4;base64,${look.video}`, ...this.video } }] : look.earlier.map(frame => jpeg(frame.still))),
-              jpeg(look.still),
+              ...(look === undefined ? [] : [
+                ...(takes === 'video' ? [{ type: 'video_url', video_url: { url: `data:video/mp4;base64,${look.video}`, ...this.video } }] : look.earlier.map(frame => jpeg(frame.still))),
+                jpeg(look.still),
+              ]),
+              ...(sound === undefined ? [] : [{ type: 'input_audio', input_audio: { data: this.soundAsUrl ? `data:audio/wav;base64,${sound}` : sound, format: 'wav' } }]),
               { type: 'text', text },
             ],
           },

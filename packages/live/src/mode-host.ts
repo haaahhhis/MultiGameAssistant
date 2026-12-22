@@ -12,6 +12,7 @@ import type { Holder } from '@adg/runner'
 import type { LiveHelper } from './helper.ts'
 import { LiveMode, type LiveModeOptions, type ModeDevice } from './mode.ts'
 import { EMULATOR } from './tools.ts'
+import type { VoiceEvents, VoiceLink } from './voice.ts'
 
 /** The connection of a page (@adg/gateway's Peer). */
 export interface ModePeer {
@@ -42,6 +43,9 @@ const OFF: Pick<LiveModeState, 'phase' | 'muted' | 'tokens' | 'log'> = { phase: 
 const TELL_MS = 120
 const RUN_ID = 'live-mode'
 const WHERE = '「设置 → 模型 → 实时模式」'
+
+/** For a connection that is only tried out. */
+const NOBODY: VoiceEvents = { picture: async () => undefined, look: async () => undefined, voice: () => {}, said: () => {}, heard: () => {}, interrupted: () => {}, call: () => {}, cancelled: () => {}, turnEnd: () => {}, tokens: () => {}, trouble: () => {}, connection: () => {}, ended: () => {} }
 
 interface Running {
   readonly peer: ModePeer
@@ -87,6 +91,23 @@ export class ModeHost {
           this.settings = next
           this.tell()
           return this.state()
+        },
+        // Connecting is the test: each kind of connection finds out there whether it is wanted (voice.ts, chat-voice.ts).
+        'liveMode/test': async () => {
+          const { model } = this.settings
+          if (model === null) throw new Error(`还没有选实时模式的模型：在${WHERE}里选一个`)
+          const began = performance.now()
+          let link: VoiceLink | undefined
+          try {
+            link = (await this.deps.connector(model))({ instructions: 'Say nothing.', tools: [], speak: false }, NOBODY)
+            await link.open()
+            const seconds = ((performance.now() - began) / 1000).toFixed(1)
+            return { ok: true, text: link.speaks ? `能用：${seconds} 秒连上了。` : `能用：它听到了声音，回答用了 ${seconds} 秒。操作时每一步大约也要这么久，再加上看画面的时间。` }
+          } catch (error) {
+            return { ok: false, text: `不能用：${error instanceof Error ? error.message : String(error)}` }
+          } finally {
+            link?.close()
+          }
         },
         'liveMode/windows': async () => ({ windows: await this.windows() }),
         'liveMode/start': async (params: unknown, call: { readonly peer: ModePeer }) => this.start((params as RequestParams<'liveMode/start'>).hwnd, call.peer),
@@ -149,7 +170,8 @@ export class ModeHost {
         // A game in exclusive full screen is minimized while this app is in front.
         begin: () => device.start(hwnd, { minimized: true }),
         onChange: () => this.tell(),
-        onVoice: data => peer.notify('liveMode/voice', { data }),
+        onVoice: data => peer.notify('liveMode/voice', data === null ? {} : { data }),
+        onSay: text => peer.notify('liveMode/voice', { text }),
         onEnd: why => void this.finish(running, why),
       })
       await mode.start()

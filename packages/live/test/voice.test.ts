@@ -13,6 +13,7 @@ function recorder() {
   const events: string[] = [], calls: VoiceCall[] = []
   const handlers: VoiceEvents = {
     picture: async () => JPEG,
+    look: async () => undefined,
     voice: pcm => { events.push(`voice ${Buffer.from(pcm, 'base64').length}`) },
     said: text => { events.push(`said ${text}`) },
     heard: text => { events.push(`heard ${text}`) },

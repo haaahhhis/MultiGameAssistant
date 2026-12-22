@@ -2,13 +2,14 @@
  * A model that is talked to: one connection that stays open, on which it gets
  * the person's voice and pictures of the window, and answers by speaking and
  * by calling its tools. The live mode (mode.ts) knows only this interface;
- * the services behind it are gemini-voice.ts and qwen-voice.ts. No speech is
+ * the services behind it are gemini-voice.ts, qwen-voice.ts and, for models
+ * asked one request at a time, chat-voice.ts. No speech is
  * turned into text on the way: the texts of what was said come from the
  * service and are only for people to read, and to notice a "stop".
  *
  * A connection that breaks is made again a few times before it is given up.
  */
-import { LiveModelRefused, type Tokens } from './model.ts'
+import { LiveModelRefused, type Look, type LookKind, type Tokens } from './model.ts'
 import type { SpeechChange } from './speech.ts'
 
 export interface VoiceTool {
@@ -34,6 +35,8 @@ export interface VoiceCall {
 export interface VoiceEvents {
   /** The newest picture (JPEG, base64); undefined: there is none now. */
   picture(): Promise<string | undefined>
+  /** The same with the last moments as a model takes them, and its number; what `act` is told to go by. */
+  look(kind: LookKind): Promise<(Look & { readonly n: number }) | undefined>
   /** A piece of its voice: 16-bit PCM, 24 kHz, base64. */
   voice(pcm: string): void
   /** A piece of what it says, as text. */
@@ -56,6 +59,8 @@ export interface VoiceEvents {
 }
 
 export interface VoiceLink {
+  /** It has a voice of its own; else what it says is only text. */
+  readonly speaks: boolean
   /** @throws Error in people's words when the model or the service refuses, or is not reached. */
   open(): Promise<void>
   /** A piece of the microphone (16-bit PCM, 16 kHz, base64), and whether somebody began or finished speaking with it. */
@@ -64,8 +69,8 @@ export interface VoiceLink {
   muted(muted: boolean): void
   /** How the window looks now, in passing. */
   picture(jpeg: string): void
-  /** What became of a call; a new picture goes with it. `silent`: nothing is to be said or done about it. */
-  result(call: VoiceCall, text: string, silent: boolean): Promise<void>
+  /** What became of a call; a new picture goes with it. `silent`: nothing is to be said or done about it. `reminder`: for a model that forgets what it is doing. */
+  result(call: VoiceCall, text: string, silent: boolean, reminder?: string): Promise<void>
   close(): void
 }
 
@@ -76,6 +81,7 @@ const SHORT_MS = 10_000
 const MAX_SHORT = 3
 
 export abstract class VoiceSocket implements VoiceLink {
+  readonly speaks = true
   protected readonly events: VoiceEvents
   private readonly connectMs: number
   private socket: WebSocket | undefined
@@ -107,7 +113,7 @@ export abstract class VoiceSocket implements VoiceLink {
   abstract audio(pcm: string, change: SpeechChange): void
   abstract muted(muted: boolean): void
   abstract picture(jpeg: string): void
-  abstract result(call: VoiceCall, text: string, silent: boolean): Promise<void>
+  abstract result(call: VoiceCall, text: string, silent: boolean, reminder?: string): Promise<void>
 
   open(): Promise<void> { return this.connect() }
 

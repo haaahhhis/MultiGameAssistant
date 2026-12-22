@@ -495,6 +495,9 @@
     "liveMode/set": {
       "capability": "live-mode"
     },
+    "liveMode/test": {
+      "capability": "live-mode"
+    },
     "liveMode/windows": {
       "capability": "live-mode"
     },
@@ -22664,6 +22667,29 @@
       ],
       "additionalProperties": false
     },
+    "liveMode/test.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "liveMode/test.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "liveMode/windows.params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -32766,19 +32792,12 @@
       "type": "object",
       "properties": {
         "data": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
         }
       },
-      "required": [
-        "data"
-      ],
       "additionalProperties": false
     },
     "games/changed.notification": {

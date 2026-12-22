@@ -102,7 +102,8 @@ export class GeminiVoice extends VoiceSocket {
     if (this.usable) this.send({ realtimeInput: { video: { mimeType: 'image/jpeg', data: jpeg } } })
   }
 
-  async result(call: VoiceCall, text: string, silent: boolean): Promise<void> {
+  async result(call: VoiceCall, outcome: string, silent: boolean, reminder?: string): Promise<void> {
+    const text = reminder === undefined ? outcome : `${outcome}\n${reminder}`
     if (!this.pending.has(call.id)) return
     const jpeg = await this.events.picture()
     // Cancelled, or the connection made anew, meanwhile: nobody waits for it.

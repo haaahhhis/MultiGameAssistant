@@ -26,3 +26,4 @@
 button.live-mode-card-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0; border: none; background: none; text-align: left; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .live-mode-card .key-actions { justify-content: flex-end; }
 @media (max-width: 560px) { .live-mode-body { padding-inline: 12px; } .live-mode-start { flex-wrap: wrap; } .live-mode-start > :first-child { flex-basis: 100%; } }
+.live-mode-kinds { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }

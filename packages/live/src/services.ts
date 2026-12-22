@@ -5,9 +5,9 @@
  * documentation as of 2026-12; whether a model really sees every frame is
  * what the test on the settings page is for.
  *
- * Not used: the realtime connections of 千问 (Qwen-Omni-Realtime takes a
- * picture only after sound) and 智谱 (GLM-Realtime has tools in voice calls
- * only). Live control has no sound and needs none.
+ * Not used by live control: the realtime connections of 千问 (Qwen-Omni-Realtime
+ * takes a picture only after sound; the live mode does use it, qwen-voice.ts)
+ * and 智谱 (GLM-Realtime has tools in voice calls only).
  */
 import type { LiveControlSend } from '@adg/protocol'
 
@@ -18,11 +18,13 @@ export interface Service {
   readonly least?: Readonly<Record<string, unknown>>
   /** More about the video, in the `video_url` object. */
   readonly video?: Readonly<Record<string, unknown>>
+  /** A recording is written as a data URL, not as bare base64 the way OpenAI does. */
+  readonly soundAsUrl?: boolean
 }
 
 const SERVICES: ReadonlyArray<readonly [hosts: RegExp, service: Service]> = [
   // 阿里云百炼. It looks twice a second by itself, so every frame of the clip (a second each) is seen.
-  [/(^|\.)aliyuncs\.com$/, { send: 'video', least: { enable_thinking: false } }],
+  [/(^|\.)aliyuncs\.com$/, { send: 'video', least: { enable_thinking: false }, soundAsUrl: true }],
   // 火山方舟 (豆包). Looks once a second by itself.
   [/(^|\.)(volces|volcengine)\.com$/, { send: 'video', least: { thinking: { type: 'disabled' } } }],
   // 硅基流动: how many frames it takes is up to the request.
