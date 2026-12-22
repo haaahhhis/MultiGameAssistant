@@ -39,7 +39,7 @@ export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'scripts-config', title: '改脚本配置', description: '修改脚本的配置副本、导入配置、新建选项、打开脚本自己的设置界面、设置游戏位置。', tools: ['script_config_set', 'script_config_import', 'script_choice_create', 'script_settings', 'game_path_set'] },
   { id: 'launch', title: '切换启动方式', description: '切换脚本在后台桌面还是你的桌面上运行、运行前由谁启动游戏（默认允许，子 agent 也能自己切换）。', tools: ['script_launch_set'] },
   { id: 'scripts-install', title: '安装、更新、删除脚本', description: '从 GitHub 安装、更新、删除脚本，运行脚本的安装程序，导入本地脚本，修复运行环境，写、改脚本包（pack_propose，直接生效）。', tools: ['script_install', 'script_update', 'script_remove', 'script_setup_run', 'script_import', 'script_env_fix', 'pack_propose'] },
-  { id: 'screen', title: '操作屏幕和模拟器', description: '在游戏窗口或模拟器里点击、输入、按键、滑动、切换窗口（截图不算）。', tools: ['screen_tap', 'screen_type', 'screen_key', 'screen_scroll', 'screen_swipe', 'window_focus'] },
+  { id: 'screen', title: '操作屏幕和模拟器', description: '在游戏窗口或模拟器里点击、输入、按键、滑动、切换窗口，以及让看画面的模型连续操作（截图不算）。', tools: ['screen_tap', 'screen_type', 'screen_key', 'screen_scroll', 'screen_swipe', 'screen_live', 'window_focus'] },
   { id: 'games', title: '启动、关闭游戏和模拟器', description: '打开、关掉游戏，启动、关闭、安装、设置模拟器，在后台桌面里打开、结束程序。', tools: ['game_launch', 'game_close', 'emulator_start', 'emulator_stop', 'emulator_install', 'emulator_configure', 'background_program_start', 'background_program_stop'] },
   { id: 'game-records', title: '记录活动、添加游戏', description: '把读到的活动写进日历，替你添加、修改或去掉活动，给新游戏建游戏包。', tools: ['game_record', 'game_activity_save', 'game_activity_remove', 'game_add'] },
   { id: 'skills', title: '保存技能', description: '把做法存成技能，以后的对话都会用到；把脚本自带的技能放进技能库。', tools: ['skill_save', 'script_skills_import'] },

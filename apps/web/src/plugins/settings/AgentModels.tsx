@@ -16,8 +16,8 @@ import { useModelCatalog, useStore } from '../../hooks.ts'
 import { Select, type SelectOption } from '../../components/Select.tsx'
 
 const FOLLOW = ''
-const valueOf = (s: ModelSelection | null | undefined) => s == null ? FOLLOW : `${s.provider}/${s.model}`
-function parse(value: string): ModelSelection | null {
+export const valueOf = (s: ModelSelection | null | undefined) => s == null ? FOLLOW : `${s.provider}/${s.model}`
+export function parse(value: string): ModelSelection | null {
   if (value === FOLLOW) return null
   const [provider, ...rest] = value.split('/')
   return { provider: provider!, model: rest.join('/') }
@@ -31,7 +31,7 @@ function modelOf(catalog: ModelCatalog, s: ModelSelection) {
 }
 
 /** A newly chosen model with a thinking level: the one chosen before when it has it, else its own default. */
-function withEffort(catalog: ModelCatalog, chosen: ModelSelection, before: ModelSelection | null | undefined): ModelSelection {
+export function withEffort(catalog: ModelCatalog, chosen: ModelSelection, before: ModelSelection | null | undefined): ModelSelection {
   const model = modelOf(catalog, chosen)
   const kept = before?.reasoningEffort
   const effort = kept !== undefined && model?.efforts.some(e => e.id === kept) === true ? kept : model?.defaultEffort
@@ -39,7 +39,7 @@ function withEffort(catalog: ModelCatalog, chosen: ModelSelection, before: Model
 }
 
 /** The thinking level of a choice of its own (nothing while it follows another, or for a model without levels). */
-function EffortSelect({ catalog, selection, disabled, label, onChange }: {
+export function EffortSelect({ catalog, selection, disabled, label, onChange }: {
   catalog: ModelCatalog
   selection: ModelSelection | null | undefined
   disabled: boolean
@@ -63,7 +63,7 @@ function nameOf(catalog: ModelCatalog, s: ModelSelection): string {
 }
 
 /** Every model, by service; `chosen` listed as unavailable when no service has it now. */
-function modelOptions(catalog: ModelCatalog, chosen: ModelSelection | null | undefined): SelectOption[] {
+export function modelOptions(catalog: ModelCatalog, chosen: ModelSelection | null | undefined): SelectOption[] {
   const known = chosen == null || catalog.groups.some(g => g.id === chosen.provider && g.models.some(m => m.id === chosen.model))
   return [
     ...(known ? [] : [{ value: valueOf(chosen), label: `${chosen!.provider} / ${chosen!.model}`, hint: '不可用：这个模型服务没有配好', disabled: true }]),

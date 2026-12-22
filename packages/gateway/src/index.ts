@@ -30,7 +30,7 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import { credentialsCapability } from './credentials.ts'
-import { addRouteDefaults, declaredMaxTokens, providersCapability } from './providers.ts'
+import { addRouteDefaults, declaredMaxTokens, modelRoute, providersCapability, type ModelRoute } from './providers.ts'
 import { aboutCapability } from './about.ts'
 import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
@@ -91,6 +91,7 @@ export { AGENT_PRESET, type AgentPart } from './shared.ts'
 export { pluginVersion } from './about.ts'
 export { NEW_INPUT, type InputWatch, type WaitingCall } from './new-input.ts'
 export { SessionRoles, type RoleSpec } from './roles.ts'
+export type { ModelRoute } from './providers.ts'
 export { AgentModels, type AgentModelsState, type AgentModelTarget } from './agent-models.ts'
 export { clashes, copyLabel, Instances, INSTANCES_DIR, type CopyRecord, type Fact } from './instances.ts'
 
@@ -410,6 +411,8 @@ export class AdgGateway extends Service {
   private compaction: CompactionStore | undefined
   /** A model's declared output limit, from the routes in 设置 → 模型服务 (while that service is there). */
   private outputLimit: OutputLimit | undefined
+  /** How to call a model of those routes directly (modelRoute; while that service is there). */
+  private routeOf: ((provider: string, model: string, effort?: string) => Promise<ModelRoute | undefined>) | undefined
   private readonly log: ReturnType<Context['logger']>
   /** The skills kept in this app's skills folder (`skillsDir`): written by skill_save and the 技能 page. */
   private savedSkills: { readonly registered: ReadonlyMap<string, unknown>; readonly deps: SkillSaveDeps; remove(name: string): Promise<void> } | undefined
@@ -609,6 +612,13 @@ export class AdgGateway extends Service {
     // dsh awaits these listeners before the agent takes its first input, so its first step already runs the model chosen here.
     ctx.on('agent/created' as never, (async (payload: { agent: LiveAgent }) => {
       this.agents.set(payload.agent.session.id, payload.agent)
+      // dsh pins every sub-agent's approvals to `never` once its session is created, and for one that runs code (the
+      // default) that comes after presetFor above: each would be refused without anyone being asked. Here they go to
+      // its parent's conversation, or are allowed under full access (approval/request).
+      if (payload.agent.session.header?.parentSession !== undefined) {
+        await this.permissionsReady
+        presetFor(payload.agent.session as PresetSession)
+      }
       this.narrow(payload.agent)
       this.alignModel(payload.agent)
       await this.routeSubAgent(payload.agent)
@@ -717,12 +727,17 @@ export class AdgGateway extends Service {
         this.outputLimit = (provider, model) => declaredMaxTokens(scoped.settings, namespace, provider, model)
         return () => { this.outputLimit = undefined }
       }, 'adg-gateway output limits')
+      const secret = async (ref: string) => (await scoped.get('credentials')?.resolve(ref as CredentialRef))?.value
+      scoped.effect(() => {
+        this.routeOf = (provider, model, effort) => modelRoute({ settings: scoped.settings, namespace, secret }, provider, model, effort)
+        return () => { this.routeOf = undefined }
+      }, 'adg-gateway model routes')
       scoped.effect(() => this.registry.register(providersCapability({
         settings: scoped.settings,
         llm: scoped.llm,
         credentials: () => scoped.get('credentialsController'),
-        secret: async ref => (await scoped.get('credentials')?.resolve(ref as CredentialRef))?.value,
-        namespace: config.providersNamespace ?? 'llm-pi-ai',
+        secret,
+        namespace,
         changed: providersChanged,
         defaultModel: () => {
           const service = scoped.get('agentDefaultModel')
@@ -2240,6 +2255,14 @@ Content-Length: 0
       this.approvedCalls.add(exec.callId)
       while (this.approvedCalls.size > 200) this.approvedCalls.delete(this.approvedCalls.values().next().value!)
     }
+  }
+
+  /**
+   * How to call a model of 设置 → 模型 directly, key included, for this app's plugins on the host only.
+   * @returns undefined when it is not one of the routes there.
+   */
+  modelRoute(provider: string, model: string, effort?: string): Promise<ModelRoute | undefined> {
+    return this.routeOf?.(provider, model, effort) ?? Promise.resolve(undefined)
   }
 
   workspaceDir(): string | undefined {

@@ -1,0 +1,161 @@
+/**
+ * @adg/live — live control (实时操作), the second way to work a game window.
+ * The screenshot tools (@adg/intervene) take a picture, let the agent think,
+ * and do one thing. Here a second model watches the window moving, as a
+ * video or as pictures, and plays it for a while on its own: recording, input, the model and the
+ * loop are all this package's (native.ts, model.ts, pilot.ts), and nothing of
+ * the screenshot path is touched. What they share is the agent: it calls
+ * `screen_live` with a goal and gets the result back like any tool's.
+ *
+ * The model is chosen in 设置 → 模型 (`<dataDir>/live.json`), apart from the
+ * agents' own, which need not see anything. No sound is recorded or sent, and
+ * nothing here waits for a voice. Contributes `live-control@1`.
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-attachment'
+import type {} from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-user-approval/types'
+import type {} from '@adg/gateway'
+import type {} from '@adg/intervene'
+import type {} from '@adg/runner'
+import { LIVE_CONTROL_CAPABILITY, LiveControlSettings, type RequestParams } from '@adg/protocol'
+import { writeFileAtomic } from '@adg/protocol/node'
+import { z } from 'zod'
+import { checkModel } from './check.ts'
+import { GeminiLiveModel, isGeminiLive } from './gemini-live.ts'
+import { LiveHelper } from './helper.ts'
+import { ChatModel, type LiveModel } from './model.ts'
+import { fly } from './pilot.ts'
+import { LIVE_TOOL, liveTool } from './tools.ts'
+
+export { checkModel, TEST_FRAMES, testLabels } from './check.ts'
+export { GeminiLiveModel, isGeminiLive, type GeminiLiveEndpoint } from './gemini-live.ts'
+export { CLIP_MS, FPS, LiveHelper, PICTURES, type Device } from './helper.ts'
+export { keyCodes, LineSplitter, MAX_LINE_MS, parseLine, type Command } from './lines.ts'
+export { ChatModel, LiveModelRefused, type ChatEndpoint, type LiveModel, type Look, type LookKind, type Tokens } from './model.ts'
+export { serviceOf, type Service } from './services.ts'
+export { fly, livePrompt, systemPrompt, type Flight, type Outcome, type PilotOptions } from './pilot.ts'
+export { DEFAULT_SECONDS, LIVE_TOOL, liveTool, MAX_SECONDS, type LiveToolDeps } from './tools.ts'
+
+export const name = 'adg-live'
+export const inject = ['adgRunner', 'adgIntervene']
+
+const ConfigSchema = z.object({
+  /** The setting (`live.json`) and the compiled helper (`live/bin/`). */
+  dataDir: z.string().min(1),
+})
+export type Config = z.input<typeof ConfigSchema>
+
+const WHERE = '「设置 → 模型 → 实时操作」'
+
+const LIVE_PROMPT = `# 实时操作
+画面一直在动、截一张图再点就过时了的事（点会移动的东西、走到某个地方、跟着剧情点选），用 ${LIVE_TOOL}：它把一个窗口交给一直看着画面的模型连续操作一段时间，比反复截图再点快，也点得准。画面静止的界面仍然截图再点。
+你自己没有这个工具、把这类事交给别的 agent 或子 agent 时，在任务里写明「用 ${LIVE_TOOL} 实时操作」，不要写成一步步截图点击。
+看画面的是另一个模型，不是你：你的模型不能看图片、screen_capture 说截不了图时，${LIVE_TOOL} 照样能用，不用先截图，也不要因此说做不了。这时要知道的内容（数字、文字、最后的样子）写进 goal，让它在完成时报告，以返回的 message 为准。`
+
+export function apply(ctx: Context, config: Config): void {
+  const { dataDir } = ConfigSchema.parse(config)
+  // Recording and input are Win32.
+  if (process.platform !== 'win32') return
+  const file = join(dataDir, 'live.json')
+  const bin = join(dataDir, 'live', 'bin')
+  let settings = readSettings(file)
+
+  /** The chosen model, ready to be asked. @throws Error saying what to set where. */
+  const chosen = async (): Promise<{ name: string; model: LiveModel }> => {
+    const pick = settings.model
+    if (pick === null) throw new Error(`还没有选实时操作用的模型：请用户在${WHERE}里选一个能看视频或图片的模型（例如 Gemini、千问、豆包），再点「测试」。在那之前用 screen_capture 加 screen_tap 一步步做`)
+    const route = await ctx.get('adgGateway')?.modelRoute(pick.provider, pick.model, pick.reasoningEffort)
+    if (route === undefined) throw new Error(`实时操作选的模型 ${pick.model} 现在不能用：它的模型服务没有配好，或不是自己添加的服务。请用户在${WHERE}里重新选`)
+    if (route.api !== 'openai-completions') throw new Error(`实时操作只支持 OpenAI Chat Completions 接口的模型服务，${pick.model} 的服务用的是 ${route.api}。请用户在${WHERE}里换一个，或在模型服务里用 Chat Completions 接口再添加一次`)
+    if (route.key === undefined) throw new Error(`模型 ${pick.model} 的服务还没有填 API Key：请用户在「设置 → 模型」里填`)
+    // Google's own service: its Live models are not on Chat Completions but on a connection of their own beside it. They think as little as they can.
+    if (isGeminiLive(route.baseURL, pick.model)) return { name: pick.model, model: new GeminiLiveModel({ baseURL: route.baseURL, key: route.key, model: pick.model }) }
+    return { name: pick.model, model: new ChatModel({ baseURL: route.baseURL, key: route.key, model: pick.model, effort: route.effort, off: route.off, send: settings.send }) }
+  }
+
+  /** A helper for one use. */
+  const withHelper = async <T>(work: (helper: LiveHelper) => Promise<T>): Promise<T> => {
+    const helper = await LiveHelper.open(bin)
+    try { return await work(helper) } finally { await helper.close() }
+  }
+
+  ctx.inject(['adgGateway'], gateway => {
+    // The agents think in screenshots unless told; nothing is said while no model is chosen.
+    gateway.adgGateway.agentPart('adg-live section', agent => agent.systemPrompt.section({ name: 'adg:live', order: 10_200, interpolate: false, text: () => (settings.model === null ? '' : LIVE_PROMPT) }))
+    gateway.adgGateway.agentPart('adg-live tools', agent => {
+      const tool = liveTool({
+        findWindow: ({ title, pid }) => (pid === undefined ? ctx.adgIntervene.screens.findWindow(title ?? '') : ctx.adgIntervene.screens.windowOf(pid)),
+        emulator: async () => ctx.get('adgEmulators')?.expectedAddress?.(),
+        intervention: sessionId => ctx.adgIntervene.interventions.forSession(sessionId),
+        locks: ctx.adgRunner.runner.locks,
+        approve: async (exec, reason) => {
+          const approval = ctx.get('approval')
+          if (approval === undefined || exec.agent === undefined) return false
+          return (await approval.request({ agent: exec.agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal })) === 'allowed-once'
+        },
+        watchInput: exec => gateway.adgGateway.watchInput(exec),
+        modelName: async () => (await chosen()).name,
+        fly: async ({ hwnd, goal, seconds, signal }) => {
+          const { model } = await chosen()
+          try {
+            return await withHelper(async helper => {
+              await helper.start(hwnd)
+              return fly({ device: helper, model, goal, seconds, signal })
+            })
+          } finally {
+            model.close?.()
+          }
+        },
+        saveImage: async (exec, jpeg) => {
+          const attachments = ctx.get('attachments')
+          const routed = exec.agent?.session.requestHeader()?.config
+          const provider = routed?.provider ?? exec.agent?.options.provider
+          const model = routed?.model ?? exec.agent?.options.model
+          if (attachments === undefined || provider === undefined || model === undefined) return undefined
+          const info = await ctx.get('llm')?.resolveModelInfo(provider, model, exec.signal)
+          if (info?.inputModalities?.includes('image') !== true) return undefined
+          return { ...(await attachments.saveImage({ data: jpeg, mediaType: 'image/jpeg', name: 'live.jpg' })) } as unknown as Record<string, unknown>
+        },
+      })
+      // 设置 → 权限 decides per area (the gateway's guardTool).
+      return agent.tools.register({ ...tool, execute: async (args, exec) => { await ctx.get('adgGateway')?.guardTool(exec); return tool.execute(args, exec) } })
+    })
+
+    gateway.adgGateway.register({
+      id: LIVE_CONTROL_CAPABILITY,
+      version: 1,
+      methods: {
+        'liveControl/get': async () => settings,
+        'liveControl/set': async params => {
+          const next = LiveControlSettings.parse(params as RequestParams<'liveControl/set'>)
+          await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
+          settings = next
+          gateway.adgGateway.broadcast('liveControl/changed', next)
+          return next
+        },
+        // Within the page's own limit for a call (a minute), the helper's first build included.
+        'liveControl/test': async (_params, call) => {
+          const { model } = await chosen()
+          try {
+            return await withHelper(helper => checkModel(model, (labels, kind) => helper.sample(labels, kind), AbortSignal.any([call.signal, AbortSignal.timeout(45_000)])))
+          } finally {
+            model.close?.()
+          }
+        },
+      },
+    })
+  })
+}
+
+function readSettings(file: string): LiveControlSettings {
+  try {
+    return LiveControlSettings.parse(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    // Not chosen yet, or a file that cannot be read: nothing chosen.
+    return { model: null }
+  }
+}

@@ -23,6 +23,7 @@
     "@adg/gateway": "workspace:*",
     "@adg/guard": "workspace:*",
     "@adg/intervene": "workspace:*",
+    "@adg/live": "workspace:*",
     "@adg/monitor": "workspace:*",
     "@adg/notify": "workspace:*",
     "@adg/orchestrator": "workspace:*",

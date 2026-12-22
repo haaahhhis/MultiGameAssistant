@@ -477,6 +477,15 @@
     "intervene/release": {
       "capability": "intervene"
     },
+    "liveControl/get": {
+      "capability": "live-control"
+    },
+    "liveControl/set": {
+      "capability": "live-control"
+    },
+    "liveControl/test": {
+      "capability": "live-control"
+    },
     "games/list": {
       "capability": "games"
     },
@@ -633,6 +642,15 @@
     "persona/set": {
       "capability": "persona"
     },
+    "usage/report": {
+      "capability": "usage"
+    },
+    "usage/prices": {
+      "capability": "usage"
+    },
+    "usage/prices/set": {
+      "capability": "usage"
+    },
     "compaction/get": {
       "capability": "compaction"
     },
@@ -706,6 +724,7 @@
     "schedule/agentSet",
     "schedule/power",
     "intervene/changed",
+    "liveControl/changed",
     "games/changed",
     "permissions/changed",
     "question/requested",
@@ -22126,6 +22145,180 @@
       ],
       "additionalProperties": false
     },
+    "liveControl/get.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "liveControl/get.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "reasoningEffort": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "send": {
+          "type": "string",
+          "enum": [
+            "video",
+            "pictures"
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "liveControl/set.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "reasoningEffort": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "send": {
+          "type": "string",
+          "enum": [
+            "video",
+            "pictures"
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "liveControl/set.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "reasoningEffort": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "send": {
+          "type": "string",
+          "enum": [
+            "video",
+            "pictures"
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "liveControl/test.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "liveControl/test.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "seen": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "firstMs": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ok",
+        "text",
+        "seen",
+        "total",
+        "firstMs",
+        "ms"
+      ],
+      "additionalProperties": false
+    },
     "games/list.params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -25091,7 +25284,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "ask",
+            "standard",
             "full"
           ]
         },
@@ -25155,7 +25348,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "ask",
+            "standard",
             "full"
           ]
         }
@@ -25172,7 +25365,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "ask",
+            "standard",
             "full"
           ]
         },
@@ -25259,7 +25452,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "ask",
+            "standard",
             "full"
           ]
         },
@@ -27069,6 +27262,274 @@
         "agents",
         "prompt",
         "prompts"
+      ],
+      "additionalProperties": false
+    },
+    "usage/report.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "number"
+        },
+        "until": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "additionalProperties": false
+    },
+    "usage/report.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "number"
+        },
+        "until": {
+          "type": "number"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hour": {
+                "type": "number"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "sub": {
+                "type": "boolean"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "calls": {
+                "type": "number"
+              },
+              "input": {
+                "type": "number"
+              },
+              "output": {
+                "type": "number"
+              },
+              "cacheRead": {
+                "type": "number"
+              },
+              "cacheWrite": {
+                "type": "number"
+              },
+              "reasoning": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "hour",
+              "agent",
+              "sub",
+              "provider",
+              "model",
+              "calls",
+              "input",
+              "output",
+              "cacheRead",
+              "cacheWrite",
+              "reasoning"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sessions": {
+          "type": "number"
+        },
+        "pending": {
+          "type": "number"
+        },
+        "missing": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "since",
+        "until",
+        "rows",
+        "agents",
+        "sessions",
+        "pending",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "usage/prices.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "usage/prices.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "models": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheRead": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "input",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "currency",
+        "models"
+      ],
+      "additionalProperties": false
+    },
+    "usage/prices/set.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "models": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheRead": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "input",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "currency",
+        "models"
+      ],
+      "additionalProperties": false
+    },
+    "usage/prices/set.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "models": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheRead": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "input",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "currency",
+        "models"
       ],
       "additionalProperties": false
     },
@@ -31308,6 +31769,49 @@
       ],
       "additionalProperties": false
     },
+    "liveControl/changed.notification": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "reasoningEffort": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "send": {
+          "type": "string",
+          "enum": [
+            "video",
+            "pictures"
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
     "games/changed.notification": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -31325,7 +31829,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "ask",
+            "standard",
             "full"
           ]
         },

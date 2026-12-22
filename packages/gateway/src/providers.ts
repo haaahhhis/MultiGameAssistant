@@ -92,6 +92,33 @@ export function declaredMaxTokens(settings: ProvidersDeps['settings'], namespace
   return models.map(toProviderModel).find(m => m?.id === model)?.maxTokens
 }
 
+/** How to call one model directly, for a feature dsh's own requests have no place for (video: @adg/live). Holds the key: never leaves the host. */
+export interface ModelRoute {
+  readonly api: string
+  /** As the route has it, e.g. `https://…/v1`. */
+  readonly baseURL: string
+  readonly key: string | undefined
+  /** What the route sends for the asked thinking level; undefined: nothing was asked, or the level is `off` (see `off`). */
+  readonly effort: string | undefined
+  readonly off: boolean
+}
+
+/** @returns undefined for a provider that is no route of 设置 → 模型 with an address of its own (a built-in one, or removed). */
+export async function modelRoute(deps: Pick<ProvidersDeps, 'settings' | 'namespace' | 'secret'>, provider: string, model: string, effort?: string): Promise<ModelRoute | undefined> {
+  const descriptor = deps.settings.describe({ redactSecrets: true }).find(d => d.ns === deps.namespace)
+  if (descriptor === undefined) return undefined
+  const profile = routesOf(descriptor.value)[provider] ?? routesOf(descriptor.user)[provider]
+  const baseURL = str(profile?.baseURL)
+  if (profile === undefined || baseURL === undefined) return undefined
+  const ref = str(profile.apiKeyEnv)
+  const entry = (Array.isArray(profile.models) ? profile.models as unknown[] : []).find(m => (m as { id?: unknown } | null)?.id === model) as { reasoningEfforts?: Record<string, unknown> } | undefined
+  const off = effort === 'off'
+  return {
+    api: str(profile.api) ?? 'openai-completions', baseURL, key: ref === undefined ? undefined : await deps.secret(ref),
+    effort: effort === undefined || off ? undefined : str(entry?.reasoningEfforts?.[effort]) ?? effort, off,
+  }
+}
+
 /** Read a stored or discovered model entry into the protocol shape, dropping anything unusable. */
 export function toProviderModel(entry: unknown): ProviderModel | undefined {
   if (typeof entry !== 'object' || entry === null) return undefined

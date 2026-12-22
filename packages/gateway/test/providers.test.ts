@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultEfforts, sortEfforts } from '@adg/protocol'
-import { addRouteDefaults, deriveKeyRef, needsSystemRole, providersCapability, RETRY_POLICY, toProviderBalance, toProviderModel, type ProvidersDeps } from '../src/providers.ts'
+import { addRouteDefaults, deriveKeyRef, modelRoute, needsSystemRole, providersCapability, RETRY_POLICY, toProviderBalance, toProviderModel, type ProvidersDeps } from '../src/providers.ts'
 import type { MethodContext } from '../src/registry.ts'
 
 type Ops = { op: 'set' | 'unset'; path: readonly string[]; value?: unknown }[]
@@ -308,4 +308,20 @@ test('thinking levels are saved as reasoningEfforts (off sends none) and read ba
   assert.deepEqual((host.user().providers as any).acme.models, [{ id: 'm1', reasoningEfforts: { off: null, low: 'low', high: 'high' } }])
   const listed = await host.call('providers/list', {})
   assert.deepEqual(listed.providers.find((p: { id: string }) => p.id === 'acme').models, [{ id: 'm1', efforts: ['off', 'low', 'high'] }])
+})
+
+test('a model is called directly by its own route: address, key and what the route sends for a thinking level', async () => {
+  const host = fakeHost()
+  await host.call('providers/save', { ...draft, apiKey: 'sk-test', models: [{ id: 'm1', efforts: ['off', 'low'] }] })
+  const deps = { settings: host.settings, namespace: 'llm-pi-ai', secret: async (ref: string) => host.stored.get(ref) }
+  const base = { api: 'openai-completions', baseURL: 'https://gw.example/v1', key: 'sk-test' }
+  assert.deepEqual(await modelRoute(deps, 'acme', 'm1'), { ...base, effort: undefined, off: false })
+  assert.deepEqual(await modelRoute(deps, 'acme', 'm1', 'low'), { ...base, effort: 'low', off: false })
+  assert.deepEqual(await modelRoute(deps, 'acme', 'm1', 'off'), { ...base, effort: undefined, off: true })
+  // A built-in provider has no address of its own here, and a removed one is not there.
+  assert.equal(await modelRoute(deps, 'openai', 'm1'), undefined)
+  assert.equal(await modelRoute(deps, 'gone', 'm1'), undefined)
+  // Without a key: the caller says so, rather than sending none.
+  host.stored.clear()
+  assert.equal((await modelRoute(deps, 'acme', 'm1'))?.key, undefined)
 })

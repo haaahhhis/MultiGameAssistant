@@ -84,6 +84,14 @@
       config:
         dataDir: !!js "process.env.ADG_DATA_DIR || dshHomePath('adg/data')"
 
+    # Live control (实时操作): the agents' `screen_live` tool hands a window to a
+    # second model (chosen in 设置 → 模型), which watches it moving and
+    # plays it for a while; the `live-control` capability.
+    - id: adg-live
+      name: '@adg/live'
+      config:
+        dataDir: !!js "process.env.ADG_DATA_DIR || dshHomePath('adg/data')"
+
     # The background desktop (后台桌面): a Windows child session where scripts
     # set so run with their games without taking the person's mouse and
     # keyboard; the runner starts runs there, the screen tools reach it as the

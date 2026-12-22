@@ -8,6 +8,7 @@
 export { parseScenario, runScenario, type Scenario, type ScenarioStep, type ScenarioIo } from './fake-script.ts'
 export { startFakeGitHub, type FakeAsset, type FakeCommit, type FakeFault, type FakeGitHub, type FakeGitHubOptions, type FakeRelease, type FakeSource } from './fake-github.ts'
 export { startFakeLlm, type FakeLlm, type FakeLlmOptions, type FakeReply } from './fake-llm.ts'
+export { startFakeGeminiLive, type FakeGeminiLive, type FakeLiveAnswer, type FakeLivePicture } from './fake-gemini-live.ts'
 export { ManualClock, type Clock } from './clock.ts'
 export { makeZip, type ZipEntries } from './zip.ts'
 export { startFakeFeishu, type FakeFeishu, type FakeFeishuMessage, type FakeFeishuRequest } from './fake-feishu.ts'

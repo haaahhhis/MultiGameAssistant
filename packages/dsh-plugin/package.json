@@ -33,6 +33,7 @@
     "./guard": "./lib/guard.js",
     "./monitor": "./lib/monitor.js",
     "./intervene": "./lib/intervene.js",
+    "./live": "./lib/live.js",
     "./backdesk": "./lib/backdesk.js",
     "./browser": "./lib/browser.js",
     "./notify": "./lib/notify.js",
