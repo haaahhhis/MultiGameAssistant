@@ -2329,4 +2329,5 @@ input.usage-price { width: 84px; margin: 0 0 0 auto; padding: 4px 8px; text-alig
 .usage-currency { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .usage-currency input { width: 56px; margin: 0; padding: 4px 8px; font-family: inherit; }
 .usage-save { display: flex; gap: 8px; margin-top: 10px; }
+.usage-note { margin: 10px 0 0; }
 @media (max-width: 720px) { .usage-table { display: block; overflow-x: auto; } }

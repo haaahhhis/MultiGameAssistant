@@ -10,9 +10,10 @@
 .live-mode-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
 .live-mode-dot.starting, .live-mode-dot.reconnecting { background: var(--warn); }
 .live-mode-dot.muted { background: var(--faint); }
-.live-mode-dot.acting { background: var(--accent); animation: live-mode-pulse 1s ease-in-out infinite; }
+.live-mode-dot.hearing { background: var(--accent); }
+.live-mode-dot.acting, .live-mode-dot.thinking { background: var(--accent); animation: live-mode-pulse 1s ease-in-out infinite; }
 @keyframes live-mode-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .live-mode-dot.acting { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .live-mode-dot.acting, .live-mode-dot.thinking { animation: none; } }
 .live-mode-level { height: 6px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
 .live-mode-level span { display: block; height: 100%; background: var(--ok); transform-origin: left; transition: transform .1s linear; }
 .live-mode-help { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }

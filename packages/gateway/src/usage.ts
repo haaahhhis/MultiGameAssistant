@@ -12,13 +12,18 @@
  * after the first reads only what moved. The first can be long: it answers
  * with what it has after a while and reads the rest on (`pending`).
  *
+ * The live mode talks to its model without a conversation (@adg/live): what it
+ * used is written down here as it happens, by the hour, numbers only
+ * (`<dataDir>/usage-live-mode.json`).
+ *
  * The prices per model are the person's own (`<dataDir>/usage-prices.json`):
  * costs are worked out where they are shown (protocol `costOf`).
  */
 import { readFile } from 'node:fs/promises'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { UsagePrices, type SessionEvent, type TokenUsage, type UsageReport, type UsageRow } from '@adg/protocol'
+import { LIVE_MODE_USAGE, UsagePrices, UsageRow, type SessionEvent, type TokenUsage, type UsageReport } from '@adg/protocol'
+import { z } from 'zod'
 import { writeFileAtomic } from '@adg/protocol/node'
 
 /** One model call: when it ended, who answered, what it used. */
@@ -93,6 +98,8 @@ export interface LedgerDeps {
   agentOf(sessionId: string, title: string | null): string | undefined
   /** Every agent, as the user calls it. */
   agents(): readonly { readonly id: string; readonly name: string }[]
+  /** What the live mode used. */
+  liveMode?(): Promise<readonly UsageRow[]>
   log?: { warn(message: string): void }
 }
 
@@ -171,11 +178,13 @@ export class UsageLedger {
         row.reasoning += call.reasoning
       }
     }
+    // By the hour: one the stretch begins or ends in counts whole.
+    const live = ((await this.#deps.liveMode?.()) ?? []).filter(row => row.hour + HOUR > range.since && row.hour < range.until)
     return {
       since: range.since,
       until: range.until,
-      rows: [...rows.values()].sort((a, b) => a.hour - b.hour || a.agent.localeCompare(b.agent)),
-      agents: this.#deps.agents().map(a => ({ id: a.id, name: a.name })),
+      rows: [...rows.values(), ...live].sort((a, b) => a.hour - b.hour || a.agent.localeCompare(b.agent)),
+      agents: [...this.#deps.agents().map(a => ({ id: a.id, name: a.name })), ...(live.length === 0 ? [] : [{ id: LIVE_MODE_USAGE, name: '实时模式' }])],
       sessions: wanted.length,
       pending,
       missing,
@@ -211,6 +220,67 @@ export class UsageLedger {
           done()
           this.#pump()
         })
+    }
+  }
+}
+
+/** The page looks back 30 days; kept a little longer. */
+const KEEP_MS = 100 * 24 * HOUR
+const WRITE_MS = 1000
+
+/** What the live mode used, by hour and model. */
+export class LiveModeUsage {
+  readonly #file: string | undefined
+  readonly #writeMs: number
+  #rows: UsageRow[] = []
+  #writing: Promise<void> = Promise.resolve()
+  #timer: ReturnType<typeof setTimeout> | undefined
+  readonly #loaded: Promise<void>
+  readonly #warn: (message: string) => void
+
+  constructor(file: string | undefined, options: { warn?: (message: string) => void; writeMs?: number } = {}) {
+    this.#file = file
+    this.#warn = options.warn ?? (() => {})
+    this.#writeMs = options.writeMs ?? WRITE_MS
+    this.#loaded = this.#load()
+  }
+
+  async rows(): Promise<readonly UsageRow[]> {
+    await this.#loaded
+    return this.#rows.map(row => ({ ...row }))
+  }
+
+  async add(call: UsageCall): Promise<void> {
+    await this.#loaded
+    const hour = Math.floor(call.at / HOUR) * HOUR
+    let row = this.#rows.find(r => r.hour === hour && r.provider === call.provider && r.model === call.model)
+    if (row === undefined) this.#rows.push(row = { hour, agent: LIVE_MODE_USAGE, sub: false, provider: call.provider, model: call.model, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 })
+    row.calls++
+    for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning'] as const) row[key] += call[key]
+    this.#timer ??= setTimeout(() => void this.flush(), this.#writeMs)
+  }
+
+  /** Write what is not written yet. */
+  flush(): Promise<void> {
+    if (this.#timer === undefined || this.#file === undefined) return this.#writing
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    const file = this.#file
+    this.#rows = this.#rows.filter(row => row.hour > Date.now() - KEEP_MS)
+    const text = `${JSON.stringify({ rows: this.#rows })}\n`
+    return this.#writing = this.#writing.then(async () => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFileAtomic(file, text)
+    }).catch(error => this.#warn(`usage: could not write ${file}: ${error instanceof Error ? error.message : String(error)}`))
+  }
+
+  async #load(): Promise<void> {
+    if (this.#file === undefined) return
+    try {
+      const parsed = z.object({ rows: z.array(UsageRow) }).safeParse(JSON.parse(await readFile(this.#file, 'utf8')))
+      if (parsed.success) this.#rows = parsed.data.rows
+    } catch {
+      // not used yet
     }
   }
 }

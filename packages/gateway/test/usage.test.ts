@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { costOf, type SessionEvent } from '@adg/protocol'
-import { callsIn, UsageLedger, UsagePriceStore, type LedgerSession } from '../src/usage.ts'
+import { costOf, LIVE_MODE_USAGE, type SessionEvent } from '@adg/protocol'
+import { callsIn, LiveModeUsage, UsageLedger, UsagePriceStore, type LedgerSession } from '../src/usage.ts'
 
 const HOUR = 3_600_000
 const T0 = Date.UTC(2026, 11, 20, 2)
@@ -103,4 +103,22 @@ test('prices are kept per model; cache reads cost the input price unless set', a
   const tokens = { input: 1_000_000, output: 500_000, cacheRead: 2_000_000, cacheWrite: 0 }
   assert.equal(costOf(tokens, { input: 2, output: 8, cacheRead: 0.5 }), 2 + 4 + 1)
   assert.equal(costOf(tokens, { input: 2, output: 8 }), 2 + 4 + 4)
+})
+
+test('the live mode has no conversation: its calls are written down by hour and model, kept over a restart, and stand in the report on their own', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'adg-usage-')), 'data', 'usage-live-mode.json')
+  const now = Math.floor(Date.now() / HOUR) * HOUR
+  const call = (at: number, model: string, input: number, output: number, cacheRead = 0) => ({ at, provider: 'g', model, input, output, cacheRead, cacheWrite: 0, reasoning: 0 })
+  const usage = new LiveModeUsage(file, { writeMs: 5 })
+  assert.deepEqual(await usage.rows(), [])
+  await Promise.all([usage.add(call(now + 1, 'flash', 100, 10, 50)), usage.add(call(now + 2, 'flash', 200, 20)), usage.add(call(now - HOUR, 'flash', 1, 1)), usage.add(call(now + 3, 'live', 5, 5)), usage.add(call(now - 200 * 24 * HOUR, 'flash', 9, 9))])
+  await usage.flush()
+  // The oldest is let go of; what is on disk has nothing but numbers.
+  const again = new LiveModeUsage(file)
+  assert.deepEqual((await again.rows()).map(r => [r.hour - now, r.model, r.calls, r.input, r.output, r.cacheRead]), [[0, 'flash', 2, 300, 30, 50], [-HOUR, 'flash', 1, 1, 1, 0], [0, 'live', 1, 5, 5, 0]])
+  const ledger = new UsageLedger({ list: async () => [], read: async () => [], agentOf: () => undefined, agents: () => [{ id: 'main', name: '助手' }], liveMode: () => again.rows() })
+  const report = await ledger.report({ since: now, until: now + 1000 }, AbortSignal.timeout(1000))
+  assert.deepEqual([report.rows.map(r => [r.agent, r.model, r.input]), report.agents, report.sessions], [[[LIVE_MODE_USAGE, 'flash', 300], [LIVE_MODE_USAGE, 'live', 5]], [{ id: 'main', name: '助手' }, { id: LIVE_MODE_USAGE, name: '实时模式' }], 0])
+  // Not used in the stretch: not named either.
+  assert.equal((await ledger.report({ since: now - 9 * HOUR, until: now - 5 * HOUR }, AbortSignal.timeout(1000))).agents.length, 1)
 })

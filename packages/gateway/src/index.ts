@@ -43,7 +43,7 @@ import { importedSkills, importSkill, importUnchanged, removeSkill, saveSkill, s
 import { invokedSkills, SkillScope, type ScopedSkillInput, type SkillOwner } from './skill-scope.ts'
 import { skillFocusTool } from './skill-focus-tool.ts'
 import { IDENTITY_PROMPT, PersonaStore, personaOf, personaPrompt, voicedPrompt } from './persona.ts'
-import { UsageLedger, UsagePriceStore } from './usage.ts'
+import { LiveModeUsage, UsageLedger, UsagePriceStore } from './usage.ts'
 import { timeFacts, timeMessage, timeNote, type TimedEvent } from './time-context.ts'
 import { compactSession } from './compact.ts'
 import { CompactionStore, type OutputLimit } from './compaction-settings.ts'
@@ -404,6 +404,7 @@ export class AdgGateway extends Service {
   private readonly assignedSpecs = new WeakMap<RoleSpec, RoleSpec>()
   private readonly subAgentSpecs = new WeakMap<RoleSpec, RoleSpec>()
   private persona: PersonaStore | undefined
+  private liveModeUsage: LiveModeUsage | undefined
   /**
    * Long-term memory (memory.ts) as each conversation was shown it (memory-view.ts): every agent's prompt carries
    * what it may read, pinned as the conversation began, with the changes since as notes.
@@ -1129,6 +1130,8 @@ export class AdgGateway extends Service {
     }
 
     // 用量分析 (usage@1, usage.ts): each agent's tokens by hour and model, read from its conversations' trajectories.
+    const liveModeUsage = this.liveModeUsage = new LiveModeUsage(config.dataDir === undefined ? undefined : join(config.dataDir, 'usage-live-mode.json'), { warn: message => log.warn(message) })
+    ctx.effect(() => () => void liveModeUsage.flush(), 'adg-gateway live mode usage')
     const ledger = new UsageLedger({
       list: async signal => (await this.ctx.sessionController.list({}, signal)).items.map(s => ({
         id: String(s.sessionId),
@@ -1140,6 +1143,7 @@ export class AdgGateway extends Service {
       read: (session, signal) => this.sessionEvents(session.id, 1_000_000, signal, -1, session.sub ? session.parentId : undefined),
       agentOf: (sessionId, title) => (this.isOwn(sessionId) ? this.homes.agentOf(sessionId) ?? this.roles.of(sessionId, title) ?? MAIN_AGENT.id : undefined),
       agents: () => [{ id: MAIN_AGENT.id, name: MAIN_AGENT.name }, ...this.roles.list().map(role => ({ id: role.id, name: role.name }))],
+      liveMode: () => liveModeUsage.rows(),
       log,
     })
     const prices = new UsagePriceStore(config.dataDir === undefined ? undefined : join(config.dataDir, 'usage-prices.json'))
@@ -2267,6 +2271,12 @@ Content-Length: 0
       this.approvedCalls.add(exec.callId)
       while (this.approvedCalls.size > 200) this.approvedCalls.delete(this.approvedCalls.values().next().value!)
     }
+  }
+
+  /** A model call of the live mode, for 设置 → 用量: it has no conversation to be read from. `input` with what came from the cache. */
+  recordLiveModeUsage(model: Pick<ModelSelection, 'provider' | 'model'>, used: { readonly input: number; readonly output: number; readonly cached?: number; readonly reasoning?: number }): void {
+    const cacheRead = Math.min(used.cached ?? 0, used.input)
+    void this.liveModeUsage?.add({ at: Date.now(), provider: model.provider, model: model.model, input: used.input - cacheRead, output: used.output, cacheRead, cacheWrite: 0, reasoning: used.reasoning ?? 0 })
   }
 
   /** What 设置 → 权限 says about a tool now, for something the person starts themselves: `ask` is then answered already. */

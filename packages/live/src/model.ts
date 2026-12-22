@@ -34,7 +34,8 @@ export interface Look {
   readonly still: string
 }
 
-export interface Tokens { readonly input: number; readonly output: number }
+/** `cached`: part of `input`; `reasoning`: part of `output`; each when the service says. */
+export interface Tokens { readonly input: number; readonly output: number; readonly cached?: number; readonly reasoning?: number }
 
 export interface LiveModel {
   /** What it is to be shown. `newest`: it remembers the looks before (one conversation for the whole control), and `system` counts only the first time. */
@@ -163,10 +164,13 @@ export class ChatModel implements LiveModel {
       if (!line.startsWith('data:')) return
       const data = line.slice(5).trim()
       if (data === '' || data === '[DONE]') return
-      let body: { error?: unknown; choices?: Array<{ delta?: { content?: unknown } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } | null }
+      let body: { error?: unknown; choices?: Array<{ delta?: { content?: unknown } }>; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null; completion_tokens_details?: { reasoning_tokens?: number } | null } | null }
       try { body = JSON.parse(data) } catch { return }
       if (body.error !== undefined && body.error !== null) throw new Error(`模型 ${model} 出错：${reason(data)}`)
-      if (body.usage !== undefined && body.usage !== null) tokens = { input: body.usage.prompt_tokens ?? 0, output: body.usage.completion_tokens ?? 0 }
+      if (body.usage !== undefined && body.usage !== null) {
+        const { prompt_tokens: input = 0, completion_tokens: output = 0, prompt_tokens_details: into, completion_tokens_details: out } = body.usage
+        tokens = { input, output, ...(into?.cached_tokens ? { cached: into.cached_tokens } : {}), ...(out?.reasoning_tokens ? { reasoning: out.reasoning_tokens } : {}) }
+      }
       const piece = body.choices?.[0]?.delta?.content
       if (typeof piece === 'string' && piece !== '') onText(piece)
     }

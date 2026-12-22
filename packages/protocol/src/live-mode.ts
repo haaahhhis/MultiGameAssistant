@@ -19,8 +19,8 @@ export const LiveModeSettings = z.object({
 })
 export type LiveModeSettings = z.infer<typeof LiveModeSettings>
 
-/** `starting`: connecting; `reconnecting`: the service's connection broke and is made again. */
-export const LiveModePhase = z.enum(['off', 'starting', 'listening', 'acting', 'reconnecting'])
+/** `starting`: connecting; `hearing`: somebody is speaking; `thinking`: they have finished, or something was done, and the model has not answered yet; `reconnecting`: the service's connection broke and is made again. */
+export const LiveModePhase = z.enum(['off', 'starting', 'listening', 'hearing', 'thinking', 'acting', 'reconnecting'])
 export type LiveModePhase = z.infer<typeof LiveModePhase>
 
 export const LiveModeEntry = z.object({

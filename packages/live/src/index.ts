@@ -166,6 +166,7 @@ export function apply(ctx: Context, config: Config): void {
         // Turned on by the person, so 先问我 has its answer; 不允许 stays not allowed.
         if (await gateway.adgGateway.toolPolicy(LIVE_TOOL) === 'deny') throw new Error('「设置 → 权限」里把「操作屏幕和模拟器」设成了不允许：要用实时模式，先在那里改掉')
       },
+      used: (model, tokens) => gateway.adgGateway.recordLiveModeUsage(model, tokens),
       emulator: async () => ctx.get('adgEmulators')?.expectedAddress?.(),
       locks: ctx.adgRunner.runner.locks,
       broadcast: state => gateway.adgGateway.broadcast('liveMode/changed', state),

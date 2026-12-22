@@ -11,6 +11,7 @@ import type { WinWindow } from '@adg/intervene'
 import type { Holder } from '@adg/runner'
 import type { LiveHelper } from './helper.ts'
 import { LiveMode, type LiveModeOptions, type ModeDevice } from './mode.ts'
+import type { Tokens } from './model.ts'
 import { EMULATOR } from './tools.ts'
 import type { VoiceEvents, VoiceLink } from './voice.ts'
 
@@ -29,6 +30,8 @@ export interface ModeHostDeps {
   readonly openDevice: () => Promise<ModeDevice & Pick<LiveHelper, 'start' | 'close'>>
   /** @throws Error saying what is wrong with the model, or what to set where. */
   readonly connector: (model: NonNullable<LiveModeSettings['model']>) => Promise<LiveModeOptions['connect']>
+  /** The model answered, which took this much. */
+  readonly used: (model: NonNullable<LiveModeSettings['model']>, tokens: Tokens) => void
   /** @throws Error when the user does not allow working the screen. */
   readonly permit: () => Promise<void>
   /** The emulator in use, while one is set up (its ADB address). */
@@ -99,7 +102,7 @@ export class ModeHost {
           const began = performance.now()
           let link: VoiceLink | undefined
           try {
-            link = (await this.deps.connector(model))({ instructions: 'Say nothing.', tools: [], speak: false }, NOBODY)
+            link = (await this.deps.connector(model))({ instructions: 'Say nothing.', tools: [], speak: false }, { ...NOBODY, tokens: used => this.deps.used(model, used) })
             await link.open()
             const seconds = ((performance.now() - began) / 1000).toFixed(1)
             return { ok: true, text: link.speaks ? `能用：${seconds} 秒连上了。` : `能用：它听到了声音，回答用了 ${seconds} 秒。操作时每一步大约也要这么久，再加上看画面的时间。` }
@@ -143,14 +146,15 @@ export class ModeHost {
     const { deps, settings } = this
     if (this.running !== undefined) throw new Error('实时模式已经开着了')
     if (settings.model === null) throw new Error(`还没有选实时模式的模型：在${WHERE}里选一个`)
-    const running: Running = { peer, window: '', model: settings.model.model, since: Date.now(), mode: undefined, called: false, release: undefined }
+    const model = settings.model
+    const running: Running = { peer, window: '', model: model.model, since: Date.now(), mode: undefined, called: false, release: undefined }
     this.running = running
     const undo: Array<() => unknown> = []
     running.release = async () => { for (const step of undo.splice(0).reverse()) await step() }
     const still = (): void => { if (running.called) throw new Error('已经关掉') }
     try {
       await deps.permit()
-      const connect = await deps.connector(settings.model)
+      const connect = await deps.connector(model)
       const window = (await deps.windows()).find(w => w.hwnd === hwnd)
       if (window === undefined) throw new Error('这个窗口已经关掉了，请重新选一个')
       Object.assign(running, { window: window.title })
@@ -170,6 +174,7 @@ export class ModeHost {
         // A game in exclusive full screen is minimized while this app is in front.
         begin: () => device.start(hwnd, { minimized: true }),
         onChange: () => this.tell(),
+        onTokens: used => deps.used(model, used),
         onVoice: data => peer.notify('liveMode/voice', data === null ? {} : { data }),
         onSay: text => peer.notify('liveMode/voice', { text }),
         onEnd: why => void this.finish(running, why),

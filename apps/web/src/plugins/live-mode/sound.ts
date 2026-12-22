@@ -18,7 +18,10 @@ export async function openMicrophone(onPiece: (pcm: string, level: number) => vo
   if (navigator.mediaDevices === undefined) throw new Error('这个页面用不了麦克风：浏览器只允许在这台电脑上打开的页面（127.0.0.1）用。请在装了本软件的电脑上打开')
   let stream: MediaStream
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    stream = await navigator.mediaDevices.getUserMedia({
+      // No automatic gain: it turns the game's music up as soon as the person pauses, until it is as loud as they are.
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+    })
   } catch (error) {
     throw new Error(microphoneProblem(error))
   }

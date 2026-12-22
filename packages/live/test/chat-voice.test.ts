@@ -59,7 +59,8 @@ test('what was said goes to it as a recording with the window as it is; what it 
     speak()
     await until(() => calls.length === 1)
     assert.deepEqual(calls[0], { id: calls[0]!.id, name: 'act', args: { picture: 1, commands: ['key b', 'click 500 500'] } })
-    assert.deepEqual(events, ['interrupted', 'heard 打开背包', 'said 好', 'tokens 100/20', 'call act'])
+    // The first tokens are those of the check whether it hears.
+    assert.deepEqual(events, ['tokens 100/20', 'interrupted', 'heard 打开背包', 'said 好', 'tokens 100/20', 'call act'])
     // From before the first sound to the end of the sentence.
     assert.ok(long(fake.recordings[0]) >= 800 + 80 * 4 && long(fake.recordings[0]) <= 800 + 480 + 700, String(long(fake.recordings[0])))
     await link.result(calls[0]!, 'key b → sent', false)

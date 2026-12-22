@@ -17,7 +17,7 @@ import { hands, type Seen } from './hands.ts'
 import type { Device, LiveHelper } from './helper.ts'
 import { parseLine, type Command } from './lines.ts'
 import { ACT, LEAVE, MODE_PROMPT } from './mode-prompt.ts'
-import type { Look, LookKind } from './model.ts'
+import type { Look, LookKind, Tokens } from './model.ts'
 import { SpeechGate } from './speech.ts'
 import type { VoiceCall, VoiceEvents, VoiceLink, VoiceSetup, VoiceTool } from './voice.ts'
 import type { LiveModeEntry, LiveModePhase } from '@adg/protocol'
@@ -36,6 +36,8 @@ export interface LiveModeOptions {
   readonly onVoice: (pcm: string | null) => void
   /** What a model without a voice says: to be read out. */
   readonly onSay: (text: string) => void
+  /** An answer of the model took this much. */
+  readonly onTokens: (used: Tokens) => void
   /** It is over; `why` unless `stop` was called. Everything is let go of by then. */
   readonly onEnd: (why: string | undefined) => void
   /** Nobody spoke and nothing was done for this long: it turns itself off, as the microphone costs all the while. @default 600000 */
@@ -54,6 +56,11 @@ const LIVELY_MS = 10_000
 const CALM_EVERY = 5
 const STATE_EVERY_MS = 300
 const KEEP_LOG = 60
+/** It is said to be thinking for no longer than this: a sound that was not meant for it may get no answer at all. */
+const THINK_MS = 30_000
+/** The microphone comes as it is. A quiet voice is made this loud for the model (of 1), up to so many times: by how loud the person speaks, so that the noise in their pauses stays where it is. */
+const VOICE = 0.1
+const MAX_GAIN = 10
 /** Said while nothing is being done: a key it keeps down is let go of at once, before the model has answered. */
 const STOP = /停|别动|住手|松开|\bstop\b/i
 
@@ -141,6 +148,8 @@ export class LiveMode {
   /** Since the model was last spoken to: it has sent inputs, and the person has taken over since. */
   private acted = false
   private yielded = false
+  /** Since when its answer is waited for. */
+  private thinking: number | undefined
   private speechAt = 0
   private checking = false
 
@@ -150,15 +159,15 @@ export class LiveMode {
     this.link = options.connect({ instructions: MODE_PROMPT, tools: TOOLS, speak: options.speak }, {
       picture: async () => (await this.look())?.still,
       look: kind => this.look(kind),
-      voice: pcm => { this.used(); if (options.speak && !this.over) options.onVoice(pcm) },
-      said: text => { this.write('said', text); if (options.speak && !this.link.speaks && !this.over) options.onSay(text) },
+      voice: pcm => { this.think(false); this.used(); if (options.speak && !this.over) options.onVoice(pcm) },
+      said: text => { this.think(false); this.write('said', text); if (options.speak && !this.link.speaks && !this.over) options.onSay(text) },
       heard: text => this.heard(text),
       interrupted: () => this.interrupted(),
       call: call => this.call(call),
       cancelled: ids => { for (const id of ids) this.cancelled.add(id); this.halt() },
-      turnEnd: () => { this.saying.heard = this.saying.said = undefined; this.acted = this.yielded = false },
-      tokens: used => { this.tokens.input += used.input; this.tokens.output += used.output; this.changed() },
-      trouble: text => this.write('note', text),
+      turnEnd: () => { this.think(false); this.saying.heard = this.saying.said = undefined; this.acted = this.yielded = false },
+      tokens: used => { this.tokens.input += used.input; this.tokens.output += used.output; options.onTokens(used); this.changed() },
+      trouble: text => { this.think(false); this.write('note', text) },
       connection: state => {
         this.reconnecting = state === 'reconnecting'
         if (this.reconnecting) this.interrupted()
@@ -191,35 +200,42 @@ export class LiveMode {
   stop(): Promise<void> { return this.end(undefined) }
 
   snapshot(): ModeSnapshot {
-    const phase = this.over ? 'off' : !this.connected ? 'starting' : this.reconnecting ? 'reconnecting' : this.batch === undefined ? 'listening' : 'acting'
+    const phase = this.over ? 'off' : !this.connected ? 'starting' : this.reconnecting ? 'reconnecting' : this.batch !== undefined ? 'acting' : this.gate.speaking ? 'hearing' : this.thinking !== undefined ? 'thinking' : 'listening'
     return { phase, muted: this.isMuted, tokens: { ...this.tokens }, log: this.log.map(entry => ({ ...entry })) }
   }
 
   /** A piece of the microphone: 16-bit PCM, 16 kHz, base64. */
   audio(data: string): void {
-    if (this.over || !this.connected || this.isMuted) return
+    if (this.over || this.isMuted) return
     const bytes = Buffer.from(data, 'base64')
     const pcm = new Int16Array(bytes.length >> 1)
     for (let i = 0; i < pcm.length; i++) pcm[i] = bytes.readInt16LE(i * 2)
-    const change = this.gate.push(pcm)
+    // While it connects, it learns what the room and the game sound like.
+    const change = this.gate.push(pcm, !this.connected)
+    if (!this.connected) return
     if (change === 'start') {
       this.speechAt = this.livelyAt = Date.now()
       this.saying.heard = undefined
       // So that it sees what they are talking about.
       void this.tick(true)
     }
-    this.link.audio(data, change)
+    const gain = this.gate.voice === 0 ? 1 : Math.min(MAX_GAIN, VOICE / this.gate.voice)
+    if (gain > 1.1) for (let i = 0; i < pcm.length; i++) bytes.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(pcm[i]! * gain))), i * 2)
+    this.link.audio(gain > 1.1 ? bytes.toString('base64') : data, change)
+    if (change !== undefined) this.think(change === 'end')
   }
 
   mute(muted: boolean): void {
     if (this.over || muted === this.isMuted) return
     this.isMuted = muted
+    const cut = muted && this.gate.speaking
     this.gate.reset()
     this.link.muted(muted)
-    this.changed()
+    this.think(cut)
   }
 
   private changed(): void { this.options.onChange() }
+  private think(on: boolean): void { this.thinking = on ? Date.now() : undefined; this.changed() }
   private used(): void { this.livelyAt = this.usedAt = Date.now() }
 
   private write(kind: LiveModeEntry['kind'], text: string): void {
@@ -252,6 +268,7 @@ export class LiveMode {
 
   /** The window as it is, once a second; now and then only while nothing happens. */
   private async tick(now = false): Promise<void> {
+    if (this.thinking !== undefined && Date.now() - this.thinking > THINK_MS) this.think(false)
     if (this.over || this.reconnecting || this.picturing) return
     const idleMs = this.options.idleMs ?? 600_000
     if (Date.now() - this.usedAt > idleMs) return void this.end(`${Math.round(idleMs / 60_000)} 分钟没有人说话，也没有操作，自动关掉了`)
@@ -296,6 +313,7 @@ export class LiveMode {
     this.options.onVoice(null)
     this.saying.said = undefined
     this.yielded = false
+    this.thinking = undefined
     this.halt()
   }
 
@@ -319,6 +337,7 @@ export class LiveMode {
 
   private call(call: VoiceCall): void {
     if (this.over) return
+    this.think(false)
     this.used()
     // What it says after this is about what came of it.
     this.saying.said = undefined
@@ -329,6 +348,7 @@ export class LiveMode {
       if (call.name !== ACT) return this.link.result(call, `There is no tool ${call.name}.`, false)
       if (epoch !== this.epoch) return this.link.result(call, SPOKE, true)
       const { text, silent, done } = await this.act(call.args)
+      if (!silent) this.think(true)
       if (!this.over && !this.cancelled.delete(call.id)) await this.link.result(call, text, silent, done === true ? this.reminder() : undefined)
     }).catch(error => void this.end(message(error)))
   }

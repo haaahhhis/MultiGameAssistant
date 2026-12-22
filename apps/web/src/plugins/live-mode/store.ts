@@ -89,7 +89,7 @@ class LiveModePage {
 
   private hear(pcm: string, level: number): void {
     const { state, here } = this.view.get()
-    if (!here || state === undefined || state.phase === 'off' || state.phase === 'starting' || state.muted) return
+    if (!here || state === undefined || state.phase === 'off' || state.muted) return
     // The computer's own voice is not taken out of the microphone as the model's is: it would answer itself.
     const deaf = this.voice?.reading === true
     this.level.set(deaf ? 0 : level)

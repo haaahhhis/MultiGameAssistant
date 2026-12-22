@@ -17,7 +17,7 @@ import './live-mode.css'
 
 const LAST_WINDOW = 'adg.live-mode.window'
 
-const PHASES: Readonly<Record<LiveModeState['phase'], string>> = { off: '没有开启', starting: '正在连接…', listening: '在听你说话', acting: '正在操作', reconnecting: '连接断了，正在重连…' }
+const PHASES: Readonly<Record<LiveModeState['phase'], string>> = { off: '没有开启', starting: '正在连接，连上再说话…', listening: '在听，可以说话', hearing: '听到你在说话…', thinking: '听完了，正在想…', acting: '正在操作', reconnecting: '连接断了，正在重连…' }
 const WHO: Readonly<Record<LiveModeEntry['kind'], string>> = { heard: '你', said: '它', did: '操作', note: '' }
 
 export function LiveModePage({ client, openSettings }: PageProps) {
@@ -52,7 +52,7 @@ export function LiveModePage({ client, openSettings }: PageProps) {
         <section className="card">
           <h3>怎么用</h3>
           <ul className="live-mode-help muted small">
-            <li>选好游戏窗口，点「开启」，直接说要做什么，例如「把每日任务领了」「往前走，看到怪就打」。它直接听你的声音、看窗口的画面，不先转成文字。</li>
+            <li>选好游戏窗口，点「开启」，直接说要做什么，例如「把每日任务领了」「往前走，看到怪就打」。说完停一下就行，不用点闭麦：它听出你说完了，会显示「正在想」。声音直接交给模型听，不先转成文字；记录里「你」说的话是模型回答时自己写下的。</li>
             {inTurns && <li>现在选的模型是一次一问：你说完一句，这句话和当时的画面才一起发过去，等几秒它才动手；每做完一步再看一次画面，直到做完。想要反应快，换成一直连着的模型。</li>}
             <li>说「停」或再说一句话，它会马上停下手里的操作{inTurns && reads && state?.settings.speak === true ? '（它正在读出回答时听不到你，这时动一下鼠标）' : ''}。动一下鼠标或切到别的窗口，它也会停下，等你再开口。</li>
             <li>说「退出实时模式」、回到这里点「退出」或关掉本软件就会关掉；10 分钟没有人说话也会自己关掉。</li>
@@ -146,8 +146,8 @@ function Controls({ client, state, here }: { client: AdgClient; state: LiveModeS
 /** Whether the microphone hears anything at all. */
 function Level({ client, muted }: { client: AdgClient; muted: boolean }) {
   const level = useStore(liveMode(client).level)
-  // Speech is around 0.02–0.2: shown on the scale ears use.
-  const share = muted || level <= 0 ? 0 : Math.max(0, Math.min(1, 1 + Math.log10(level) / 2.5))
+  // Speech is around 0.005–0.1: shown on the scale ears use.
+  const share = muted || level <= 0 ? 0 : Math.max(0, Math.min(1, 1 + Math.log10(level) / 3))
   return <div className="live-mode-level" role="meter" aria-label="麦克风音量" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><span style={{ transform: `scaleX(${share})` }} /></div>
 }
 

@@ -5,13 +5,14 @@
  *
  * The page reads top to bottom: the stretch (今天 by hour, 7 or 30 days by
  * day), the totals, a bar per hour or day stacked by agent (hover for the
- * numbers), then the same by agent and by model — the model table is where
+ * numbers), then 实时模式 on its own (it talks to its model without an agent),
+ * then the same by agent and by model — the model table is where
  * prices are set (per million tokens; a cache read costs the input price
  * unless set). A model without a price costs nothing here, and says so.
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { AdgClient } from '@adg/client-core'
-import { costOf, priceKey, type ModelPrice, type UsagePrices, type UsageReport, type UsageRow } from '@adg/protocol'
+import { costOf, LIVE_MODE_USAGE, priceKey, type ModelPrice, type UsagePrices, type UsageReport, type UsageRow } from '@adg/protocol'
 import { Icon } from '../../components/Icons.tsx'
 import { useModelCatalog, useStore } from '../../hooks.ts'
 import { errorText } from '../scripts/data.ts'
@@ -143,12 +144,17 @@ export function UsagePage({ client }: { client: AdgClient }) {
     const total = empty()
     const byAgent = new Map<string, Totals & { sub: number }>()
     const byModel = new Map<string, Totals & { provider: string; model: string }>()
+    const live = new Map<string, Totals & { provider: string; model: string }>()
     const cells = buckets.map(() => new Map<string, { tokens: number; cost: number }>())
     for (const row of report.rows) {
       const price = priceOf(row.provider, row.model)
       const cost = price === undefined ? 0 : costOf(row, price)
       const tokens = tokensOf(row)
-      for (const t of [total, byAgent.get(row.agent) ?? (byAgent.set(row.agent, { ...empty(), sub: 0 }), byAgent.get(row.agent)!), byModel.get(priceKey(row.provider, row.model)) ?? (byModel.set(priceKey(row.provider, row.model), { ...empty(), provider: row.provider, model: row.model }), byModel.get(priceKey(row.provider, row.model))!)]) {
+      const ofModel = (map: typeof byModel) => {
+        const key = priceKey(row.provider, row.model)
+        return map.get(key) ?? (map.set(key, { ...empty(), provider: row.provider, model: row.model }), map.get(key)!)
+      }
+      for (const t of [total, byAgent.get(row.agent) ?? (byAgent.set(row.agent, { ...empty(), sub: 0 }), byAgent.get(row.agent)!), ofModel(byModel), ...(row.agent === LIVE_MODE_USAGE ? [ofModel(live)] : [])]) {
         t.calls += row.calls
         t.input += row.input
         t.output += row.output
@@ -168,7 +174,7 @@ export function UsagePage({ client }: { client: AdgClient }) {
     const value = (cell: { tokens: number; cost: number } | undefined) => (cell === undefined ? 0 : metric === 'tokens' ? cell.tokens : cell.cost)
     const heights = cells.map(cell => series.reduce((sum, s) => sum + value(cell.get(s.id)), 0))
     const max = Math.max(0, ...heights)
-    return { buckets, series, cells, heights, max, value, total, byAgent, byModel, names, agentIds }
+    return { buckets, series, cells, heights, max, value, total, byAgent, byModel, live, names, agentIds }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report, prices, range, metric])
 
@@ -207,7 +213,7 @@ export function UsagePage({ client }: { client: AdgClient }) {
   return (
     <div className="settings-page usage-page">
       <h2>用量</h2>
-      <p>每个 agent 在什么时候用了多少 token，从对话的轨迹里统计（子 agent 算在派它的 agent 头上）；在下面给模型设上价格，就能算出费用。</p>
+      <p>每个 agent 和实时模式在什么时候用了多少 token：agent 的从对话的轨迹里统计（子 agent 算在派它的 agent 头上），实时模式的用的时候就记下来；在下面给模型设上价格，就能算出费用。</p>
 
       <div className="usage-filters">
         <div className="segmented-control" role="radiogroup" aria-label="时间范围">
@@ -286,11 +292,35 @@ export function UsagePage({ client }: { client: AdgClient }) {
           </section>
 
           <section className="card">
+            <h3>实时模式</h3>
+            {view.live.size === 0 ? <p className="muted small">这段时间没有记录。实时模式不经过 agent，用量单独记在这里；加上这项统计之前用掉的没有记录。</p> : (
+              <>
+                <table className="usage-table">
+                  <thead><tr><th>模型</th><th>请求</th><th>输入</th><th>缓存命中</th><th>输出</th><th>合计</th><th>费用</th></tr></thead>
+                  <tbody>
+                    {[...view.live.entries()].sort((a, b) => tokensOf(b[1]) - tokensOf(a[1])).map(([key, t]) => {
+                      const names = nameOfModel(t.provider, t.model)
+                      return (
+                        <tr key={key}>
+                          <td><span className="usage-model">{names.model}</span><span className="muted small">{names.service}</span></td>
+                          <td>{t.calls}</td><td>{formatCount(t.input)}</td><td>{formatCount(t.cacheRead)}</td><td>{formatCount(t.output)}</td><td><strong>{formatCount(tokensOf(t))}</strong></td>
+                          <td>{priceOf(t.provider, t.model) === undefined ? <span className="muted small">没设价格</span> : money(t.cost)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+                <p className="muted small usage-note">声音和画面都算在输入里，上面的合计和图里也包括它。价格在下面「按模型」里填；声音单价更高的服务，实际费用会比这里多。你中途开口打断的那次请求，服务一般不报告用量，没有算进来。</p>
+              </>
+            )}
+          </section>
+
+          <section className="card">
             <h3>按 agent</h3>
             <table className="usage-table">
               <thead><tr><th>agent</th><th>调用</th><th>输入</th><th>缓存命中</th><th>输出</th><th>合计</th><th>其中子 agent</th><th>费用</th></tr></thead>
               <tbody>
-                {view.agentIds.filter(id => view.byAgent.has(id)).map(id => {
+                {view.agentIds.filter(id => id !== LIVE_MODE_USAGE && view.byAgent.has(id)).map(id => {
                   const t = view.byAgent.get(id)!
                   const sum = tokensOf(t)
                   return (
@@ -301,7 +331,7 @@ export function UsagePage({ client }: { client: AdgClient }) {
                     </tr>
                   )
                 })}
-                {view.byAgent.size === 0 && <tr><td colSpan={8} className="muted small">这段时间没有模型调用</td></tr>}
+                {[...view.byAgent.keys()].every(id => id === LIVE_MODE_USAGE) && <tr><td colSpan={8} className="muted small">这段时间没有模型调用</td></tr>}
               </tbody>
             </table>
           </section>

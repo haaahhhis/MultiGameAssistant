@@ -3,13 +3,18 @@
  * from the conversations' trajectories: every model call a session logged —
  * its replies, failed attempts that still reported usage, compaction
  * summaries — with the service and model that answered it. A sub-agent's
- * calls count for the agent that opened it (`sub`). Costs come from the
+ * calls count for the agent that opened it (`sub`). The live mode
+ * (`live-mode@1`) has no conversation: its calls are written down as they
+ * happen, and are rows of `LIVE_MODE_USAGE`. Costs come from the
  * prices set here per model (per million tokens) and are worked out where
  * they are shown. Served by the gateway.
  */
 import { z } from 'zod'
 
 export const USAGE_CAPABILITY = 'usage'
+
+/** Who the live mode's rows are of; no agent has such an id. */
+export const LIVE_MODE_USAGE = '#live-mode'
 
 /** One hour of one agent's calls to one model: its own conversation's, or its sub-agents' (`sub`). */
 export const UsageRow = z.object({
@@ -34,7 +39,7 @@ export const UsageReport = z.object({
   since: z.number(),
   until: z.number(),
   rows: z.array(UsageRow),
-  /** The agents, as the user calls them. */
+  /** The agents, as the user calls them; and the live mode, when it was used in the stretch. */
   agents: z.array(z.object({ id: z.string(), name: z.string() })),
   /** Conversations read for this stretch. */
   sessions: z.number(),

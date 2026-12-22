@@ -61,10 +61,11 @@ export class ChatVoice implements VoiceLink {
   /** Whether it hears at all: many relays take a recording and leave it out without a word. */
   async open(): Promise<void> {
     let answer = ''
-    await this.model.ask({
+    const tokens = await this.model.ask({
       system: 'You check whether a recording arrives.', text: 'How many beeps are in the recording? Answer with the number only. If there is no recording, or you cannot hear it, answer: none',
       sound: wav([beeps(3)]), signal: AbortSignal.timeout(this.answerMs), onText: text => { answer += text },
     }).catch(error => { throw timedOut(error) ? new Error(`模型 ${this.model.name} ${this.answerMs / 1000} 秒没有回应`) : error })
+    this.events.tokens(tokens)
     if (!/[1-9]/.test(answer)) throw new LiveModelRefused(`模型 ${this.model.name} 听不到声音：它自己不支持，或中转服务没有把声音传给它`)
   }
 

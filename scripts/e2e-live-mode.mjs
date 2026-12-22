@@ -105,11 +105,16 @@ try {
     await until('it to hold the key', async () => (await rpc('liveMode/get', {})).phase === 'acting')
     const stopping = Date.now()
     for (const data of fakeSpeech(400)) { void rpc('liveMode/audio', { data }); await delay(80) }
-    await until('it to let go', async () => (await rpc('liveMode/get', {})).phase === 'listening', 2000)
+    await until('it to let go', async () => (await rpc('liveMode/get', {})).phase !== 'acting', 2000)
     const stopped = Date.now() - stopping
     for (const data of fakeQuiet(900)) { void rpc('liveMode/audio', { data }); await delay(80) }
     await until('its answer', async () => (await rpc('liveMode/get', {})).log.some(e => e.text === '停下了'))
     step(`${name}: spoken to while it holds a key, it lets go`, `${stopped} ms after the first sound, of 5000`)
+
+    // 设置 → 用量 has it on its own, under this model.
+    const usage = await rpc('usage/report', { since: Date.now() - 3_600_000 })
+    const mine = usage.rows.filter(r => r.agent === '#live-mode' && r.provider === provider && r.model === model)
+    if (mine.length === 0 || mine.some(r => r.input <= 0) || !usage.agents.some(a => a.name === '实时模式')) fail(`its usage is not in the report: ${JSON.stringify(usage)}`)
 
     const off = await rpc('liveMode/stop', {})
     if (off.phase !== 'off' || off.ended !== undefined) fail(`unexpected state after turning it off: ${JSON.stringify(off)}`)
