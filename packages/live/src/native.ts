@@ -72,11 +72,11 @@ public static class AdgLive {
     W = Math.Max(48, (int)Math.Round(aw * k / 2) * 2); H = Math.Max(48, (int)Math.Round(ah * k / 2) * 2); Stride = W * 4;
   }
 
-  public static object Start(long hwnd, int fps, int maxEdge, int seconds) {
+  public static object Start(long hwnd, int fps, int maxEdge, int seconds, bool minimized) {
     Stop();
     var handle = new IntPtr(hwnd);
     if (!IsWindow(handle)) throw new Exception("窗口已经关掉了");
-    if (IsIconic(handle)) throw new Exception("窗口最小化了");
+    if (!minimized && IsIconic(handle)) throw new Exception("窗口最小化了");
     window = handle; Edge = maxEdge;
     GetWindowThreadProcessId(handle, out owner);
     Size(Bounds(handle));
@@ -170,10 +170,15 @@ public static class AdgLive {
     };
   }
 
-  static string Jpeg(byte[] px, int quality) {
+  /** With a label: written in the top left corner, so that a model shown many pictures can say which one it means. */
+  static string Jpeg(byte[] px, int quality, string label = null) {
     using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppRgb)) {
       var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
       Marshal.Copy(px, 0, data.Scan0, px.Length); bmp.UnlockBits(data);
+      if (label != null) using (var g = Graphics.FromImage(bmp)) using (var font = new Font("Arial", 15, FontStyle.Bold, GraphicsUnit.Pixel)) {
+        var size = g.MeasureString(label, font);
+        g.FillRectangle(Brushes.Black, 0, 0, size.Width + 4, size.Height + 2); g.DrawString(label, font, Brushes.White, 2, 1);
+      }
       ImageCodecInfo codec = null;
       foreach (var c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") codec = c;
       using (var p = new EncoderParameters(1)) using (var ms = new MemoryStream()) {
@@ -185,12 +190,12 @@ public static class AdgLive {
   }
 
   /** The last ms of frames as an MP4 played at one frame a second for a model that samples so (slow = fps; bitrate 0: no MP4) or as some JPEGs spread evenly over them, and the last of them as a JPEG. */
-  public static Dictionary<string, object> Look(int ms, int fps, double slow, int bitrate, int earlier) {
+  public static Dictionary<string, object> Look(int ms, int fps, double slow, int bitrate, int earlier, int quality, string label) {
     var frames = Last(ms);
-    return Pack(frames, fps, slow, bitrate, earlier);
+    return Pack(frames, fps, slow, bitrate, earlier, quality, label);
   }
 
-  static Dictionary<string, object> Pack(Frame[] frames, int fps, double slow, int bitrate, int earlier) {
+  static Dictionary<string, object> Pack(Frame[] frames, int fps, double slow, int bitrate, int earlier, int quality = 85, string label = null) {
     int newest = frames.Length - 1, count = Math.Min(earlier, newest);
     var before = new List<object>();
     for (int i = 0; i < count; i++) {
@@ -202,7 +207,7 @@ public static class AdgLive {
       if (bitrate > 0) Encode(path, frames, fps, slow, bitrate);
       return new Dictionary<string, object> {
         { "at", frames[frames.Length - 1].At }, { "from", frames[0].At }, { "frames", frames.Length },
-        { "width", W }, { "height", H }, { "video", bitrate > 0 ? Convert.ToBase64String(File.ReadAllBytes(path)) : "" }, { "earlier", before }, { "still", Jpeg(frames[newest].Px, 85) },
+        { "width", W }, { "height", H }, { "video", bitrate > 0 ? Convert.ToBase64String(File.ReadAllBytes(path)) : "" }, { "earlier", before }, { "still", Jpeg(frames[newest].Px, quality, label) },
       };
     } finally { try { File.Delete(path); } catch { } }
   }
@@ -374,6 +379,9 @@ public static class AdgLive {
     armed = true;
   }
 
+  /** The person had taken over and asked for more since: control is taken again, the window in front, and the mouse is theirs until the next input. */
+  public static void Again() { taken = null; sent = false; expected = null; armed = false; Front(); }
+
   static void Before() {
     if (fault != null) throw new Exception(fault);
     if (!armed) Front(); else Watch();
@@ -439,10 +447,11 @@ static class LiveProgram {
 
   static object Run(Dictionary<string, object> q) {
     switch ((string)q["op"]) {
-      case "start": return AdgLive.Start(Convert.ToInt64(q["hwnd"], CultureInfo.InvariantCulture), I(q, "fps", 10), I(q, "maxEdge", 768), I(q, "seconds", 8));
+      case "start": return AdgLive.Start(Convert.ToInt64(q["hwnd"], CultureInfo.InvariantCulture), I(q, "fps", 10), I(q, "maxEdge", 768), I(q, "seconds", 8), I(q, "minimized", 0) != 0);
       case "front": AdgLive.Front(); return true;
+      case "again": AdgLive.Again(); return true;
       case "state": return AdgLive.State();
-      case "look": return AdgLive.Look(I(q, "ms", 1500), I(q, "fps", 10), I(q, "slow", 10), I(q, "bitrate", 1500000), I(q, "earlier", 0));
+      case "look": return AdgLive.Look(I(q, "ms", 1500), I(q, "fps", 10), I(q, "slow", 10), I(q, "bitrate", 1500000), I(q, "earlier", 0), I(q, "quality", 85), q.ContainsKey("label") ? (string)q["label"] : null);
       case "sample": { var words = new List<string>(); foreach (object w in (System.Collections.IEnumerable)q["words"]) words.Add((string)w); return AdgLive.Sample(words.ToArray(), I(q, "bitrate", 800000), I(q, "earlier", 0)); }
       case "track": return AdgLive.Track(Convert.ToInt64(q["at"], CultureInfo.InvariantCulture), I(q, "x", 0), I(q, "y", 0), 18, 24);
       case "click": AdgLive.Click(I(q, "x", 0), I(q, "y", 0), q.ContainsKey("right") && (bool)q["right"], I(q, "times", 1)); return true;

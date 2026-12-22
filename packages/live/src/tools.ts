@@ -39,7 +39,7 @@ export interface LiveToolDeps {
 const Args = z.object({ goal: z.string().trim().min(1).max(2000), window: z.string().nullish(), pid: z.number().int().positive().nullish(), seconds: z.number().nullish() })
 
 /** Emulators' window processes (packages/emulator/src/detect.ts): the scripts on them hold `adb:` locks, not the desktop's. */
-const EMULATOR = /^(HD-Player|dnplayer|MuMu|Nemu|Nox|MEmu)/i
+export const EMULATOR = /^(HD-Player|dnplayer|MuMu|Nemu|Nox|MEmu)/i
 
 const NEXT: Readonly<Record<Outcome, string>> = {
   done: '看画面的模型认为目标达到了：看最后的画面（或用 screen_capture 截图）确认，再告诉用户。',

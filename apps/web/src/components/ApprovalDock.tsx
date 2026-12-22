@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ApprovalRequested, QuestionAnswerItem, QuestionItem, QuestionRequested } from '@adg/protocol'
 import type { AdgClient } from '@adg/client-core'
 import { useStore } from '../hooks.ts'
@@ -14,11 +14,13 @@ import { UpdateCard } from './Updates.tsx'
  * every page; another copy of the app open at the same time; installs and
  * updates of scripts that went through.
  */
-export function ApprovalDock({ client, isHere, onSelect }: {
+export function ApprovalDock({ client, isHere, onSelect, children }: {
   client: AdgClient
   /** Whether a session's requests belong to what is on screen (the agent's chat it opens in). */
   isHere: (sessionId: string) => boolean
   onSelect: (sessionId: string) => void
+  /** Cards of their own above the rest. */
+  children?: ReactNode
 }) {
   const approvals = useStore(client.approvals)
   const questions = useStore(client.questions)
@@ -29,6 +31,7 @@ export function ApprovalDock({ client, isHere, onSelect }: {
   const waiting = elsewhere.some(e => 'approvalId' in e) ? (elsewhere.some(e => 'questionId' in e) ? '审批或回答' : '审批') : '回答'
   return (
     <div className="approval-dock">
+      {children}
       {pending !== undefined && <PowerCard client={client} pending={pending} />}
       {asked.map(request => <QuestionCard key={request.questionId} client={client} request={request} />)}
       {here.map(request => <ApprovalCard key={request.approvalId} client={client} request={request} />)}

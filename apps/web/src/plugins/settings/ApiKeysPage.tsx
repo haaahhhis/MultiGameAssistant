@@ -7,6 +7,7 @@ import { confirm } from '../../components/Dialog.tsx'
 import { AgentModelsCard } from './AgentModels.tsx'
 import { FallbackModelsCard } from './FallbackModels.tsx'
 import { LiveControlCard } from './LiveControl.tsx'
+import { LiveModeModelCard } from './LiveModeModel.tsx'
 
 const SOURCE_LABEL: Record<string, string> = {
   file: 'dsh 凭据文件',
@@ -38,6 +39,7 @@ export function ApiKeysPage({ client }: { client: AdgClient }) {
       <AgentModelsCard client={client} />
       {capabilities.has('agent-models') && <FallbackModelsCard client={client} />}
       {capabilities.has('live-control') && <LiveControlCard client={client} />}
+      {capabilities.has('live-mode') && <LiveModeModelCard client={client} />}
       {capabilities.has('providers') && <ProvidersSection client={client} />}
     </div>
   )

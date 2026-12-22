@@ -11,8 +11,8 @@ import { LIVE_CSHARP, LIVE_REFERENCES } from './native.ts'
 
 /** What the pilot looks at and acts through; coordinates in the small picture's pixels. */
 export interface Device {
-  /** The newest frame, with the last moments as this kind of model takes them. */
-  look(kind: LookKind): Promise<Look>
+  /** The newest frame, with the last moments as this kind of model takes them. `label` is written in its corner. */
+  look(kind: LookKind, options?: { readonly label?: string; readonly quality?: number }): Promise<Look>
   /** Where the thing at (x, y) of the frame taken at `at` is now. */
   track(at: number, x: number, y: number): Promise<{ found: boolean; x?: number; y?: number }>
   /** What stops the control: the window gone (`fault`), or the person taking over (`taken`). */
@@ -84,9 +84,9 @@ export class LiveHelper implements Device {
     })
   }
 
-  /** Bring a window to the front and start recording it (`front: false`: leave it where it is). Resolves once there is enough to look at. */
-  async start(hwnd: number, options: { front?: boolean } = {}): Promise<void> {
-    await this.call('start', { hwnd, fps: FPS, maxEdge: MAX_EDGE, seconds: KEEP_SECONDS })
+  /** Bring a window to the front and start recording it (`front: false`: leave it where it is; `minimized`: it may be minimized, and is opened). Resolves once there is enough to look at. */
+  async start(hwnd: number, options: { front?: boolean; minimized?: boolean } = {}): Promise<void> {
+    await this.call('start', { hwnd, fps: FPS, maxEdge: MAX_EDGE, seconds: KEEP_SECONDS, minimized: options.minimized === true })
     if (options.front !== false) await this.call('front')
     const deadline = Date.now() + 8000
     for (;;) {
@@ -98,7 +98,9 @@ export class LiveHelper implements Device {
     }
   }
 
-  look(kind: LookKind): Promise<Look> { return this.call<Look>('look', { ms: CLIP_MS, fps: FPS, slow: FPS, ...packed(kind) }) }
+  look(kind: LookKind, options: { readonly label?: string; readonly quality?: number } = {}): Promise<Look> { return this.call<Look>('look', { ms: CLIP_MS, fps: FPS, slow: FPS, ...packed(kind), ...options }) }
+  /** Take control again after the person took over: the window comes to the front. */
+  async again(): Promise<void> { await this.call('again') }
   /** These words one after another, a frame each. */
   sample(words: readonly string[], kind: LookKind): Promise<Look> { return this.call<Look>('sample', { words, ...packed(kind) }) }
   track(at: number, x: number, y: number): Promise<{ found: boolean; x?: number; y?: number }> { return this.call('track', { at, x, y }) }

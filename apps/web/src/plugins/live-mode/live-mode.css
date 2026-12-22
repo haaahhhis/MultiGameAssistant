@@ -1,0 +1,28 @@
+.live-mode-page .page-header { justify-content: flex-start; }
+.live-mode-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 16px; background: var(--page); }
+.live-mode-body > .card { width: 100%; max-width: 860px; }
+.live-mode-model { margin: 0; }
+.live-mode-start { display: flex; align-items: center; gap: 8px; }
+.live-mode-start > .select-trigger, .live-mode-start > :first-child { flex: 1; min-width: 0; margin: 0; }
+.live-mode-start button .ui-icon, .live-mode-page .key-actions .ui-icon, .live-mode-card .key-actions .ui-icon { width: 16px; height: 16px; }
+.live-mode-toggle, .live-mode-page .key-actions button, .live-mode-card .key-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.live-mode-phase { display: inline-flex; align-items: center; gap: 8px; }
+.live-mode-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.live-mode-dot.starting, .live-mode-dot.reconnecting { background: var(--warn); }
+.live-mode-dot.muted { background: var(--faint); }
+.live-mode-dot.acting { background: var(--accent); animation: live-mode-pulse 1s ease-in-out infinite; }
+@keyframes live-mode-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-mode-dot.acting { animation: none; } }
+.live-mode-level { height: 6px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.live-mode-level span { display: block; height: 100%; background: var(--ok); transform-origin: left; transition: transform .1s linear; }
+.live-mode-help { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.live-mode-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; font-size: 13px; }
+.live-mode-log li { display: grid; grid-template-columns: max-content 28px minmax(0, 1fr); gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
+.live-mode-log time { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+.live-mode-who { color: var(--muted); font-size: 12px; }
+.live-mode-log .heard { font-weight: 500; }
+.live-mode-log .did, .live-mode-log .note { color: var(--muted); }
+.approval-card.live-mode-card { border-color: var(--border-strong); gap: 12px; }
+button.live-mode-card-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0; border: none; background: none; text-align: left; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.live-mode-card .key-actions { justify-content: flex-end; }
+@media (max-width: 560px) { .live-mode-body { padding-inline: 12px; } .live-mode-start { flex-wrap: wrap; } .live-mode-start > :first-child { flex-basis: 100%; } }

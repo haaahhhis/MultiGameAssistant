@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "Cordis host plugin: live control (实时操作) — a second model watches a window's moving picture, as video or pictures, and plays it for a while, called by the same agent through one tool (screen_live), apart from the screenshot tools",
+  "description": "Cordis host plugin: live control (实时操作) — a second model watches a window's moving picture, as video or pictures, and plays it for a while, called by the same agent through one tool (screen_live), apart from the screenshot tools; and the live mode (实时模式), where the user talks to a model that hears and sees and plays the window itself",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

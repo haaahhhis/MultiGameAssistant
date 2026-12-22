@@ -10,6 +10,8 @@ import { SessionView } from './components/SessionView.tsx'
 import { SettingsView } from './components/SettingsView.tsx'
 import { ScheduleNotices, ScheduleOverview } from './components/Schedule.tsx'
 import { HandOffPage } from './plugins/chat/Delegation.tsx'
+import { LIVE_MODE_PAGE } from './plugins/live-mode/index.ts'
+import { LiveModeCard } from './plugins/live-mode/LiveModePage.tsx'
 import { MAIN, MAIN_AGENT, sessionRoot, agentOf, useHome, useRoles } from './agents.ts'
 import type { PageContribution } from './plugins.ts'
 import { UiSwitch } from './components/UiSwitch.tsx'
@@ -148,7 +150,9 @@ export function App({ client }: { client: AdgClient }) {
       )}
       {/* A session route turns into its agent's chat at once, so what is "here" is the agent on screen:
           its approvals and questions show in full, its sub-agents' too. */}
-      <ApprovalDock client={client} isHere={id => tabAgent !== undefined && agentOfSession(id) === tabAgent} onSelect={openSession} />
+      <ApprovalDock client={client} isHere={id => tabAgent !== undefined && agentOfSession(id) === tabAgent} onSelect={openSession}>
+        {page?.id !== LIVE_MODE_PAGE && <LiveModeCard client={client} onOpen={() => openPage(LIVE_MODE_PAGE)} />}
+      </ApprovalDock>
       <ScheduleNotices client={client} onOpen={id => setRoute({ kind: 'schedule', ...(id === undefined ? {} : { focus: id }) })} />
       <UiSwitch />
       <TourHost client={client} pages={pages} onGames={shown.kind === 'page' && shown.id === START_PAGE} />

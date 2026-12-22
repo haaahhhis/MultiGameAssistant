@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
       return h('iframe', {
         src: '/adg/',
         title: '多游戏助手',
-        allow: 'clipboard-read; clipboard-write',
+        allow: 'clipboard-read; clipboard-write; microphone; autoplay',
         style: { border: 0, width: '100%', height: '100%', display: 'block', background: 'transparent' },
       })
     }

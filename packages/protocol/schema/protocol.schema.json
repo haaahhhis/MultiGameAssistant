@@ -489,6 +489,27 @@
     "liveControl/test": {
       "capability": "live-control"
     },
+    "liveMode/get": {
+      "capability": "live-mode"
+    },
+    "liveMode/set": {
+      "capability": "live-mode"
+    },
+    "liveMode/windows": {
+      "capability": "live-mode"
+    },
+    "liveMode/start": {
+      "capability": "live-mode"
+    },
+    "liveMode/stop": {
+      "capability": "live-mode"
+    },
+    "liveMode/mute": {
+      "capability": "live-mode"
+    },
+    "liveMode/audio": {
+      "capability": "live-mode"
+    },
     "games/list": {
       "capability": "games"
     },
@@ -728,6 +749,8 @@
     "schedule/power",
     "intervene/changed",
     "liveControl/changed",
+    "liveMode/changed",
+    "liveMode/voice",
     "games/changed",
     "permissions/changed",
     "question/requested",
@@ -22341,6 +22364,783 @@
       ],
       "additionalProperties": false
     },
+    "liveMode/get.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "liveMode/get.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "reasoningEffort": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "speak": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "speak"
+          ],
+          "additionalProperties": false
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "listening",
+            "acting",
+            "reconnecting"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heard",
+                  "said",
+                  "did",
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings",
+        "phase",
+        "muted",
+        "tokens",
+        "log"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/set.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "reasoningEffort": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "speak": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model",
+        "speak"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/set.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "reasoningEffort": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "speak": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "speak"
+          ],
+          "additionalProperties": false
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "listening",
+            "acting",
+            "reconnecting"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heard",
+                  "said",
+                  "did",
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings",
+        "phase",
+        "muted",
+        "tokens",
+        "log"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/windows.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "liveMode/windows.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hwnd": {
+                "type": "number"
+              },
+              "title": {
+                "type": "string"
+              },
+              "process": {
+                "type": "string"
+              },
+              "minimized": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "hwnd",
+              "title",
+              "minimized"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "windows"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/start.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "hwnd": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "hwnd"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/start.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "reasoningEffort": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "speak": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "speak"
+          ],
+          "additionalProperties": false
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "listening",
+            "acting",
+            "reconnecting"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heard",
+                  "said",
+                  "did",
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings",
+        "phase",
+        "muted",
+        "tokens",
+        "log"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/stop.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "liveMode/stop.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "reasoningEffort": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "speak": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "speak"
+          ],
+          "additionalProperties": false
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "listening",
+            "acting",
+            "reconnecting"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heard",
+                  "said",
+                  "did",
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings",
+        "phase",
+        "muted",
+        "tokens",
+        "log"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/mute.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "muted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "muted"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/mute.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "reasoningEffort": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "speak": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "speak"
+          ],
+          "additionalProperties": false
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "listening",
+            "acting",
+            "reconnecting"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heard",
+                  "said",
+                  "did",
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings",
+        "phase",
+        "muted",
+        "tokens",
+        "log"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/audio.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string",
+          "maxLength": 200000
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/audio.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
     "games/list.params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -31831,6 +32631,153 @@
       },
       "required": [
         "model"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/changed.notification": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "reasoningEffort": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "speak": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "speak"
+          ],
+          "additionalProperties": false
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "listening",
+            "acting",
+            "reconnecting"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heard",
+                  "said",
+                  "did",
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings",
+        "phase",
+        "muted",
+        "tokens",
+        "log"
+      ],
+      "additionalProperties": false
+    },
+    "liveMode/voice.notification": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "data"
       ],
       "additionalProperties": false
     },

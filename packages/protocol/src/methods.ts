@@ -16,6 +16,7 @@ import { NotifyNotifications, NotifyRequests } from './notify.ts'
 import { PipelineNotifications, PipelineRequests } from './pipelines.ts'
 import { InterveneNotifications, InterveneRequests } from './intervene.ts'
 import { LiveControlNotifications, LiveControlRequests } from './live-control.ts'
+import { LiveModeNotifications, LiveModeRequests } from './live-mode.ts'
 import { GamesNotifications, GamesRequests } from './games.ts'
 import { PermissionsNotifications, PermissionsRequests } from './permissions.ts'
 import { QuestionsNotifications, QuestionsRequests } from './questions.ts'
@@ -763,6 +764,7 @@ export const Requests = {
   ...PipelineRequests,
   ...InterveneRequests,
   ...LiveControlRequests,
+  ...LiveModeRequests,
   ...GamesRequests,
   ...PermissionsRequests,
   ...QuestionsRequests,
@@ -836,6 +838,7 @@ export const Notifications = {
   ...PipelineNotifications,
   ...InterveneNotifications,
   ...LiveControlNotifications,
+  ...LiveModeNotifications,
   ...GamesNotifications,
   ...PermissionsNotifications,
   ...QuestionsNotifications,

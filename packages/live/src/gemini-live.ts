@@ -24,8 +24,8 @@ export interface GeminiLiveEndpoint {
   readonly connectMs?: number
 }
 
-const COMPATIBLE = /\/v1beta\/openai\/?$/
-const SERVICE = '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+export const COMPATIBLE = /\/v1beta\/openai\/?$/
+export const SERVICE = '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 
 /** Whether this route's model is one of the Live API's. */
 export function isGeminiLive(baseURL: string, model: string): boolean {

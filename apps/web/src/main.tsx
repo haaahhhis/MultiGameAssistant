@@ -12,6 +12,7 @@ import { roadmapPlugins } from './plugins/roadmap/index.ts'
 import { feishuPlugin, monitorPlugin } from './plugins/monitor/index.ts'
 import { pipelinesPlugin, schedulePlugin } from './plugins/pipelines/index.ts'
 import { gamesPlugin } from './plugins/games/index.ts'
+import { liveModePlugin } from './plugins/live-mode/index.ts'
 import { skillsPlugin } from './plugins/skills/index.ts'
 import { backdeskPlugin, emulatorsPlugin, scriptsPlugin } from './plugins/scripts/index.ts'
 import { aboutPlugin, compactionPlugin, memoryPlugin, permissionsPlugin, personaPlugin, settingsPlugin, usagePlugin } from './plugins/settings/index.ts'
@@ -54,6 +55,7 @@ registerPlugin(pipelinesPlugin)
 registerPlugin(schedulePlugin)
 registerPlugin(gamesPlugin)
 registerPlugin(skillsPlugin)
+registerPlugin(liveModePlugin)
 for (const plugin of roadmapPlugins) registerPlugin(plugin)
 
 const root = createRoot(document.getElementById('root')!)

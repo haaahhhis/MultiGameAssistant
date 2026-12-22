@@ -10,9 +10,10 @@
  *   gone since: the helper follows it through the frames recorded meanwhile.
  *   Gone or changed: no click, and the model is told.
  */
+import { hands } from './hands.ts'
 import { CLIP_MS, FPS, PICTURES, type Device } from './helper.ts'
 import { LineSplitter, parseLine, type Command } from './lines.ts'
-import { LiveModelRefused, type LiveModel, type Look, type LookKind, type Tokens } from './model.ts'
+import { LiveModelRefused, type LiveModel, type LookKind, type Tokens } from './model.ts'
 
 export type Outcome = 'done' | 'fail' | 'ask' | 'timeout' | 'taken-over' | 'stopped' | 'error'
 
@@ -84,15 +85,18 @@ ${COMMANDS}
 The user's goal: ${goal}`
 }
 
-/** The same for both. */
-const COMMANDS = `click X Y [right|double]   X and Y from 0 to 1000 across the picture's width and height
+/** What can be done in the window. */
+export const INPUTS = `click X Y [right|double]   X and Y from 0 to 1000 across the picture's width and height
 drag X1 Y1 X2 Y2 [MS]
 scroll X Y N               N notches, positive is down
 key NAME                   press a key, e.g. key space, key shift+w
 hold NAME MS               hold a key for MS milliseconds
 down NAME / up NAME        keep a key down across answers / let it go
 turn DX DY                 move the mouse by DX, DY pixels to turn a 3D view
-wait MS
+wait MS`
+
+/** The same for both. */
+const COMMANDS = `${INPUTS}
 idle                       nothing to do now
 done TEXT                  the picture shows that the goal is reached (never in the same answer as an input: look first)
 fail TEXT                  it cannot be done; why
@@ -143,47 +147,7 @@ export async function fly(options: PilotOptions): Promise<Flight> {
     }, error => finish('error', message(error))).finally(() => { checking = false })
   }, STATE_EVERY_MS)
 
-  /** The picture's pixels for 0–1000. */
-  const at = (look: Look, x: number, y: number) => ({ x: Math.min(look.width - 1, Math.round(x / 1000 * look.width)), y: Math.min(look.height - 1, Math.round(y / 1000 * look.height)) })
-
-  /** Where the thing at this place of the look is now; undefined: gone. */
-  const follow = async (look: Look, x: number, y: number) => {
-    const from = at(look, x, y)
-    try {
-      const now = await device.track(look.at, from.x, from.y)
-      return now.found && now.x !== undefined && now.y !== undefined ? { x: now.x, y: now.y } : undefined
-    } catch {
-      // The frame is no longer there (the window changed size since): what the model saw does not hold any more.
-      return undefined
-    }
-  }
-
-  /** @returns whether it sent an input. */
-  const run = async (command: Command, look: Look): Promise<boolean> => {
-    switch (command.op) {
-      case 'click': {
-        const place = await follow(look, command.x, command.y)
-        if (place === undefined) return false
-        await device.click(place.x, place.y, command.right, command.times)
-        return true
-      }
-      case 'drag': {
-        const a = await follow(look, command.x1, command.y1)
-        if (a === undefined) return false
-        const b = at(look, command.x2, command.y2)
-        await device.drag(a.x, a.y, b.x, b.y, command.ms)
-        return true
-      }
-      // Down the page is a negative wheel movement.
-      case 'scroll': { const p = at(look, command.x, command.y); await device.scroll(p.x, p.y, -command.amount); return true }
-      case 'key': await device.keyDown(command.keys); await sleep(60); await device.keyUp(command.keys); return true
-      case 'hold': await device.keyDown(command.keys); await sleep(command.ms); await device.keyUp(command.keys); return true
-      case 'down': await device.keyDown(command.keys); return true
-      case 'up': await device.keyUp(command.keys); return true
-      case 'turn': await device.move(command.dx, command.dy); return true
-      default: return false
-    }
-  }
+  const run = hands(device, sleep)
 
   /** One look and its answer. */
   const turn = async (): Promise<void> => {
