@@ -102,8 +102,8 @@ try {
   if (failedTurn === undefined || failedTurn.seq > card.seq) fail('the failed turn should end before the card')
   step('the log has the card', `${from.providerName}/${from.modelName} → ${to.providerName}/${to.modelName}, ${reason} (${code})`)
   const model = await rpc('session/model', { sessionId })
-  if (model.next?.provider !== BACKUP.provider || model.lastUsed?.provider !== BACKUP.provider) fail(`the conversation should stay on the backup model: ${JSON.stringify(model)}`)
-  step('the conversation goes on with the backup model')
+  if (model.next?.provider !== BROKE.provider || model.lastUsed?.provider !== BACKUP.provider) fail(`the backup model should answer this turn only, the next one starts with the conversation's own: ${JSON.stringify(model)}`)
+  step('the backup model answered that turn only: the next starts with the conversation\'s own')
 
   // 2. A sub-agent's model.
   await rpc('models/setAgentModel', { agentId: 'main', sub: true, model: BROKE })

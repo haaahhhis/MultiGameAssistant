@@ -168,7 +168,8 @@ export class ModelFallback {
       // The end of a turn that failed over is not the fallback's turn: that one opens after it.
       if (switched.failedEnds > 0) { switched.failedEnds--; return }
       this.#switched.delete(sessionId)
-      this.#goBack(switched.agent, switched.from)
+      // Once the event is out: dsh takes no other append (the model choice is one) while it publishes this one.
+      queueMicrotask(() => this.#goBack(switched.agent, switched.from))
     }
   }
 
