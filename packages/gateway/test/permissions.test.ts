@@ -53,9 +53,11 @@ test('areas set to 不允许 hide their tools from agents; dsh\'s own (shell) on
   await permissions.setArea('launch', 'deny')
   assert.deepEqual(permissions.deniedTools(), ['script_launch_set'])
   await permissions.setArea('shell', 'deny')
-  assert.deepEqual(permissions.deniedTools(), ['script_launch_set'], 'pwsh, bash, edit, write stay')
+  assert.deepEqual(permissions.deniedTools(), ['script_launch_set'], 'pwsh, bash, edit, write, apply_patch stay')
   await permissions.setArea('launch', 'ask')
   assert.deepEqual(permissions.deniedTools(), [])
+  await permissions.setArea('screen', 'deny')
+  for (const tool of ['screen_tap', 'cua', 'cua_run_code']) assert.ok(permissions.deniedTools().includes(tool), `${tool} operates the screen`)
 })
 
 test('switching how a script starts is its own area, allowed by default, and not a change a sub-agent hands to its lead', async () => {

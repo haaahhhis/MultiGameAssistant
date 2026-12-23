@@ -51,6 +51,8 @@ export interface ScopedSkillInput {
   readonly path?: string
   readonly resourceBase?: { kind: 'directory'; path: string }
   readonly owner?: SkillOwner
+  /** The tool it is about: only agents that have it see the skill. */
+  readonly tool?: string
   /** A script pack's SKILL.md or a game pack's guide (shown so on the 技能 page). */
   readonly kind?: 'script-pack' | 'game-pack'
   /** The script pack's id, and whether it is the user's own (deletable on the 技能 page). */
@@ -66,8 +68,8 @@ export interface SkillProvider {
 }
 
 const PROVIDER = 'adg'
-/** dsh's rank for runtime-registered skills, which these replace. */
-const RANK = 250
+/** Just ahead of dsh's rank for runtime-registered skills (250), which these replace: the app's own `computer-use` for dsh-cua's. */
+const RANK = 249
 const MAX_SESSIONS = 1000
 const INVOCABLE = { modelInvocable: true, userInvocable: true } as const
 
@@ -75,11 +77,12 @@ const INVOCABLE = { modelInvocable: true, userInvocable: true } as const
  * dsh's skills that reach the app's agents whatever its skill folders say (the preset reads none of
  * dsh's own: the agents get the app's skills only). Plugins register them themselves, at dsh's
  * bundled rank (600): the Windows sandbox its ACL repair (dsh-sandbox-windows-acl), dsh's web bundle
- * the Office authoring skills (dsh-skill-office). The app lists the same names at its own better rank
+ * the Office authoring skills (dsh-skill-office), and advice on dsh's own plugins and pages, which these
+ * agents cannot add. The app lists the same names at its own better rank
  * with invocation off, so they win and dsh's catalogs leave them out (skills no one may invoke). Only
  * for the app's sessions: a shared dsh's other chats keep them (`limitTo`).
  */
-export const SHADOWED_SKILLS: readonly string[] = ['diagnose-windows-sandbox-acl', 'office', 'office-docx', 'office-pptx', 'office-xlsx']
+export const SHADOWED_SKILLS: readonly string[] = ['diagnose-windows-sandbox-acl', 'official-plugins', 'personalized-pages', 'office', 'office-docx', 'office-pptx', 'office-xlsx']
 const OFF = { modelInvocable: false, userInvocable: false } as const
 
 const norm = (value: string) => value.trim().toLowerCase()
@@ -90,6 +93,7 @@ export class SkillScope {
   /** The sessions that see the app's skills at all (a dsh shared with other work: the app's own); unset: every one. */
   #only: ((sessionId: string) => boolean) | undefined
   #parentOf: (sessionId: string) => string | undefined = () => undefined
+  #has: (agent: unknown, tool: string) => boolean = () => true
   readonly #file: string | undefined
   #invalidate: () => void = () => {}
   #relations: (scriptId: string) => ScriptRelations = () => ({ aliases: [], games: [] })
@@ -115,8 +119,12 @@ export class SkillScope {
         const session = sessionOf(options.scope)
         if (session !== undefined && this.#only?.(session) === false) return []
         const focus = this.focusOf(session)
-        const own = [...this.#skills.values()].filter(skill => focus === undefined || this.visible(skill.owner, focus)).map(candidate)
-        return [...own, ...SHADOWED_SKILLS.filter(name => !this.#skills.has(name)).map(shadow)]
+        const [own, useless] = partition([...this.#skills.values()], skill => session === undefined || skill.tool === undefined || this.#has(options.scope, skill.tool))
+        return [
+          ...own.filter(skill => focus === undefined || this.visible(skill.owner, focus)).map(candidate),
+          // Its name stays taken: dsh may have a skill of that name on the same tool.
+          ...[...useless.map(skill => skill.name), ...SHADOWED_SKILLS.filter(name => !this.#skills.has(name))].map(shadow),
+        ]
       },
       get: async ({ locator }) => (typeof locator === 'string' ? undefined : definition(locator as ScopedSkillInput)),
     }
@@ -125,6 +133,11 @@ export class SkillScope {
   /** A sub-agent works on what its parent is working on, until it says otherwise. */
   inheritFrom(parentOf: (sessionId: string) => string | undefined): void {
     this.#parentOf = parentOf
+  }
+
+  /** Whether an agent has a tool (`ScopedSkillInput.tool`). */
+  toolsOf(has: (agent: unknown, tool: string) => boolean): void {
+    this.#has = has
   }
 
   /** Show the app's skills only to some sessions; lists without a session still show them all. */
@@ -293,6 +306,10 @@ function definition(skill: ScopedSkillInput) {
     ...(skill.resourceBase === undefined ? {} : { resourceBase: skill.resourceBase }),
     ...(skill.path === undefined ? {} : { path: skill.path }),
   }
+}
+
+function partition<T>(values: readonly T[], keep: (value: T) => boolean): [T[], T[]] {
+  return [values.filter(keep), values.filter(value => !keep(value))]
 }
 
 function unique(values: readonly string[]): string[] {

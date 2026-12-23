@@ -27,7 +27,7 @@
     "@adg/pack-schema": "workspace:*",
     "@adg/protocol": "workspace:*",
     "htmlparser2": "10.0.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
@@ -37,11 +37,11 @@
     "@adg/intervene": "workspace:*",
     "@adg/runner": "workspace:*",
     "@adg/script-registry": "workspace:*",
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.3",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
     "@types/node": "^24.13.3"
   }
 }

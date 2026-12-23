@@ -9,13 +9,17 @@
  *   pnpm check:dsh @deepseek-ai/dsh-schedule …   just these
  *
  * Run it with the Electron runtime too, as the desktop app does
- * (ELECTRON_RUN_AS_NODE): `pnpm check:dsh --electron`.
+ * (ELECTRON_RUN_AS_NODE): `pnpm check:dsh --electron`. It also says when dsh
+ * does not support this Electron: dsh hooks Node's module loader through a
+ * native module that knows the Electron versions it works with, by exact
+ * version, and on any other one dsh does not start.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { inspect } from 'node:util'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -50,6 +54,13 @@ const bases = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'].flatMap(b =>
 
 console.log(`runtime: ${process.versions.electron === undefined ? 'node' : `electron ${process.versions.electron}`} (node ${process.version}, modules ${process.versions.modules})`)
 let failed = 0
+try {
+  createRequire(dshRequire.resolve('@deepseek-ai/dsh-app-boot'))('node-addon-require-builtin').requireBuiltin('internal/modules/esm/loader')
+  console.log('✓ dsh supports this runtime')
+} catch (error) {
+  failed++
+  console.log(`✗ dsh does not start on this runtime\n    ${/error: '([^\n]+)'/.exec(inspect(error))?.[1] ?? String(error?.message ?? error)}`)
+}
 for (const name of names) {
   let file
   for (const base of [dshRequire, ...bases]) {

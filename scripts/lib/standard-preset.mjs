@@ -124,6 +124,19 @@ export function presetOverride(upstream, id) {
     inserts.push({ after: subagent.at + 1, lines: [`${subagent.indent}  # Sub-agents call their tools from a program (run_code); read when the agent service starts.`, `${subagent.indent}  agentPreset: !!js "${CHILD_PRESET}"`] })
   }
 
+  // The app's own root tool registry (packages/gateway/src/tool-registry.ts): dsh's, without the tools an agent's role
+  // or 设置 → 权限 keeps from it. dsh's `restrict` cannot take away what dsh puts on the agent itself (`subagent`, computer use).
+  const plugin = row.findIndex(l => /^ +- id: persona$/.test(l))
+  if (plugin === -1) throw new Error(`${id}.patch.yml no longer starts with the persona row: update scripts/lib/standard-preset.mjs`)
+  const top = row[plugin].match(/^ */)[0]
+  const ptcRoot = row.findIndex(l => l.trim() === "name: '@deepseek-ai/dsh-tool-registry-ptc'")
+  if ((id === 'ptc') !== (ptcRoot !== -1) || (id === 'standard' && row.some(l => l.includes('dsh-tool-registry-')))) {
+    throw new Error(`the root tool registry of ${id}.patch.yml changed: update scripts/lib/standard-preset.mjs`)
+  }
+  if (id === 'standard') {
+    inserts.push({ after: plugin - 1, lines: [`${top}# The tools of an agent, without those its role or 设置 → 权限 keeps from it.`, `${top}- id: adg-tool-registry`, `${top}  name: '@adg/gateway/tool-registry'`] })
+  }
+
   const body = [...row]
   for (const { after, lines: added } of inserts.sort((a, b) => b.after - a.after)) body.splice(after + 1, 0, ...added)
   // dsh's preset adds its own skills folder (dsh-agent-preset/skills: dsh-doc) as a custom one: not here.
@@ -134,6 +147,11 @@ export function presetOverride(upstream, id) {
     let to = custom + 1
     while (to < body.length && body[to].startsWith(`${skills.indent}    `)) to++
     body.splice(custom, to - custom)
+  }
+  if (id === 'ptc') {
+    const at = body.findIndex(l => l.trim() === "name: '@deepseek-ai/dsh-tool-registry-ptc'")
+    if (body[at - 1] !== `${top}- id: tool-registry-ptc` || body[at + 1]?.startsWith(`${top}  `)) throw new Error('the dsh-tool-registry-ptc row of ptc.patch.yml changed: update scripts/lib/standard-preset.mjs')
+    body.splice(at, 1, `${top}  # dsh's run_code, whose programs have no tool the agent's role or 设置 → 权限 keeps from it.`, `${top}  name: '@adg/gateway/tool-registry-ptc'`)
   }
   const what = id === 'standard'
     ? ["# dsh's standard agent preset, whole (a preset is overridden whole), with automatic compaction", '# following 设置 → 对话压缩, and sub-agents under the ptc preset.']

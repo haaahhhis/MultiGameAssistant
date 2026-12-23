@@ -22,7 +22,9 @@ test("standard's sub-agents start under ptc, whose tools are called from run_cod
   assert.equal(standard.match(/agentPreset:/g)?.length, 1, 'once, on the spawn row')
   assert.match(standard, /name: '@deepseek-ai\/dsh-tool-subagent'\n\s+config:\n\s+# .+\n\s+agentPreset: !!js ".+"\n\s+provider: spawn\n/)
   assert.doesNotMatch(ptc, /agentPreset:/)
-  assert.match(ptc, /name: '@deepseek-ai\/dsh-tool-executor-ptc'/)
+  assert.match(ptc, /- id: tool-registry-ptc\n\s+# .+\n\s+name: '@adg\/gateway\/tool-registry-ptc'\n/, "run_code, in the app's own root registry")
+  assert.doesNotMatch(ptc, /dsh-tool-registry-/, 'one root in each preset')
+  assert.match(standard, /plugins:\n\s+# .+\n\s+- id: adg-tool-registry\n\s+name: '@adg\/gateway\/tool-registry'\n\s+- id: persona\n/)
   assert.match(ptc, /name: '@adg\/gateway\/low-context'/, 'the same compaction rows')
 })
 

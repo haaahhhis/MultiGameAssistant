@@ -78,6 +78,9 @@ const result = await build({
     { in: join(root, 'packages', 'gateway', 'lib', 'agent.js'), out: 'agent' },
     // Low-context mode, in the compaction group of that preset (packages/gateway/src/low-context.ts).
     { in: join(root, 'packages', 'gateway', 'lib', 'low-context.js'), out: 'low-context' },
+    // The root tool registries of its presets (packages/gateway/src/tool-registry.ts).
+    { in: join(root, 'packages', 'gateway', 'lib', 'tool-registry.js'), out: 'tool-registry' },
+    { in: join(root, 'packages', 'gateway', 'lib', 'tool-registry-ptc.js'), out: 'tool-registry-ptc' },
   ],
   outdir: join(staging, 'lib'),
   bundle: true,
@@ -112,7 +115,7 @@ for (const output of Object.values(result.metafile.outputs)) {
 
 step('skills and the UI')
 mkdirSync(join(staging, 'skills'))
-for (const pkg of ['analyzer', 'game-intel', 'orchestrator']) {
+for (const pkg of ['analyzer', 'game-intel', 'intervene', 'orchestrator']) {
   for (const file of readdirSync(join(root, 'packages', pkg, 'skills'))) {
     if (existsSync(join(staging, 'skills', file))) throw new Error(`two packages ship skills/${file}`)
     cpSync(join(root, 'packages', pkg, 'skills', file), join(staging, 'skills', file))

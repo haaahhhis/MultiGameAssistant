@@ -24,6 +24,17 @@ test("dsh's own skills that bypass the skill folders are taken over, so no agent
   assert.deepEqual(await provider.list({ scope: agentOf('other-chat') }), [], 'a shared dsh\'s other chats keep dsh\'s skills')
 })
 
+test('a skill about a tool is seen by the agents that have the tool; for the others its name stays taken', async () => {
+  const scope = new SkillScope(undefined, quiet)
+  scope.register({ name: 'computer-use', description: 'd', content: 'c', source: 'bundled', tool: 'cua' })
+  scope.toolsOf((agent, tool) => tool === 'cua' && (agent as { session: { id: string } }).session.id === 'child')
+  assert.deepEqual(await names(scope, () => {}, agentOf('child')), ['computer-use'])
+  assert.deepEqual(await names(scope, () => {}, agentOf('home')), [])
+  const listed = await scope.provider(() => {}).list({ scope: agentOf('home') }) as Listed[]
+  assert.equal(listed.find(s => s.name === 'computer-use')?.invocation.modelInvocable, false, "dsh's skill of that name does not show either")
+  assert.deepEqual(await names(scope, () => {}), ['computer-use'], 'the 技能 page lists it')
+})
+
 function skills(scope: SkillScope) {
   scope.register({ name: 'general-tips', description: 'd', content: 'c', source: 'custom' })
   scope.register({ name: 'maa-daily', description: 'd', content: 'c', source: 'custom', owner: { scripts: ['maa'] } })

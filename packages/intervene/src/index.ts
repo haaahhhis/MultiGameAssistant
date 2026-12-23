@@ -8,31 +8,45 @@
  * Executors: ADB through `@adg/emulator` for the emulator; a small Windows
  * helper (Win32 calls, compiled once) for the desktop and windows.
  */
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-llm'
-import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval/types'
+import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
 import type {} from '@adg/gateway'
 import type {} from '@adg/notify'
 import type {} from '@adg/runner'
 import { sessionConversations } from '@adg/notify'
 import { INTERVENE_CAPABILITY, type Incident, type RequestParams } from '@adg/protocol'
 import { z } from 'zod'
+import { ComputerUse, CUA, CUA_PROMPT, type CuaCall } from './cua.ts'
 import { INTERVENE_ROLE, Interventions, type Outcome } from './interventions.ts'
 import { Screens, type Desk } from './screens.ts'
-import { cannotSee, screenTools } from './tools.ts'
+import { cannotSee, hold, mayAct, screenTools } from './tools.ts'
 import { WinHelper, WinOps } from './winhelper.ts'
 
+export { ComputerUse, type CuaCall, type CuaDeps, type CuaQuestion } from './cua.ts'
 export { Interventions, type Active, type InterventionDeps, type Outcome } from './interventions.ts'
 export { deskOf, Screens, toDevice, type AdbPort, type Desk, type Frame, type Shot, type TargetKind } from './screens.ts'
 export { cannotSee, screenTools, type ScreenToolDeps } from './tools.ts'
 export { compileCSharp, cscPath, sourceHash, WIN_CSHARP, WinHelper, WinOps, type WinMonitor, type WinWindow } from './winhelper.ts'
 export { coveredShare, ownedBy, runWindows, toRaise, unseen, type RunOwner, type RunWindow } from './hidden.ts'
 export { decodePng, encodePng, fitPng, pngSize, shrink, type Raster } from './png.ts'
+
+const RULES = new URL('../skills/computer-use.md', import.meta.url)
+
+/** The rules as a skill: the front matter's name and description, and the text after it. */
+function parseRules(text: string): { name: string; description: string; content: string } {
+  const [, head = '', content = ''] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text.replaceAll('\r\n', '\n')) ?? []
+  const field = (key: string) => new RegExp(`^${key}: *(.+)$`, 'm').exec(head)?.[1]?.trim() ?? ''
+  return { name: field('name'), description: field('description'), content: content.trim() }
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -155,6 +169,13 @@ export class AdgIntervene extends Service {
     this.interventions = interventions
     this.ready = interventions.load()
 
+    /** Ask the person through dsh's approvals (the gateway answers them). @returns whether they allowed it. */
+    const approve = async (exec: ToolRunContext, reason: string): Promise<boolean> => {
+      const approval = ctx.get('approval')
+      if (approval === undefined || exec.agent === undefined) return false
+      return (await approval.request({ agent: exec.agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal })) === 'allowed-once'
+    }
+
     ctx.inject(['adgGateway'], gateway => gateway.adgGateway.agentPart('adg-intervene tools', agent => {
       const registered: Array<() => void> = []
       const tools = screenTools({
@@ -176,11 +197,7 @@ export class AdgIntervene extends Service {
           const text = cannotSee(model)
           throw new Error(`${text}${gateway.adgGateway.refused(exec, 'blocked', text)}`)
         },
-        approve: async (exec, reason) => {
-          const approval = ctx.get('approval')
-          if (approval === undefined || exec.agent === undefined) return false
-          return (await approval.request({ agent: exec.agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal })) === 'allowed-once'
-        },
+        approve,
         backdesk: () => ctx.get('adgBackdesk'),
         sendToSession: async (session, title, png) => {
           // A sub-agent's picture goes where its parent is talking.
@@ -194,6 +211,49 @@ export class AdgIntervene extends Service {
       for (const tool of tools) registered.push(agent.tools.register({ ...tool, execute: async (args, exec) => { await ctx.get('adgGateway')?.guardTool(exec); return tool.execute(args, exec) } }))
       return () => { for (const dispose of registered) dispose() }
     }))
+
+    // dsh's own computer use, under the app's rules (cua.ts). Its events come without it being there; nothing then.
+    ctx.inject(['adgGateway'], scoped => {
+      const gateway = scoped.adgGateway
+      type Exec = CuaCall & Parameters<typeof gateway.guardTool>[0]
+      const computer = new ComputerUse<Exec>({
+        mayAct: (sessionId, frame) => mayAct({ interventions, locks: runner.locks }, sessionId, frame),
+        hold: (sessionId, key) => hold({ locks: runner.locks }, sessionId, key),
+        guard: (exec, what) => gateway.guardTool(exec, what),
+        approve: (exec, reason) => approve(exec as unknown as ToolRunContext, reason),
+        rootOf: agent => {
+          const tree = ctx.get('subagents' as never) as { rootOf(agent: unknown): NonNullable<Exec['agent']> } | undefined
+          try { return tree === undefined ? agent : tree.rootOf(agent) } catch { return undefined }
+        },
+        unanswered: () => new UserQuestionError('the app asks about computer use itself', 'NO_PROVIDER'),
+      })
+      scoped.on('tools/execute', (exec, next) => {
+        const sessionId = exec.agent?.session.id
+        return exec.name === CUA && sessionId !== undefined && gateway.isOwn(sessionId) ? computer.run(exec as unknown as Exec, next) : next()
+      })
+      // Before the gateway's own answers (question cards): it was there first, so this goes in front.
+      scoped.on('user-questions/request', async (request, next) => {
+        const sessionId = request.agent?.session.id
+        return (sessionId !== undefined && gateway.isOwn(sessionId) ? computer.answer(sessionId, request.questions) : undefined) ?? next()
+      }, true)
+      gateway.agentPart('adg-intervene computer use', agent => agent.systemPrompt.section({
+        // After dsh's own section on it (dsh-cua, 3000).
+        name: 'adg:computer-use', order: 3001, interpolate: false,
+        text: ({ agent: reader }) => (reader !== undefined && ctx.get('computerUse' as never) !== undefined && !gateway.hidesTool(reader, CUA) ? CUA_PROMPT : ''),
+      }))
+    })
+    // Its rules in the app's words, in place of dsh's skill of that name; only where dsh has computer use.
+    ctx.inject(['adgGateway', 'computerUse' as never], scoped => {
+      scoped.effect(() => {
+        let dispose: (() => void) | undefined
+        let gone = false
+        void readFile(RULES, 'utf8').then(text => {
+          const skill = parseRules(text)
+          if (!gone) dispose = scoped.adgGateway.skillScope.register({ ...skill, source: 'bundled', tool: CUA })
+        }).catch(error => log.warn(`the computer-use skill: ${error instanceof Error ? error.message : String(error)}`))
+        return () => { gone = true; dispose?.() }
+      }, 'adg-intervene computer-use skill')
+    })
 
     ctx.inject(['adgGateway'], scoped => {
       scoped.effect(() => scoped.adgGateway.role(INTERVENE_ROLE), 'adg-intervene role')

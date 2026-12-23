@@ -7,6 +7,7 @@
 import type {
   SessionController, SessionFollowFrame, SessionRequestId, SessionSummary,
 } from '@deepseek-ai/dsh-api-session-controller'
+import type { ModelController } from '@deepseek-ai/dsh-api-settings-controller'
 import {
   ErrorCode, RpcError,
   type ModelCatalog, type ModelSelection, type SessionModel, type NotificationMethod, type NotificationParams, type RequestMethod, type RequestParams,
@@ -18,7 +19,7 @@ import { toQueue } from './queue.ts'
 import type { CapabilityRegistration, MethodContext } from './registry.ts'
 
 export type HostSessions = Pick<SessionController,
-  'list' | 'create' | 'rename' | 'follow' | 'page' | 'prompt' | 'cancel' | 'updateQueue' | 'modelCatalog' | 'selectModel' | 'projections'>
+  'list' | 'create' | 'rename' | 'follow' | 'page' | 'prompt' | 'cancel' | 'updateQueue' | 'selectModel' | 'projections'>
 
 /** Protocol method → handler, typed by the method's params and result schemas. */
 type ProtocolHandlers = {
@@ -89,7 +90,8 @@ export function toSessionItem(summary: SessionSummary, roleOf?: (sessionId: stri
     live: summary.agentAvailable,
     ...(summary.cwd === undefined ? {} : { cwd: summary.cwd }),
     ...(summary.parentSessionId === undefined ? {} : { parentId: summary.parentSessionId }),
-    ...(summary.origin === undefined ? {} : { origin: summary.origin }),
+    // dsh's side conversations (`side`) are a person's own chats to this app, like any other.
+    ...(summary.origin === 'subagent' ? { origin: summary.origin } : {}),
     ...(role === undefined ? {} : { role }),
     ...(requestedBy === undefined ? {} : { requestedBy }),
     ...(home === undefined ? {} : { home }),
@@ -98,6 +100,8 @@ export function toSessionItem(summary: SessionSummary, roleOf?: (sessionId: stri
 
 export interface BuiltinDeps {
   readonly sessions: HostSessions
+  /** Every model that can be used now, by service (dsh's `modelController`). */
+  readonly modelCatalog: () => ReturnType<ModelController['catalog']>
   readonly approvals: {
     respond(approvalId: string, decision: 'allow-once' | 'reject'): boolean
   }
@@ -323,7 +327,7 @@ export function builtinCapabilities(deps: BuiltinDeps): CapabilityRegistration[]
     version: 1,
     methods: handlers({
       'models/catalog': async (): Promise<ModelCatalog> => {
-        const catalog = await sessions.modelCatalog()
+        const catalog = await deps.modelCatalog()
         return {
           default: {
             provider: catalog.default.provider,

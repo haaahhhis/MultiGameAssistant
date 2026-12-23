@@ -46,8 +46,8 @@ export const isAppEntry = (scriptId: string) => APP_ENTRIES.has(scriptId)
 // history_export (the gateway's) writes a folder of files at its `path`: checked like a file tool's.
 const FILE_TOOLS = new Set(['write', 'edit', 'multi_edit', 'str_replace_editor', 'str_replace_based_edit_tool', 'apply_patch', 'notebook_edit', 'history_export'])
 const SHELL_TOOLS = new Set(['pwsh', 'bash', 'powershell', 'shell', 'cmd'])
-/** Programs that run with the session's tools and Node's own (`fs`, `child_process`). */
-const CODE_TOOLS = new Set(['run_code'])
+/** Programs that run with Node's own (`fs`, `child_process`), and the session's tools or dsh's computer use. */
+const CODE_TOOLS = new Set(['run_code', 'cua_run_code'])
 /** Tools that start an agent in a directory. */
 const AGENT_TOOLS = new Set(['subagent'])
 

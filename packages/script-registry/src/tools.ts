@@ -13,8 +13,7 @@
  * an install downloaded (the install itself was the user's, or approved).
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { ToolCallView } from '@deepseek-ai/dsh-tools/presentation'
+import type { JsonSchemaNode, ToolCallView, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { parseGitHubLink } from '@adg/installer'
 import { GitHubRepo, MirrorRid, ScriptId, type ScriptJob } from '@adg/protocol'
 import { z } from 'zod'

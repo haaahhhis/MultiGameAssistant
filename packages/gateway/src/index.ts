@@ -21,7 +21,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { WebSocket } from 'ws'
 import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-user-approval/types'
-import type {} from '@deepseek-ai/dsh-api-settings-controller'
+import type { ModelController } from '@deepseek-ai/dsh-api-settings-controller'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-credentials/types'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -65,7 +65,7 @@ import { resumeAfterError, TakenInput, type InboxMessage, type ResumableAgent } 
 import { AgentHomes, HandOffs } from './homes.ts'
 import { remindersOf, type ScheduleService } from './reminders.ts'
 import { LastReplies } from './last-reply.ts'
-import { handsOn, HANDS_ON_REFUSAL, hiddenTools, SessionRoles, subAgentSpec, teamPrompt, type RoleSpec } from './roles.ts'
+import { handsOn, HANDS_ON_REFUSAL, hiddenTools, SessionRoles, shownSections, subAgentSpec, teamPrompt, type RoleSpec } from './roles.ts'
 import { AgentModels, type AgentModelTarget } from './agent-models.ts'
 import { ModelFallback, type FallbackAgent } from './model-fallback.ts'
 import { Peer } from './peer.ts'
@@ -192,13 +192,13 @@ function ownerInfo(owner: SkillOwner | undefined): Pick<SkillInfo, 'owner'> {
   return { owner: { ...(owner.scripts === undefined ? {} : { scripts: [...owner.scripts] }), ...(owner.games === undefined ? {} : { games: [...owner.games] }) } }
 }
 
-/** The slice of dsh's web server (dsh-host-webserver) and its login (dsh-client-connection) the mount uses. */
+/**
+ * The slice of dsh's web server (dsh-host-webserver) the mount uses. With `auth: 'required'` dsh turns away who
+ * is not signed in before the handler, and hands it who is (`peer`).
+ */
 interface WebServerSlice {
-  register(route: { kind: 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void }): () => void
-  registerUpgrade(route: { path: string; handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => void }): () => void
-}
-interface ConnectionSlice {
-  requestRejection(request: { headers: Readonly<Record<string, string | readonly string[] | undefined>> }): 401 | 403 | undefined
+  register(route: { kind: 'prefix'; path: string; auth: 'required'; handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void }): () => void
+  registerUpgrade(route: { path: string; auth: 'required'; handler: (req: IncomingMessage, socket: Duplex, head: Buffer, peer?: unknown) => void }): () => void
 }
 
 /** The slice of dsh's session and permission-preset services the mode needs. */
@@ -395,7 +395,7 @@ export class AdgGateway extends Service {
   private presetOf: (sessionId: string) => void = () => {}
   /** Live agents by session, and what narrows each to its role (`narrow`). */
   private readonly agents = new Map<string, LiveAgent>()
-  private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly denied: string; readonly dispose: () => void }>()
+  private readonly narrowed = new Map<LiveAgent, { readonly spec: RoleSpec; readonly home: boolean; readonly denied: string; readonly hides: (tool: string) => boolean; readonly dispose: () => void }>()
   private readonly appChildren = new Set<string>()
   /** Lasting changes sub-agents asked for, held for their leads (changes.ts). */
   private readonly held: HeldChanges
@@ -441,6 +441,7 @@ export class AdgGateway extends Service {
     if (!this.shared) ctx.inject(['tools', 'systemPrompt'], scoped => { scoped.effect(() => this.parts.attach(scoped), 'adg-gateway agent parts') })
     this.skillScope = new SkillScope(config.dataDir, log)
     this.skillScope.inheritFrom(sessionId => this.parentSession(sessionId))
+    this.skillScope.toolsOf((agent, tool) => !this.hidesTool(agent, tool))
     if (this.shared) this.skillScope.limitTo(sessionId => this.isOwn(sessionId))
     this.sockets = createSockets(socket => this.accept(socket, config.validateResults ?? false, log))
     this.instances = new Instances({
@@ -474,6 +475,7 @@ export class AdgGateway extends Service {
     }
     for (const capability of builtinCapabilities({
       sessions: ctx.sessionController,
+      modelCatalog: () => this.modelCatalog(),
       ...(config.workspaceDir === undefined ? {} : { workspaceDir: config.workspaceDir }),
       ...this.sessionPreset(),
       isOwn: sessionId => this.isOwn(sessionId),
@@ -629,6 +631,11 @@ export class AdgGateway extends Service {
       this.alignModel(payload.agent)
       await this.routeSubAgent(payload.agent)
     }) as never)
+    // How to use a tool goes where the tool goes.
+    ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
+      const assembled = await next()
+      return agent === undefined ? assembled : { ...assembled, sections: shownSections(assembled.sections, tool => this.hidesTool(agent, tool)) }
+    })
     // The refusal brake (refusals.ts): a call refused this turn is not run again, and too many refusals stop the turn's calls.
     ctx.on('tools/pre-execute' as never, ((exec: { name: string; arguments?: unknown; agent?: { session: { id: string } } }, next: () => unknown) => {
       const sessionId = exec.agent?.session.id
@@ -1380,17 +1387,16 @@ export class AdgGateway extends Service {
     const staticDir = config.staticDir ?? (existsSync(join(BUNDLED_UI, 'index.html')) ? BUNDLED_UI : undefined)
 
     // Under dsh's own web server, at /adg/: its login guards the page and the socket, so no token (the dsh plugin).
-    ctx.inject(['webServer', 'connection'], scoped => {
+    // A dsh before 0.3 does not check a route's login itself, and passes no peer: nobody gets in there.
+    ctx.inject(['webServer'], scoped => {
       const web = scoped.get('webServer' as never) as unknown as WebServerSlice
-      const connection = scoped.get('connection' as never) as unknown as ConnectionSlice
-      const denied = (headers: IncomingMessage['headers']) => connection.requestRejection({ headers })
       scoped.effect(() => web.register({
         kind: 'prefix',
         path: MOUNT,
-        handler: (req, res) => {
-          const rejection = denied(req.headers)
-          if (rejection !== undefined) {
-            res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8' }).end('请从 dsh 的界面打开')
+        auth: 'required',
+        handler: (req, res, peer) => {
+          if (peer === undefined) {
+            res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }).end('请从 dsh 的界面打开')
             return
           }
           serveMounted(staticDir, req, res)
@@ -1398,14 +1404,10 @@ export class AdgGateway extends Service {
       }), 'adg-gateway mount')
       scoped.effect(() => web.registerUpgrade({
         path: `${MOUNT}/rpc`,
-        handler: (req, socket, head) => {
-          const rejection = denied(req.headers)
-          if (rejection !== undefined) {
-            socket.end(`HTTP/1.1 ${rejection} ${rejection === 401 ? 'Unauthorized' : 'Forbidden'}
-Connection: close
-Content-Length: 0
-
-`)
+        auth: 'required',
+        handler: (req, socket, head, peer) => {
+          if (peer === undefined) {
+            socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
             return
           }
           this.sockets.upgrade(req, socket, head)
@@ -1505,11 +1507,22 @@ Content-Length: 0
     }
   }
 
+  /** Every model that can be used now, by service: dsh's `modelController`, looked up when asked (it mounts with dsh's settings pages). */
+  private modelCatalog(): ReturnType<ModelController['catalog']> {
+    const models = this.ctx.get('modelController')
+    return models === undefined ? Promise.reject(new Error('dsh 的模型目录还没有加载好，稍后再试')) : models.catalog()
+  }
+
+  /** Is this tool kept from an agent (its role, 设置 → 权限)? The app's root tool registries ask (tool-registry.ts). */
+  hidesTool(agent: unknown, tool: string): boolean {
+    return this.narrowed.get(agent as LiveAgent)?.hides(tool) === true
+  }
+
   /**
    * Narrow a role session's agent to its role: hide the app's tools the role
-   * does not keep, and add its duty to its system prompt. Both are registered
-   * on the agent's own scope, so other agents are untouched and they go with
-   * the agent. A session of the app's not (yet) tagged is the main agent's
+   * does not keep (tool-registry.ts leaves them out), and add its duty to its
+   * system prompt. The duty is registered on the agent's own scope, so other
+   * agents are untouched and it goes with the agent. A session of the app's not (yet) tagged is the main agent's
    * (MAIN_AGENT); a shared dsh's other chats are left as they are.
    */
   private narrow(agent: LiveAgent): void {
@@ -1525,19 +1538,15 @@ Content-Length: 0
     this.narrowed.delete(agent)
     if (spec === undefined) return
     const disposers: (() => void)[] = []
+    // Asked at every step, so a tool registered later is judged too.
+    const hides = (tool: string) => deniedTools.includes(tool) || hiddenTools(spec, this.parts.tools, [tool], home).length > 0
     try {
       const tools = agent.ctx.tools
-      // dsh refuses a mask naming a tool registered on the agent's own scope (`subagent` is): those are refused when called.
-      const refused = new Set<string>()
-      const visible = tools.schemas(agent).map(schema => schema.name)
-      const hidden = new Set([...hiddenTools(spec, this.parts.tools, visible, home), ...visible.filter(name => deniedTools.includes(name))])
-      for (const name of hidden) {
-        try { disposers.push(tools.restrict({ deny: [name] })) } catch { refused.add(name) }
-      }
+      // Its registry already leaves these out; this says why, should a call to one still come through.
       disposers.push(tools.guard(exec => {
         if (exec.name === 'wait_agent') return '子任务的终态会自动送达。已收到交付通知就直接处理结果；只剩未交付的任务时结束本轮。'
-        if (refused.has(exec.name) && deniedTools.includes(exec.name)) return `用户在「设置 → 权限」里把「${areaOf(exec.name)?.title ?? exec.name}」设成了不允许。${REFUSAL_RULE}`
-        if (refused.has(exec.name)) return home && handsOn(exec.name) ? HANDS_ON_REFUSAL(exec.name) : `${spec.name}不能用 ${exec.name}`
+        if (deniedTools.includes(exec.name)) return `用户在「设置 → 权限」里把「${areaOf(exec.name)?.title ?? exec.name}」设成了不允许。${REFUSAL_RULE}`
+        if (hides(exec.name)) return home && handsOn(exec.name) ? HANDS_ON_REFUSAL(exec.name) : `${spec.name}不能用 ${exec.name}`
         return undefined
       }))
       // Handed work by another agent, it asks that agent: a question put to the person from here is one 助手 never hears of.
@@ -1570,7 +1579,7 @@ Content-Length: 0
     } catch (error) {
       this.log.warn(`duty of the ${spec.name} agent (${agent.session.id}): ${error instanceof Error ? error.message : String(error)}`)
     }
-    this.narrowed.set(agent, { spec, home, denied, dispose: () => { for (const dispose of disposers) dispose() } })
+    this.narrowed.set(agent, { spec, home, denied, hides, dispose: () => { for (const dispose of disposers) dispose() } })
   }
 
   /**
@@ -1920,7 +1929,7 @@ Content-Length: 0
     if (this.catalogReading || (!force && Date.now() - this.catalogReadAt < 60_000)) return
     this.catalogReading = true
     this.catalogReadAt = Date.now()
-    void this.ctx.sessionController.modelCatalog()
+    void this.modelCatalog()
       .then(catalog => {
         this.catalogNames = new Map(catalog.groups.map(g => [g.id, { name: g.name, models: new Map(g.models.map(m => [m.id, m.name])) }]))
       })
@@ -2243,9 +2252,10 @@ Content-Length: 0
    * approval on their own): under 标准 an area set to 不允许 refuses, one set
    * to 先问我 asks the user through dsh's approval service. Full access lets
    * everything through.
+   * @param what - what the call does, for the user asked about it.
    * @throws Error the agent reads, saying what the user set.
    */
-  async guardTool(exec: { readonly name: string; readonly callId?: string; readonly agent?: unknown; readonly signal?: AbortSignal }): Promise<void> {
+  async guardTool(exec: { readonly name: string; readonly callId?: string; readonly agent?: unknown; readonly signal?: AbortSignal }, what?: string): Promise<void> {
     await this.permissionsReady
     const policy = this.permissions.policyFor(exec.name)
     const area = areaOf(exec.name)
@@ -2263,7 +2273,7 @@ Content-Length: 0
     const approval = this.ctx.get('approval')
     if (approval === undefined || exec.agent === undefined) throw new Error(`「${area?.title ?? exec.name}」设成了先问用户，但现在没有可用的审批渠道`)
     // exec is the tool's run context (ToolRunContext): its agent and call id are what dsh's request takes.
-    const request = { agent: exec.agent, toolName: exec.name, ...(exec.callId === undefined ? {} : { callId: exec.callId }), reason: `「${area?.title ?? exec.name}」设成了每次先问你`, ...(exec.signal === undefined ? {} : { signal: exec.signal }) }
+    const request = { agent: exec.agent, toolName: exec.name, ...(exec.callId === undefined ? {} : { callId: exec.callId }), reason: `${what === undefined ? '' : `${what}。`}「${area?.title ?? exec.name}」设成了每次先问你`, ...(exec.signal === undefined ? {} : { signal: exec.signal }) }
     const outcome = await approval.request(request as Parameters<typeof approval.request>[0])
     // A rejection was noted where approvals are answered (approval/request): only the advice is added here.
     if (outcome !== 'allowed-once') throw new Error(outcome === 'rejected' ? `用户拒绝了这个操作。${sessionId === undefined ? '' : this.refusals.advice(sessionId)}` : `没有得到用户批准（${outcome}）`)

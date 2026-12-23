@@ -11,11 +11,11 @@
     "dev": "pnpm --filter @adg/web run build && electron ."
   },
   "devDependencies": {
-    "electron": "44.7.0",
+    "electron": "44.11.5",
     "electron-builder": "26.17.0"
   },
   "dependencies": {
     "@adg/bundle": "workspace:*",
-    "@deepseek-ai/dsh": "0.2.2-rc.3"
+    "@deepseek-ai/dsh": "0.3.0-rc.5"
   }
 }

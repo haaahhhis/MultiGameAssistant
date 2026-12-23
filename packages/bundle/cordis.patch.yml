@@ -230,6 +230,9 @@
     id: standard
     order: 1
     plugins:
+      # The tools of an agent, without those its role or 设置 → 权限 keeps from it.
+      - id: adg-tool-registry
+        name: '@adg/gateway/tool-registry'
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
@@ -248,9 +251,6 @@
         disabled: !!js process.platform !== 'win32'
       - id: tool-fs
         name: '@deepseek-ai/dsh-tool-fs'
-        config:
-          # Set false to drop the apply_patch tool beside edit.
-          applyPatch: false
       - id: tool-fs-search
         name: '@deepseek-ai/dsh-tool-fs-search'
         config:
@@ -362,10 +362,12 @@
         config:
           fetch: true
           searchTimeoutMs: 60000
+      - id: tool-cordis
+        name: '@deepseek-ai/dsh-tool-cordis'
       - id: present
         name: '@deepseek-ai/dsh-tool-present'
-      - id: tool-office
-        name: '@deepseek-ai/dsh-tool-office'
+      - id: tool-document
+        name: '@deepseek-ai/dsh-tool-document'
       - id: tool-plugin-manager
         name: '@deepseek-ai/dsh-plugin-manager/tools'
         disabled: !!js "!ctx.get('profileContext')"
@@ -381,7 +383,7 @@
   name: '@deepseek-ai/dsh-agent-preset'
   config:
     id: ptc
-    order: 2
+    order: 3
     plugins:
       - id: persona
         name: '@deepseek-ai/dsh-persona'
@@ -401,9 +403,6 @@
         disabled: !!js process.platform !== 'win32'
       - id: tool-fs
         name: '@deepseek-ai/dsh-tool-fs'
-        config:
-          # Set true to add the apply_patch tool beside edit.
-          applyPatch: false
       - id: tool-fs-search
         name: '@deepseek-ai/dsh-tool-fs-search'
         config:
@@ -515,15 +514,16 @@
         config:
           fetch: true
           searchTimeoutMs: 60000
-      - id: tool-executor-ptc
-        name: '@deepseek-ai/dsh-tool-executor-ptc'
+      - id: tool-registry-ptc
+        # dsh's run_code, whose programs have no tool the agent's role or 设置 → 权限 keeps from it.
+        name: '@adg/gateway/tool-registry-ptc'
       - id: present
         name: '@deepseek-ai/dsh-tool-present'
-      - id: tool-office
-        name: '@deepseek-ai/dsh-tool-office'
+      - id: tool-document
+        name: '@deepseek-ai/dsh-tool-document'
       - id: tool-plugin-manager
         name: '@deepseek-ai/dsh-plugin-manager/tools'
-        disabled: true
+        disabled: !!js "!ctx.get('profileContext')"
       - id: tool-plugin-market
         name: '@deepseek-ai/dsh-plugin-market/tools'
         disabled: true

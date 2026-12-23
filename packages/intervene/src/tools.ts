@@ -68,6 +68,25 @@ const TARGET: JsonSchemaNode = {
 }
 const Target = z.enum(['emulator', 'desktop', 'monitor', 'window', 'background', 'background_window'])
 
+/**
+ * Whether a session may act on a screen now, the person's leave aside.
+ * @returns true when its intervention holds that screen already, so there is no lock to take.
+ * @throws Error for the agent: it only diagnoses, or something else is using the screen.
+ */
+export function mayAct(deps: Pick<ScreenToolDeps, 'interventions' | 'locks'>, sessionId: string, frame: Pick<Frame, 'label' | 'lockKey'>): boolean {
+  const active = deps.interventions.forSession(sessionId)
+  if (active?.mode === 'diagnose') throw new Error('这次只做诊断，不能点击或输入；把建议写进 intervention_done 的 summary')
+  if (active !== undefined && active.allowedKeys.has(frame.lockKey)) return true
+  const holder = deps.locks.held().get(frame.lockKey)
+  if (holder !== undefined) throw new Error(`${frame.label}正被「${holder.label}」使用，现在不能操作；等它结束，或先用 script_stop 停止它`)
+  return false
+}
+
+/** Take a screen for one action. @returns its release. */
+export function hold(deps: Pick<ScreenToolDeps, 'locks'>, sessionId: string, key: string): () => void {
+  return deps.locks.acquire([key], { runId: `agent:${sessionId}`, label: 'agent 正在操作' })
+}
+
 export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
   /** session → target → the latest screenshot's frame. */
   const frames = new Map<string, Map<TargetKind, Frame>>()
@@ -83,17 +102,13 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
   /** May this session act on the frame's screen now? @returns the release of the short lock taken for the action. */
   const permit = async (exec: ToolRunContext, frame: Frame): Promise<() => void> => {
     const sessionId = sessionOf(exec) ?? ''
-    const active = deps.interventions.forSession(sessionId)
-    if (active?.mode === 'diagnose') throw new Error('这次只做诊断，不能点击或输入；把建议写进 intervention_done 的 summary')
-    if (active !== undefined && active.allowedKeys.has(frame.lockKey)) return () => {}
-    const holder = deps.locks.held().get(frame.lockKey)
-    if (holder !== undefined) throw new Error(`${frame.label}正被「${holder.label}」使用，现在不能操作；等它结束，或先用 script_stop 停止它`)
-    if (active === undefined && !approved.has(sessionId)) {
+    if (mayAct(deps, sessionId, frame)) return () => {}
+    if (deps.interventions.forSession(sessionId) === undefined && !approved.has(sessionId)) {
       const ok = await deps.approve(exec, `agent 想要操作${frame.label}（点击、按键、输入），这一次对话里只问一次`)
       if (!ok) throw new Error('用户没有同意操作屏幕：这一轮不要再点击、输入或换别的办法操作屏幕，告诉用户想做什么、需要他做什么')
       approved.add(sessionId)
     }
-    return deps.locks.acquire([frame.lockKey], { runId: `agent:${sessionId}`, label: 'agent 正在操作' })
+    return hold(deps, sessionId, frame.lockKey)
   }
 
   /** session → when it last acted on the person's own desktop. */

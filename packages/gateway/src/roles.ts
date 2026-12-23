@@ -55,11 +55,32 @@ function matches(patterns: readonly string[], name: string): boolean {
 
 /**
  * dsh's tools no agent of the app has. MGA uses fresh child context and native settlement delivery
- * for every role. The plugin manager changes the dsh plugins the app runs on (its settings, which
- * the guard keeps too); `present` and goals have no place in the app's UI; a sub-agent's model is
+ * for every role. The plugin manager and market change the dsh plugins the app runs on (its settings, which
+ * the guard keeps too), `cordis_inspect` is for writing such plugins; `present` and goals have no place in the app's UI; a sub-agent's model is
  * the user's choice in 设置 (agent-models.ts). Each would cost every request its schema.
  */
-const NOBODY = ['subagent_fork', 'wait_agent', 'plugin_manager', 'present', 'create_goal', 'update_goal', 'get_goal', 'list_subagent_models']
+const NOBODY = ['subagent_fork', 'wait_agent', 'plugin_manager', 'plugin_market', 'cordis_inspect', 'present', 'create_goal', 'update_goal', 'get_goal', 'list_subagent_models']
+
+/**
+ * dsh's computer use (dsh-cua), which it gives every agent: `cua`, and the program tool that calls it. It
+ * operates programs by their controls, so an agent has it where it has the app's own `screen_tap`.
+ */
+export const CUA_TOOLS: readonly string[] = ['cua', 'cua_run_code']
+/** Its section of the system prompt. */
+const CUA_SECTION = 'computer-use:dsh-cua'
+
+/**
+ * The sections of the system prompt an agent reads. dsh writes how to use a tool (`tool:<name>`, and
+ * some 15 KB on computer use) for every agent of the preset: without the ones on tools this agent does not have.
+ */
+export function shownSections<S extends { readonly name: string; readonly text: string }>(sections: readonly S[], hides: (tool: string) => boolean): S[] {
+  return sections.flatMap(section => {
+    const about = section.name === CUA_SECTION ? CUA_TOOLS : section.name.startsWith('tool:') ? [section.name.slice('tool:'.length)] : []
+    if (about.some(hides)) return []
+    // One section for both ways to open a sub-agent, naming those there are.
+    return section.name === 'tool:subagent' && hides('subagent_fork') ? [{ ...section, text: section.text.replaceAll('`subagent` or `subagent_fork`', '`subagent`') }] : [section]
+  })
+}
 
 /** What agents work together with: every lead has it, so a role need not name it. */
 const TOGETHER: readonly string[] = ['agent_delegate', 'agent_message', 'agent_threads']
@@ -121,7 +142,9 @@ export function handsOn(tool: string): boolean {
  */
 export function hiddenTools(spec: Pick<RoleSpec, 'tools' | 'hide'>, appTools: ReadonlySet<string>, visible: Iterable<string>, home = false): string[] {
   const hide = [...NOBODY, ...(spec.hide ?? []), ...(home ? [...HANDS_ON, ...AT_HOME] : [])]
-  return [...visible].filter(name => matches(hide, name) || (appTools.has(name) && !keeps(spec.tools, name) && !ALWAYS.includes(name)))
+  return [...visible].filter(name => matches(hide, name)
+    || (appTools.has(name) && !keeps(spec.tools, name) && !ALWAYS.includes(name))
+    || (CUA_TOOLS.includes(name) && !keeps(spec.tools, 'screen_tap')))
 }
 
 /**

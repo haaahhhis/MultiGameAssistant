@@ -113,44 +113,39 @@ export class AgentParts {
 
   #apply(scope: Context, held: Map<number, () => void>, id: number, label: string, part: AgentPart): void {
     try {
-      const before = toolNames(scope)
-      held.set(id, part(scope))
-      for (const name of toolNames(scope)) if (!before.has(name)) this.tools.add(name)
-      for (const definition of toolDefinitions(scope)) if (!before.has(definition.name)) this.#definitions.set(definition.name, definition)
+      held.set(id, part(this.#recording(scope)))
     } catch (error) {
       this.#log.warn(`${label} not registered for the app's agents: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+
+  /** `scope` for a part to register on, its tools noted as the app's own as they come. Everything else is the scope's. */
+  #recording(scope: Context): Context {
+    const register = (tools: Context['tools']) => (definition: Parameters<Context['tools']['register']>[0]) => {
+      const dispose = tools.register(definition)
+      this.tools.add(definition.name)
+      this.#definitions.set(definition.name, definition as unknown as ToolDefinitionLike)
+      return dispose
+    }
+    return new Proxy(scope, {
+      get: (target, key) => {
+        const value = memberOf(target, key)
+        return key === 'tools' && typeof value === 'object' && value !== null
+          ? new Proxy(value as Context['tools'], { get: (tools, name) => (name === 'register' ? register(tools) : memberOf(tools, name)) })
+          : value
+      },
+    })
+  }
+}
+
+/** A member as its owner has it: a method runs on the owner, not on the proxy it was read through. */
+function memberOf(owner: object, key: string | symbol): unknown {
+  const value: unknown = Reflect.get(owner, key, owner)
+  return typeof value === 'function' ? new Proxy(value, { apply: (method, _self, args) => Reflect.apply(method, owner, args) as unknown }) : value
 }
 
 /** The slice of a dsh tool definition a held call is run with. */
 export interface ToolDefinitionLike {
   readonly name: string
   execute(args: unknown, exec: never): Promise<unknown>
-}
-
-/** The tool definitions a scope sees, the same views as toolNames. */
-function toolDefinitions(scope: Context): ToolDefinitionLike[] {
-  const found: ToolDefinitionLike[] = []
-  for (const key of [undefined, scope]) {
-    try {
-      found.push(...(scope.tools.definitions(key) as unknown as ToolDefinitionLike[]))
-    } catch {
-      // as toolNames
-    }
-  }
-  return found
-}
-
-/** The tools a scope sees: the global view and, where the registry knows the scope, its own. */
-function toolNames(scope: Context): Set<string> {
-  const names = new Set<string>()
-  for (const key of [undefined, scope]) {
-    try {
-      for (const schema of scope.tools.schemas(key)) names.add(schema.name)
-    } catch {
-      // no tools service here, or a scope the registry does not key
-    }
-  }
-  return names
 }

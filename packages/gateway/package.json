@@ -20,6 +20,14 @@
       "types": "./lib/low-context.d.ts",
       "default": "./lib/low-context.js"
     },
+    "./tool-registry": {
+      "types": "./lib/tool-registry.d.ts",
+      "default": "./lib/tool-registry.js"
+    },
+    "./tool-registry-ptc": {
+      "types": "./lib/tool-registry-ptc.d.ts",
+      "default": "./lib/tool-registry-ptc.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -32,26 +40,29 @@
   "dependencies": {
     "@adg/protocol": "workspace:*",
     "ws": "8.21.3",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "*"
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-tool-registry-ptc": "*",
+    "@deepseek-ai/dsh-tools": "*"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-agent-default-model": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-api-settings-controller": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-api-workspace-controller": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-attachment": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-user-approval": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-user-questions": "0.2.2-rc.3",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-agent-default-model": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-api-settings-controller": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-user-approval": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-user-questions": "0.3.0-rc.5",
     "@types/node": "^24.13.3",
     "@types/ws": "^8.18.1"
   }

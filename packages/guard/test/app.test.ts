@@ -24,6 +24,7 @@ test('what 助手\'s sub-agent did at 15:46 is refused, under full access too', 
   assert.equal(judge('edit', { file_path: join(REPO, page), old_string: 'a', new_string: 'b' }), APP_FILES)
   assert.equal(judge('write', { file_path: 'apps/web/src/plugins/games/RoutinesSummary.tsx', content: '' }, REPO), APP_FILES, 'relative to the session\'s directory')
   assert.equal(judge('run_code', { code: "await fs.promises.writeFile('apps/web/dist/index.html', html)" }, REPO), APP_FILES, 'a program run in the checkout')
+  assert.equal(judge('cua_run_code', { code: "await fs.promises.writeFile('apps/web/dist/index.html', html)" }, REPO), APP_FILES, "dsh's computer use programs have Node too")
   assert.equal(judge('run_code', { code: `require('fs').writeFileSync(${JSON.stringify(join(REPO, page))}, text)` }, WORKSPACE), APP_FILES, 'a program naming the checkout')
   assert.equal(judge('pwsh', { command: 'pnpm --filter @adg/web build' }, REPO), APP_FILES, 'a build writes dist')
   assert.equal(judge('apply_patch', { input: `*** Begin Patch\n*** Update File: ${page}\n@@\n-a\n+b\n*** End Patch` }, REPO), APP_FILES)

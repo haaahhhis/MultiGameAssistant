@@ -11,7 +11,7 @@ export const NAME = 'dsh-multigameassistant'
 /** The app's agent preset in a shared dsh (packages/gateway/src/shared.ts AGENT_PRESET). */
 export const AGENT_PRESET = 'mga'
 /** The dsh this was built and tested against, up to the next minor (dsh changes its plugin APIs between minors). */
-export const DSH_RANGE = '>=0.2.2-rc.3 <0.3.0-0'
+export const DSH_RANGE = '>=0.3.0-rc.5 <0.4.0-0'
 /** Where the manifest and patch are kept in the repository. */
 export const PLUGIN_DIR = 'packages/dsh-plugin'
 
@@ -38,7 +38,7 @@ export function pluginPatch(bundlePatch) {
   }
   const gatewayEntry = "      name: '@adg/gateway'\n      config:\n"
   const presetHead = '    id: standard\n    order: 1\n'
-  const ptcHead = '    id: ptc\n    order: 2\n'
+  const ptcHead = '    id: ptc\n    order: 3\n'
   // Standard's sub-agents start under ptc; the app's start under its own copy of it, which has the app's tools.
   const childPreset = ": 'ptc'\"\n"
   const rows = cut('\n- insert:\n', '\n# M4 of the plan')
@@ -105,11 +105,13 @@ export function pluginManifest({ version, plugins, peers }) {
       ...Object.fromEntries(plugins.map(name => [`./${name}`, `./lib/${name}.js`])),
       './agent': './lib/agent.js',
       './low-context': './lib/low-context.js',
+      './tool-registry': './lib/tool-registry.js',
+      './tool-registry-ptc': './lib/tool-registry-ptc.js',
       './client': './lib/client.js',
       './package.json': './package.json',
     },
     files: ['lib', 'skills', 'web', 'cordis.patch.yml', 'README.md', 'LICENSE'],
-    engines: { dsh: DSH_RANGE, node: '>=24.9' },
+    engines: { dsh: DSH_RANGE, node: '^24.22.3 || >=26.13.1' },
     os: ['win32'],
     peerDependencies: Object.fromEntries([...peers].sort().map(name => [name, peerRange(name)])),
     dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },

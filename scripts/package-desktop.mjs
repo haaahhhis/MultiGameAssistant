@@ -112,6 +112,12 @@ if (arch === process.arch) {
   run(process.execPath, [join(root, 'scripts', 'fetch-electron.mjs'), '--arch', arch, '--to', electronDist])
 }
 if (machineOf(join(electronDist, 'electron.exe')) !== arch) throw new Error(`${join(electronDist, 'electron.exe')} is not a ${arch} build`)
+// dsh starts only on the Electron versions its native loader hook knows (scripts/check-dsh.mjs): better no
+// installer than one whose app never opens. Another architecture's Electron cannot run here; its version is the same.
+if (arch === process.arch) {
+  const hook = "require('node-addon-require-builtin').requireBuiltin('internal/modules/esm/loader')"
+  execFileSync(join(electronDist, 'electron.exe'), ['-e', hook], { cwd: staging, stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+}
 const files = await build({
   projectDir: staging,
   targets: Platform.WINDOWS.createTarget(flag('--dir') ? 'dir' : 'nsis', Arch[arch]),

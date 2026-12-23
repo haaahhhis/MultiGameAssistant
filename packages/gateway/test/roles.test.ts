@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { MAIN_AGENT } from '../src/index.ts'
-import { hiddenTools, keeps, LIGHT, REPORT_SHAPE, SessionRoles, subAgentSpec, teamPrompt } from '../src/roles.ts'
+import { hiddenTools, keeps, LIGHT, REPORT_SHAPE, SessionRoles, shownSections, subAgentSpec, teamPrompt } from '../src/roles.ts'
 
 const INTERVENE = { id: 'intervene', name: '干预', description: '脚本出错、卡住时处理', order: 10, titles: ['干预'] }
 const GAMES = { id: 'games', name: '游戏', description: '读游戏活动和资讯', order: 20, titles: ['游戏信息', '日报'] }
@@ -33,6 +33,29 @@ test("助手's sub-agents can look at the screen and the background desktop, not
   const home = hiddenTools(MAIN_AGENT, app, [...app], true)
   assert.ok(home.includes('screen_capture'), 'a sub-agent takes the screenshot')
   assert.ok(!home.includes('background_desktop_status'), 'looking up the state stays')
+})
+
+test("dsh's computer use goes where screen_tap goes: sub-agents of the agents that operate the screen", () => {
+  const cua = ['cua', 'cua_run_code']
+  const app = new Set(['screen_tap'])
+  const scripts = { id: 'scripts', name: '脚本', description: '', order: 30, tools: ['script_*', 'screen_*'] }
+  assert.deepEqual(hiddenTools(subAgentSpec(scripts), app, cua), [])
+  assert.deepEqual(hiddenTools(scripts, app, cua, true), cua, 'not in its own conversation')
+  assert.deepEqual(hiddenTools(subAgentSpec(MAIN_AGENT), app, cua), cua, '助手 only looks')
+  assert.deepEqual(hiddenTools(subAgentSpec({ ...scripts, tools: ['script_*'] }), app, cua), cua)
+})
+
+test('an agent reads how to use the tools it has, not the others', () => {
+  const both = 'Start with `subagent` or `subagent_fork` together'
+  const sections = [
+    { name: 'persona', text: 'p' }, { name: 'tool:write', text: 'w' }, { name: 'tool:read', text: 'r' },
+    { name: 'tool:subagent', text: both }, { name: 'computer-use:dsh-cua', text: 'c' },
+  ]
+  const home = shownSections(sections, tool => ['write', 'subagent_fork', 'cua', 'cua_run_code'].includes(tool))
+  assert.deepEqual(home.map(s => s.name), ['persona', 'tool:read', 'tool:subagent'])
+  assert.equal(home.at(-1)?.text, 'Start with `subagent` together')
+  assert.deepEqual(shownSections(sections, tool => tool === 'subagent').map(s => s.name), ['persona', 'tool:write', 'tool:read', 'computer-use:dsh-cua'])
+  assert.deepEqual(shownSections(sections, () => false), sections)
 })
 
 test("the concrete work is not in an agent's one conversation; its sub-agents have it", () => {
