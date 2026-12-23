@@ -6,14 +6,18 @@
  * looks then; what it writes is run, and it is asked again with what came of
  * it, until it asks for nothing more.
  *
+ * Only for a model that takes both the recording and a video itself, which is
+ * tried out each time before it begins (`open`).
+ *
  * Slower than a model on an open connection by the time of a request, and it
  * has no voice: it writes what it says. It writes down what it heard, too,
  * and that is what the next requests tell it, not the recordings.
  */
 import { LineSplitter, parseLine } from './lines.ts'
 import { ACT, LEAVE, linesPrompt } from './mode-prompt.ts'
-import { type ChatModel, LiveModelRefused, type LookKind, notUnderstood } from './model.ts'
+import { type ChatModel, LiveModelRefused, type Look, notUnderstood } from './model.ts'
 import type { SpeechChange } from './speech.ts'
+import { testLabels } from './check.ts'
 import type { VoiceCall, VoiceEvents, VoiceLink } from './voice.ts'
 
 const RATE = 16_000
@@ -25,7 +29,18 @@ const MAX_TALK = 40
 const MAX_SOUND_MS = 60_000
 const RETRY_MS = [800, 2500]
 
+/** Numbers in the clip it is tried out with, a second each. */
+const SHOWN = 4
+
+/** The numbers of the check with this number: a fake model, which cannot see, works them out from the question. */
+export function senseLabels(check: number): string[] {
+  let seed = check
+  return testLabels(() => { seed = (seed * 48_271) % 2_147_483_647; return seed / 2_147_483_647 }).slice(0, SHOWN)
+}
+
 export interface ChatVoiceOptions {
+  /** A clip that shows these words one after another, a second each. */
+  readonly sample: (words: readonly string[]) => Promise<Look>
   /** No answer for this long: asked again. @default 30000 */
   readonly answerMs?: number
   readonly retryMs?: readonly number[]
@@ -35,6 +50,7 @@ export class ChatVoice implements VoiceLink {
   readonly speaks = false
   private readonly model: ChatModel
   private readonly events: VoiceEvents
+  private readonly sample: ChatVoiceOptions['sample']
   private readonly answerMs: number
   private readonly retryMs: readonly number[]
   private readonly before: Buffer[] = []
@@ -45,28 +61,43 @@ export class ChatVoice implements VoiceLink {
   private asking: AbortController | undefined
   private waiting: string | undefined
   private calls = 0
-  private takes: LookKind
   /** From the picture to its answer, seconds. */
   private delay = 4
   private over = false
 
-  constructor(model: ChatModel, events: VoiceEvents, options: ChatVoiceOptions = {}) {
+  constructor(model: ChatModel, events: VoiceEvents, options: ChatVoiceOptions) {
     this.model = model
     this.events = events
+    this.sample = options.sample
     this.answerMs = options.answerMs ?? 30_000
     this.retryMs = options.retryMs ?? RETRY_MS
-    this.takes = model.takes
   }
 
-  /** Whether it hears at all: many relays take a recording and leave it out without a word. */
+  /** Whether it hears and sees at all: many relays take a recording or a video and leave it out, or pass on one frame, without a word. */
   async open(): Promise<void> {
+    const check = 1000 + Math.floor(Math.random() * 9000)
+    const labels = senseLabels(check)
+    const look = await this.sample(labels)
     let answer = ''
+    const { name } = this.model
     const tokens = await this.model.ask({
-      system: 'You check whether a recording arrives.', text: 'How many beeps are in the recording? Answer with the number only. If there is no recording, or you cannot hear it, answer: none',
-      sound: wav([beeps(3)]), signal: AbortSignal.timeout(this.answerMs), onText: text => { answer += text },
-    }).catch(error => { throw timedOut(error) ? new Error(`模型 ${this.model.name} ${this.answerMs / 1000} 秒没有回应`) : error })
+      system: 'You check whether a recording and a video arrive.',
+      text: `Check ${check}. First line: how many beeps are in the recording, the number only; none if there is no recording or you cannot hear it. Second line: every second of the video shows another two-digit number; write down all of them in order, separated by spaces; none if there is no video or you cannot see it.`,
+      look, takes: 'video', sound: wav([beeps(3)]), signal: AbortSignal.timeout(this.answerMs), onText: text => { answer += text },
+    }).catch(error => {
+      if (timedOut(error)) throw new Error(`模型 ${name} ${this.answerMs / 1000} 秒没有回应`)
+      if (notUnderstood(error)) throw new LiveModelRefused(`${(error as Error).message}。实时模式要用自己就能听声音、看视频的模型：它可能不支持，或中转服务不收声音或视频`)
+      throw error
+    })
     this.events.tokens(tokens)
-    if (!/[1-9]/.test(answer)) throw new LiveModelRefused(`模型 ${this.model.name} 听不到声音：它自己不支持，或中转服务没有把声音传给它`)
+    const numbers: readonly string[] = answer.match(/\d+/g) ?? []
+    // The numbers in the video have two digits, the beeps one.
+    const hears = numbers.some(n => /^[1-9]$/.test(n))
+    // One missed is a misread digit. The last is in the picture beside the video too: that one alone is no video seen.
+    const sees = labels.filter(label => numbers.includes(label)).length >= SHOWN - 1
+    if (hears && sees) return
+    const missing = hears ? '看不到视频' : sees ? '听不到声音' : '听不到声音，也看不到视频'
+    throw new LiveModelRefused(`模型 ${name} ${missing}：它自己不支持，或中转服务没有传给它。实时模式要用自己就能听声音、看视频的模型`)
   }
 
   audio(pcm: string, change: SpeechChange): void {
@@ -122,7 +153,7 @@ export class ChatVoice implements VoiceLink {
     const current = (): boolean => !this.over && !mine.signal.aborted
     for (let tries = 0; ;) {
       const at = performance.now()
-      const look = await this.events.look(this.takes)
+      const look = await this.events.look('video')
       if (look === undefined || !current()) return
       const sound = this.sound
       const commands: string[] = []
@@ -157,7 +188,7 @@ export class ChatVoice implements VoiceLink {
       const lines = new LineSplitter()
       try {
         const tokens = await this.model.ask({
-          system: linesPrompt(this.delay), text: this.text(sound.length > 0), look, takes: this.takes, ...(sound.length === 0 ? {} : { sound: wav(sound) }),
+          system: linesPrompt(this.delay), text: this.text(sound.length > 0), look, takes: 'video', ...(sound.length === 0 ? {} : { sound: wav(sound) }),
           signal: AbortSignal.any([mine.signal, AbortSignal.timeout(this.answerMs)]), onText: text => lines.push(text).forEach(line),
         })
         lines.end().forEach(line)
@@ -165,8 +196,6 @@ export class ChatVoice implements VoiceLink {
         if (!current()) return
       } catch (error) {
         if (!current()) return
-        // Some take pictures and sound but no video.
-        if (this.takes !== 'newest' && notUnderstood(error)) { this.takes = 'newest'; continue }
         if (error instanceof LiveModelRefused) { this.over = true; this.events.ended(error); return }
         // What it has said and heard already is not to come twice.
         const wait = said || commands.length > 0 ? undefined : this.retryMs[tries++]

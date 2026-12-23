@@ -252,6 +252,8 @@ export interface FakeChatVoiceOptions {
   readonly respond: (turn: FakeTurn) => FakeTurnAnswer & { readonly reply?: FakeReply }
   /** It leaves recordings out, as some relays do. */
   readonly deaf?: boolean
+  /** The numbers in the clip it is tried out with, by the number of that check (@adg/live's `senseLabels`): it has no eyes. Absent: it leaves videos out. */
+  readonly sees?: (check: number) => readonly string[]
 }
 export interface FakeChatVoice {
   readonly baseURL: string
@@ -282,10 +284,12 @@ export async function startFakeChatVoice(options: FakeChatVoiceOptions & { reado
       if (wav !== undefined && (sound.format !== 'wav' || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.readUInt32LE(40) !== wav.length - 44 || !loud(wav.subarray(44)))) problems.push('a recording that is no WAV file with sound')
       const text = String(parts.find(part => part['type'] === 'text')?.['text'] ?? '')
       const picture = parts.filter(part => part['type'] === 'image_url').at(-1)?.['image_url'].url
-      if (picture === undefined) {
-        if (wav === undefined) problems.push('neither a picture nor a recording')
-        return { text: options.deaf === true ? 'none' : '3' }
+      const check = /^Check (\d+)\./.exec(text)?.[1]
+      if (check !== undefined) {
+        if (wav === undefined || !parts.some(part => part['type'] === 'video_url')) problems.push('tried out without a recording or without a video')
+        return { text: `${options.deaf === true ? 'none' : '3'}\n${options.sees?.(Number(check)).join(' ') ?? 'none'}` }
       }
+      if (picture === undefined) { problems.push('no picture'); return { text: '' } }
       const answer = options.respond({ by: wav === undefined ? 'result' : 'speech', n: requests.length, connection: 0, picture: data(picture), text })
       requests.push(body)
       recordings.push(wav)

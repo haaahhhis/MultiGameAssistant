@@ -1,20 +1,16 @@
-import { useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
 import { useSettingsPages } from '../hooks.ts'
 import { setTheme, useTheme, type ThemePreference } from '../theme.ts'
 import { Icon, type IconName } from './Icons.tsx'
 
-const PAGE_ICONS: Record<string, IconName> = { 'api-keys': 'key', permissions: 'shield', plugins: 'plug', 'script-install': 'package', emulators: 'monitor', backdesk: 'layers', schedule: 'calendar', feishu: 'send', compaction: 'compress', memory: 'archive', about: 'info' }
+const PAGE_ICONS: Record<string, IconName> = { 'api-keys': 'key', permissions: 'shield', plugins: 'plug', 'script-install': 'package', emulators: 'monitor', backdesk: 'layers', schedule: 'calendar', feishu: 'send', compaction: 'compress', memory: 'archive', beta: 'sparkles', about: 'info' }
 const THEMES: readonly [ThemePreference, string][] = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']]
 
 /** Settings take over the sidebar: categories on the left, the page in the main panel. */
-export function SettingsView({ client, onClose, section, onSection }: { client: AdgClient; onClose: () => void; section?: string | undefined; onSection?: (id: string) => void }) {
+export function SettingsView({ client, onClose, section, onSection }: { client: AdgClient; onClose: () => void; section?: string | undefined; onSection: (id: string) => void }) {
   const pages = useSettingsPages(client)
   const theme = useTheme()
-  const [picked, setPicked] = useState<string | null>(null)
-  const selected = picked ?? section ?? null
-  const setSelected = (id: string) => { setPicked(id); onSection?.(id) }
-  const active = pages.find(p => p.id === selected) ?? pages[0]
+  const active = pages.find(p => p.id === section) ?? pages[0]
   return (
     <>
       <aside className="sidebar settings-sidebar">
@@ -23,7 +19,7 @@ export function SettingsView({ client, onClose, section, onSection }: { client: 
         <nav className="page-list" aria-label="设置分类">
           <div className="sidebar-label">偏好设置</div>
           {pages.map(page => (
-            <button key={page.id} data-tour={`settings-${page.id}`} className={`nav-item ${page.id === active?.id ? 'active' : ''}`} aria-current={page.id === active?.id ? 'page' : undefined} onClick={() => setSelected(page.id)}>
+            <button key={page.id} data-tour={`settings-${page.id}`} className={`nav-item ${page.id === active?.id ? 'active' : ''}`} aria-current={page.id === active?.id ? 'page' : undefined} onClick={() => onSection(page.id)}>
               <Icon name={PAGE_ICONS[page.id] ?? 'settings'} /><span className="nav-item-label">{page.title}</span>
             </button>
           ))}

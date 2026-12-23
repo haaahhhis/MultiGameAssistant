@@ -342,7 +342,7 @@ test('the chosen model is tried out: whether it can be reached, and what stands 
   const fine = await call<{ ok: boolean; text: string }>('liveMode/test', {}, mine.peer)
   assert.ok(fine.ok && /秒连上了/.test(fine.text) && model.box.closed)
   model.box.speaks = false
-  assert.match((await call<{ text: string }>('liveMode/test', {}, mine.peer)).text, /听到了声音/)
+  assert.match((await call<{ text: string }>('liveMode/test', {}, mine.peer)).text, /声音和视频它都收到了/)
   model.box.refuse = '余额不足'
   assert.deepEqual([await call('liveMode/test', {}, mine.peer), held], [{ ok: false, text: '不能用：余额不足' }, []])
   await done()

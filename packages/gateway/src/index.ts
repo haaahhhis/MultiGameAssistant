@@ -37,7 +37,7 @@ import { readImageFile } from './image-file.ts'
 import type {} from '@deepseek-ai/dsh-user-questions/types'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
-import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, UI_STATE_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, USAGE_CAPABILITY, timetableText, type AgentReminder, type AreaPolicy, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
+import { AGENTS_CAPABILITY, APP_FILES_RULE, areaOf, COMPACTION_CAPABILITY, UI_STATE_CAPABILITY, decisionOf, grantsIn, threadsBetween, ErrorCode, INSTANCES_CAPABILITY, MAIN_AGENT_NAME, MEMORY_CAPABILITY, PERMISSIONS_CAPABILITY, PERSONA_CAPABILITY, QUESTIONS_CAPABILITY, RpcError, SKILLS_CAPABILITY, USAGE_CAPABILITY, timetableText, type AgentReminder, type Capability, type AreaPolicy, type PipelineSchedule, type ModelSelection, type NotificationMethod, type NotificationParams, type QuestionAnswerItem, type RequestParams, type SessionEvent, type SkillInfo } from '@adg/protocol'
 import { ApprovalBroker, type ApprovalAnswerer } from './approvals.ts'
 import { importedSkills, importSkill, importUnchanged, removeSkill, saveSkill, skillSaveTool, userSkills, type ImportedSkill, type SkillImport, type SkillSaveDeps } from './skill-save.ts'
 import { invokedSkills, SkillScope, type ScopedSkillInput, type SkillOwner } from './skill-scope.ts'
@@ -499,7 +499,7 @@ export class AdgGateway extends Service {
       serverInfo: { name: 'adg-gateway', version: '0.1.0' },
       compact: (sessionId, signal) => compactSession(ctx, sessionId, signal),
       focus: (sessionId, focus) => this.skillScope.setFocus(sessionId, { scripts: focus.scripts ?? [], games: focus.games ?? [] }),
-      capabilities: () => this.registry.list().filter(c => !c.id.startsWith('$')),
+      capabilities: () => this.offered(),
       notify: (call, method, params) => call.peer.notify(method, params),
     })) {
       ctx.effect(() => this.registry.register(capability), `adg-gateway capability ${capability.id}`)
@@ -2163,9 +2163,15 @@ export class AdgGateway extends Service {
    * `systemPrompt` itself: called from another plugin, `this.ctx` is that
    * plugin's context, and an `inject` made on it cannot reach `tools`
    * (cordis: "cannot get property "tools" without inject").
+   * @returns a disposer that takes it from the agents early.
    */
-  agentPart(label: string, part: AgentPart): void {
-    this.ctx.effect(() => this.parts.add(label, part), label)
+  agentPart(label: string, part: AgentPart): () => void {
+    let dispose: () => void = () => {}
+    this.ctx.effect(() => {
+      dispose = this.parts.add(label, part)
+      return dispose
+    }, label)
+    return () => dispose()
   }
 
   /** Add what a part of the app holds for a stretch of time to history_export (the runner's run logs). @returns the disposer. */
@@ -2200,6 +2206,15 @@ export class AdgGateway extends Service {
       return dispose
     }, `adg-gateway capability ${registration.id}`)
     return () => dispose()
+  }
+
+  /** Tell every page what is offered now: for a plugin that added or removed a capability because the person asked for it. */
+  capabilitiesChanged(): void {
+    this.broadcast('capabilities/changed', { capabilities: this.offered() })
+  }
+
+  private offered(): Capability[] {
+    return this.registry.list().filter(c => !c.id.startsWith('$'))
   }
 
   /**

@@ -15,7 +15,7 @@ import { gamesPlugin } from './plugins/games/index.ts'
 import { liveModePlugin } from './plugins/live-mode/index.ts'
 import { skillsPlugin } from './plugins/skills/index.ts'
 import { backdeskPlugin, emulatorsPlugin, scriptsPlugin } from './plugins/scripts/index.ts'
-import { aboutPlugin, compactionPlugin, memoryPlugin, permissionsPlugin, personaPlugin, settingsPlugin, usagePlugin } from './plugins/settings/index.ts'
+import { aboutPlugin, betaPlugin, compactionPlugin, memoryPlugin, permissionsPlugin, personaPlugin, settingsPlugin, usagePlugin } from './plugins/settings/index.ts'
 import { statusPlugin } from './plugins/status/index.ts'
 import { trajectoryPlugin } from './plugins/trajectory/index.ts'
 import { watchPageErrors } from './error-log.ts'
@@ -44,6 +44,7 @@ registerPlugin(personaPlugin)
 registerPlugin(memoryPlugin)
 registerPlugin(usagePlugin)
 registerPlugin(compactionPlugin)
+registerPlugin(betaPlugin)
 registerPlugin(aboutPlugin)
 registerPlugin(statusPlugin)
 registerPlugin(scriptsPlugin)

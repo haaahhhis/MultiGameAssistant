@@ -88,6 +88,8 @@ function parsePrice(text: string): number | undefined | null {
 
 export function UsagePage({ client }: { client: AdgClient }) {
   const status = useStore(client.connection.status)
+  /** Off (设置 → 测试版功能), it is named only where there are records of it. */
+  const liveMode = useStore(client.capabilities).has('live-mode')
   const { catalog } = useModelCatalog(client)
   const [range, setRange] = useState<Range>('week')
   const [metric, setMetric] = useState<Metric>('tokens')
@@ -213,7 +215,7 @@ export function UsagePage({ client }: { client: AdgClient }) {
   return (
     <div className="settings-page usage-page">
       <h2>用量</h2>
-      <p>每个 agent 和实时模式在什么时候用了多少 token：agent 的从对话的轨迹里统计（子 agent 算在派它的 agent 头上），实时模式的用的时候就记下来；在下面给模型设上价格，就能算出费用。</p>
+      <p>每个 agent {liveMode && '和实时模式'}在什么时候用了多少 token：agent 的从对话的轨迹里统计（子 agent 算在派它的 agent 头上）{liveMode && '，实时模式的用的时候就记下来'}；在下面给模型设上价格，就能算出费用。</p>
 
       <div className="usage-filters">
         <div className="segmented-control" role="radiogroup" aria-label="时间范围">
@@ -291,8 +293,8 @@ export function UsagePage({ client }: { client: AdgClient }) {
             </div>
           </section>
 
-          <section className="card">
-            <h3>实时模式</h3>
+          {(liveMode || view.live.size > 0) && <section className="card">
+            <h3>实时模式 <span className="badge">测试版</span></h3>
             {view.live.size === 0 ? <p className="muted small">这段时间没有记录。实时模式不经过 agent，用量单独记在这里；加上这项统计之前用掉的没有记录。</p> : (
               <>
                 <table className="usage-table">
@@ -313,7 +315,7 @@ export function UsagePage({ client }: { client: AdgClient }) {
                 <p className="muted small usage-note">声音和画面都算在输入里，上面的合计和图里也包括它。价格在下面「按模型」里填；声音单价更高的服务，实际费用会比这里多。你中途开口打断的那次请求，服务一般不报告用量，没有算进来。</p>
               </>
             )}
-          </section>
+          </section>}
 
           <section className="card">
             <h3>按 agent</h3>

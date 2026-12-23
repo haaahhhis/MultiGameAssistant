@@ -1,11 +1,11 @@
 /**
  * `live-mode@1`: live mode (实时模式) — the person turns it on, talks, and one
- * model that takes sound and pictures itself hears them, watches a window and
+ * model that takes sound and video itself hears them, watches a window and
  * plays it. No speech is turned into text for it first, and no agent is
  * between them (`live-control@1` is the agents' way to such a control). The
  * page that turned it on sends the microphone and plays the model's voice, or
  * reads out what a model without a voice writes.
- * Served by `@adg/live`.
+ * Served by `@adg/live`, while it is turned on in 设置 → 测试版功能 (beta.ts).
  */
 import { z } from 'zod'
 
@@ -57,11 +57,12 @@ export const LIVE_MODE_MIC_RATE = 16_000
 export const LIVE_MODE_VOICE_RATE = 24_000
 
 /**
- * How a model that takes sound and pictures is talked to, by its name; whether
- * it can really hear is what `liveMode/test` is for. `live`: on a connection
- * that stays open, with a voice of its own, at its maker's service only.
- * `turns`: a request each time somebody has spoken, also through relays; it
- * answers in text. Undefined: not known to hear.
+ * How a model that takes sound and video itself is talked to, by its name;
+ * only these can be chosen. Whether both really reach it is what
+ * `liveMode/test` is for. `live`: on a connection that stays open, with a
+ * voice of its own, at its maker's service only. `turns`: a request each time
+ * somebody has spoken, also through relays; it answers in text. Undefined:
+ * not known to take both.
  */
 export function liveModeKind(name: string): 'live' | 'turns' | undefined {
   const model = name.toLowerCase()
@@ -74,7 +75,7 @@ export const LiveModeRequests = {
   'liveMode/get': { capability: LIVE_MODE_CAPABILITY, params: z.object({}), result: LiveModeState },
   /** @returns the state. Fails for a model that cannot do it, saying why. What is on keeps the model it has. */
   'liveMode/set': { capability: LIVE_MODE_CAPABILITY, params: LiveModeSettings, result: LiveModeState },
-  /** Whether the chosen model can be reached and hears, in people's words; fails when no model is chosen. */
+  /** Whether the chosen model can be reached, hears and sees, in people's words; fails when no model is chosen. */
   'liveMode/test': { capability: LIVE_MODE_CAPABILITY, params: z.object({}), result: z.object({ ok: z.boolean(), text: z.string() }) },
   /** The windows it can be given, topmost first. */
   'liveMode/windows': { capability: LIVE_MODE_CAPABILITY, params: z.object({}), result: z.object({ windows: z.array(LiveModeWindow) }) },

@@ -12,9 +12,12 @@
  * it. Contributes `live-control@1`.
  *
  * Beside it, the live mode (实时模式, mode-host.ts): the person turns it on in
- * the UI and talks to a model that takes sound and pictures itself, without an
+ * the UI and talks to a model that takes sound and video itself, without an
  * agent between them. The same helper and command lines, a model of its own.
  * Contributes `live-mode@1`.
+ *
+ * Both are still being tried out: off, and then not there at all, until the
+ * person turns them on in 设置 → 测试版功能 (switches.ts, `beta@1`).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,11 +36,12 @@ import { checkModel } from './check.ts'
 import { GeminiLiveModel, isGeminiLive } from './gemini-live.ts'
 import { LiveHelper } from './helper.ts'
 import { ChatModel, type LiveModel } from './model.ts'
-import { ChatVoice } from './chat-voice.ts'
+import { ChatVoice, type ChatVoiceOptions } from './chat-voice.ts'
 import { ModeHost } from './mode-host.ts'
 import { GeminiVoice, isGeminiVoice } from './gemini-voice.ts'
 import { isQwenRealtime, qwenHasTools, QwenVoice } from './qwen-voice.ts'
 import { fly } from './pilot.ts'
+import { Switches } from './switches.ts'
 import { LIVE_TOOL, liveTool } from './tools.ts'
 
 export { checkModel, TEST_FRAMES, testLabels } from './check.ts'
@@ -46,12 +50,13 @@ export { CLIP_MS, FPS, LiveHelper, PICTURES, type Device } from './helper.ts'
 export { keyCodes, LineSplitter, MAX_LINE_MS, parseLine, type Command } from './lines.ts'
 export { ChatModel, LiveModelRefused, type ChatEndpoint, type LiveModel, type Look, type LookKind, type Tokens } from './model.ts'
 export { GeminiVoice, isGeminiVoice, type GeminiVoiceEndpoint } from './gemini-voice.ts'
-export { ChatVoice, type ChatVoiceOptions } from './chat-voice.ts'
+export { ChatVoice, senseLabels, type ChatVoiceOptions } from './chat-voice.ts'
 export { linesPrompt, MODE_PROMPT } from './mode-prompt.ts'
 export { commandText, LiveMode, type LiveModeOptions, type ModeDevice, type ModeSnapshot } from './mode.ts'
 export { ModeHost, type ModeHostDeps, type ModePeer } from './mode-host.ts'
 export { isQwenRealtime, qwenHasTools, QwenVoice, type QwenVoiceEndpoint } from './qwen-voice.ts'
 export { serviceOf, type Service } from './services.ts'
+export { Switches, type SwitchesDeps } from './switches.ts'
 export { loudness, SpeechGate, type SpeechChange } from './speech.ts'
 export { fly, livePrompt, systemPrompt, type Flight, type Outcome, type PilotOptions } from './pilot.ts'
 export type { VoiceCall, VoiceEvents, VoiceLink, VoiceSetup, VoiceTool } from './voice.ts'
@@ -101,10 +106,12 @@ export function apply(ctx: Context, config: Config): void {
     try { return await work(helper) } finally { await helper.close() }
   }
 
-  ctx.inject(['adgGateway'], gateway => {
+  /** 实时操作: the agents' tool and what they are told about it, and its settings. */
+  const openControl = (gateway: Context): (() => void) => {
+    const off = new AbortController()
     // The agents think in screenshots unless told; nothing is said while no model is chosen.
-    gateway.adgGateway.agentPart('adg-live section', agent => agent.systemPrompt.section({ name: 'adg:live', order: 10_200, interpolate: false, text: () => (settings.model === null ? '' : LIVE_PROMPT) }))
-    gateway.adgGateway.agentPart('adg-live tools', agent => {
+    const section = gateway.adgGateway.agentPart('adg-live section', agent => agent.systemPrompt.section({ name: 'adg:live', order: 10_200, interpolate: false, text: () => (settings.model === null ? '' : LIVE_PROMPT) }))
+    const tools = gateway.adgGateway.agentPart('adg-live tools', agent => {
       const tool = liveTool({
         findWindow: ({ title, pid }) => (pid === undefined ? ctx.adgIntervene.screens.findWindow(title ?? '') : ctx.adgIntervene.screens.windowOf(pid)),
         emulator: async () => ctx.get('adgEmulators')?.expectedAddress?.(),
@@ -122,7 +129,7 @@ export function apply(ctx: Context, config: Config): void {
           try {
             return await withHelper(async helper => {
               await helper.start(hwnd)
-              return fly({ device: helper, model, goal, seconds, signal })
+              return fly({ device: helper, model, goal, seconds, signal: AbortSignal.any([signal, off.signal]) })
             })
           } finally {
             model.close?.()
@@ -143,39 +150,7 @@ export function apply(ctx: Context, config: Config): void {
       return agent.tools.register({ ...tool, execute: async (args, exec) => { await ctx.get('adgGateway')?.guardTool(exec); return tool.execute(args, exec) } })
     })
 
-    const mode = new ModeHost({
-      file: join(dataDir, 'live-mode.json'),
-      windows: () => ctx.adgIntervene.screens.windows(),
-      openDevice: () => LiveHelper.open(bin),
-      connector: async pick => {
-        const route = await gateway.adgGateway.modelRoute(pick.provider, pick.model, pick.reasoningEffort)
-        if (route === undefined) throw new Error(`实时模式选的模型 ${pick.model} 现在不能用：它的模型服务没有配好，或不是自己添加的服务。在${MODE_WHERE}里重新选`)
-        const { key, baseURL, api, effort, off } = route
-        if (key === undefined) throw new Error(`模型 ${pick.model} 的服务还没有填 API Key：在「设置 → 模型」里填`)
-        const endpoint = { baseURL, key, model: pick.model }
-        if (isGeminiVoice(baseURL, pick.model)) return (setup, events) => new GeminiVoice(endpoint, setup, events)
-        if (isQwenRealtime(baseURL, pick.model)) {
-          if (!qwenHasTools(pick.model)) throw new Error(`${pick.model} 只能聊天，不能操作窗口：请选 qwen3.8-omni-flash-realtime 或更新的`)
-          return (setup, events) => new QwenVoice(endpoint, setup, events)
-        }
-        if (liveModeKind(pick.model) === 'live') throw new Error(`${pick.model} 要一直连着用，只有它自己的服务有这种连接（Google 的 Gemini，或阿里云百炼的千问），中转服务一般没有。通过中转可以改选 gemini-3.8-flash 这类能听声音的普通模型`)
-        if (api !== 'openai-completions') throw new Error(`实时模式只支持 OpenAI Chat Completions 接口的模型服务，${pick.model} 的服务用的是 ${api}`)
-        return (_setup, events) => new ChatVoice(new ChatModel({ ...endpoint, effort, off }), events)
-      },
-      permit: async () => {
-        // Turned on by the person, so 先问我 has its answer; 不允许 stays not allowed.
-        if (await gateway.adgGateway.toolPolicy(LIVE_TOOL) === 'deny') throw new Error('「设置 → 权限」里把「操作屏幕和模拟器」设成了不允许：要用实时模式，先在那里改掉')
-      },
-      used: (model, tokens) => gateway.adgGateway.recordLiveModeUsage(model, tokens),
-      emulator: async () => ctx.get('adgEmulators')?.expectedAddress?.(),
-      locks: ctx.adgRunner.runner.locks,
-      broadcast: state => gateway.adgGateway.broadcast('liveMode/changed', state),
-      log: ctx.logger('adg-live'),
-    })
-    gateway.effect(() => () => void mode.stop(), 'adg-live mode')
-    gateway.adgGateway.register(mode.registration())
-
-    gateway.adgGateway.register({
+    const capability = gateway.adgGateway.register({
       id: LIVE_CONTROL_CAPABILITY,
       version: 1,
       methods: {
@@ -198,6 +173,66 @@ export function apply(ctx: Context, config: Config): void {
         },
       },
     })
+    return () => {
+      off.abort(new Error('「设置 → 测试版功能」里关掉了实时操作，已经停下'))
+      for (const dispose of [section, tools, capability]) dispose()
+    }
+  }
+
+  /** 实时模式: its settings, and turning it on and off for a window. */
+  const openMode = (gateway: Context): (() => Promise<void>) => {
+    /** A clip that shows these words one after another, to see whether a model sees it. */
+    const sample: ChatVoiceOptions['sample'] = words => withHelper(helper => helper.sample(words, 'video'))
+    const mode = new ModeHost({
+      file: join(dataDir, 'live-mode.json'),
+      windows: () => ctx.adgIntervene.screens.windows(),
+      openDevice: () => LiveHelper.open(bin),
+      connector: async pick => {
+        const kind = liveModeKind(pick.model)
+        if (kind === undefined) throw new Error(`实时模式只能用自己就能听声音、看视频的模型，${pick.model} 不是：请选名字里带 gemini 或 omni 的，例如 gemini-3.8-flash、gemini-live-1、qwen3.8-omni-flash-realtime`)
+        const route = await gateway.adgGateway.modelRoute(pick.provider, pick.model, pick.reasoningEffort)
+        if (route === undefined) throw new Error(`实时模式选的模型 ${pick.model} 现在不能用：它的模型服务没有配好，或不是自己添加的服务。在${MODE_WHERE}里重新选`)
+        const { key, baseURL, api, effort, off } = route
+        if (key === undefined) throw new Error(`模型 ${pick.model} 的服务还没有填 API Key：在「设置 → 模型」里填`)
+        const endpoint = { baseURL, key, model: pick.model }
+        if (isGeminiVoice(baseURL, pick.model)) return (setup, events) => new GeminiVoice(endpoint, setup, events)
+        if (isQwenRealtime(baseURL, pick.model)) {
+          if (!qwenHasTools(pick.model)) throw new Error(`${pick.model} 只能聊天，不能操作窗口：请选 qwen3.8-omni-flash-realtime 或更新的`)
+          return (setup, events) => new QwenVoice(endpoint, setup, events)
+        }
+        if (kind === 'live') throw new Error(`${pick.model} 要一直连着用，只有它自己的服务有这种连接（Google 的 Gemini，或阿里云百炼的千问），中转服务一般没有。通过中转可以改选 gemini-3.8-flash 这类能听声音、看视频的普通模型`)
+        if (api !== 'openai-completions') throw new Error(`实时模式只支持 OpenAI Chat Completions 接口的模型服务，${pick.model} 的服务用的是 ${api}`)
+        return (_setup, events) => new ChatVoice(new ChatModel({ ...endpoint, effort, off, send: 'video' }), events, { sample })
+      },
+      permit: async () => {
+        // Turned on by the person, so 先问我 has its answer; 不允许 stays not allowed.
+        if (await gateway.adgGateway.toolPolicy(LIVE_TOOL) === 'deny') throw new Error('「设置 → 权限」里把「操作屏幕和模拟器」设成了不允许：要用实时模式，先在那里改掉')
+      },
+      used: (model, tokens) => gateway.adgGateway.recordLiveModeUsage(model, tokens),
+      emulator: async () => ctx.get('adgEmulators')?.expectedAddress?.(),
+      locks: ctx.adgRunner.runner.locks,
+      broadcast: state => gateway.adgGateway.broadcast('liveMode/changed', state),
+      log: ctx.logger('adg-live'),
+    })
+    gateway.effect(() => () => void mode.stop(), 'adg-live mode')
+    const capability = gateway.adgGateway.register(mode.registration())
+    return async () => {
+      // No starting again from here on, and what is on ends as it does when it is turned off.
+      capability()
+      await mode.stop()
+    }
+  }
+
+  ctx.inject(['adgGateway'], gateway => {
+    const switches = new Switches({
+      file: join(dataDir, 'beta.json'),
+      open: { liveMode: () => openMode(gateway), liveControl: () => openControl(gateway) },
+      changed: features => {
+        gateway.adgGateway.broadcast('beta/changed', features)
+        gateway.adgGateway.capabilitiesChanged()
+      },
+    })
+    gateway.adgGateway.register(switches.registration())
   })
 }
 

@@ -1,6 +1,7 @@
 import type { UiPlugin } from '../../plugins.ts'
 import { AboutPage } from './AboutPage.tsx'
 import { ApiKeysPage } from './ApiKeysPage.tsx'
+import { BetaPage } from './BetaPage.tsx'
 import { CompactionPage } from './CompactionPage.tsx'
 import { MemoryPage } from './MemoryPage.tsx'
 import { PermissionsPage } from './PermissionsPage.tsx'
@@ -48,6 +49,14 @@ export const usagePlugin: UiPlugin = {
   title: '用量',
   requires: ['usage'],
   settingsPages: [{ id: 'usage', title: '用量', order: 0.5, component: UsagePage }],
+}
+
+/** 测试版功能: what is still being tried out, off until turned on here. */
+export const betaPlugin: UiPlugin = {
+  id: 'beta',
+  title: '测试版功能',
+  requires: ['beta'],
+  settingsPages: [{ id: 'beta', title: '测试版功能', order: 90, component: BetaPage }],
 }
 
 /** Version, license and source: always there, nothing on the host needed. */

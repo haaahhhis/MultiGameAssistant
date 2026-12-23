@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { liveModeKind } from '@adg/protocol'
 import { fakeQuiet, fakeSpeech, startFakeChatVoice, type FakeChatVoiceOptions, type FakeTurn } from '@adg/test-kit'
-import { ChatModel, ChatVoice, SpeechGate, type LookKind, type VoiceCall, type VoiceEvents } from '../src/index.ts'
+import { ChatModel, ChatVoice, senseLabels, SpeechGate, type Look, type LookKind, type VoiceCall, type VoiceEvents } from '../src/index.ts'
 
 const MODEL = 'gemini-3.8-flash'
 const samples = (piece: string): Int16Array => { const b = Buffer.from(piece, 'base64'); return Int16Array.from({ length: b.length / 2 }, (_, i) => b.readInt16LE(i * 2)) }
@@ -15,14 +15,17 @@ async function until(what: () => boolean, ms = 4000): Promise<void> {
   }
 }
 
+const look = (n: number): Look => ({ n, at: n, from: 0, frames: 15, width: 10, height: 10, video: 'AAAA', earlier: [], still: Buffer.from([0xFF, 0xD8, n]).toString('base64') })
+const sample = async () => look(0)
+
 /** A fake model and a link to it, with everything it said. */
-async function talking(respond: FakeChatVoiceOptions['respond'], options: { deaf?: boolean; answerMs?: number } = {}) {
+async function talking(respond: FakeChatVoiceOptions['respond'], options: { deaf?: boolean; sees?: FakeChatVoiceOptions['sees']; answerMs?: number } = {}) {
   const turns: FakeTurn[] = [], events: string[] = [], calls: VoiceCall[] = [], kinds: LookKind[] = []
-  const fake = await startFakeChatVoice({ model: MODEL, deaf: options.deaf ?? false, respond: turn => { turns.push(turn); return respond(turn) } })
+  const fake = await startFakeChatVoice({ model: MODEL, deaf: options.deaf ?? false, sees: 'sees' in options ? options.sees : senseLabels, respond: turn => { turns.push(turn); return respond(turn) } })
   let n = 0
   const handlers: VoiceEvents = {
     picture: async () => undefined,
-    look: async kind => { kinds.push(kind); return { n: ++n, at: n, from: 0, frames: 15, width: 10, height: 10, video: kind === 'video' ? 'AAAA' : '', earlier: [], still: Buffer.from([0xFF, 0xD8, n]).toString('base64') } },
+    look: async kind => { kinds.push(kind); return look(++n) },
     voice: () => { events.push('voice') },
     said: text => { events.push(`said ${text}`) },
     heard: text => { events.push(`heard ${text}`) },
@@ -35,7 +38,7 @@ async function talking(respond: FakeChatVoiceOptions['respond'], options: { deaf
     connection: state => { events.push(state) },
     ended: error => { events.push(`ended ${error.message}`) },
   }
-  const link = new ChatVoice(new ChatModel({ baseURL: fake.baseURL, key: 'k', model: MODEL }), handlers, { retryMs: [5, 5], ...(options.answerMs === undefined ? {} : { answerMs: options.answerMs }) })
+  const link = new ChatVoice(new ChatModel({ baseURL: fake.baseURL, key: 'k', model: MODEL }), handlers, { sample, retryMs: [5, 5], ...(options.answerMs === undefined ? {} : { answerMs: options.answerMs }) })
   const gate = new SpeechGate()
   const hear = (pieces: readonly string[]): void => { for (const piece of pieces) link.audio(piece, gate.push(samples(piece))) }
   return { fake, link, turns, events, calls, kinds, hear, speak: (ms = 800) => hear([...fakeQuiet(400), ...fakeSpeech(ms), ...fakeQuiet(800)]), close: async () => { link.close(); await fake.close() } }
@@ -59,7 +62,7 @@ test('what was said goes to it as a recording with the window as it is; what it 
     speak()
     await until(() => calls.length === 1)
     assert.deepEqual(calls[0], { id: calls[0]!.id, name: 'act', args: { picture: 1, commands: ['key b', 'click 500 500'] } })
-    // The first tokens are those of the check whether it hears.
+    // The first tokens are those of the check whether it hears and sees.
     assert.deepEqual(events, ['tokens 100/20', 'interrupted', 'heard 打开背包', 'said 好', 'tokens 100/20', 'call act'])
     // From before the first sound to the end of the sentence.
     assert.ok(long(fake.recordings[0]) >= 800 + 80 * 4 && long(fake.recordings[0]) <= 800 + 480 + 700, String(long(fake.recordings[0])))
@@ -76,12 +79,25 @@ test('what was said goes to it as a recording with the window as it is; what it 
   } finally { await close() }
 })
 
-test('a model or relay that does not hear is refused when it is turned on, as is a wrong key', async () => {
-  const deaf = await talking(() => ({}), { deaf: true })
-  await assert.rejects(deaf.link.open(), /听不到声音/)
-  await deaf.close()
-  const answers = async (status: number) => new ChatVoice(new ChatModel({ baseURL: 'http://x/v1', key: 'k', model: MODEL, fetch: async () => new Response('{"error":{"message":"bad key"}}', { status }) }), {} as VoiceEvents).open()
-  await assert.rejects(answers(401), /401：bad key/)
+test('a model or relay that does not take both sound and video is refused when it is turned on, as is a wrong key', async () => {
+  const refused = async (options: Parameters<typeof talking>[1], why: RegExp) => {
+    const { link, close } = await talking(() => ({}), options)
+    try { await assert.rejects(link.open(), why) } finally { await close() }
+  }
+  await refused({ deaf: true }, /gemini-3\.8-flash 听不到声音：/)
+  await refused({ sees: undefined }, /gemini-3\.8-flash 看不到视频：/)
+  await refused({ deaf: true, sees: undefined }, /听不到声音，也看不到视频/)
+  // Only the last picture reached it, or one frame of the video beside it.
+  await refused({ sees: check => senseLabels(check).slice(-1) }, /看不到视频/)
+  await refused({ sees: check => senseLabels(check).slice(2) }, /看不到视频/)
+  // One number misread is no reason.
+  const near = await talking(() => ({}), { sees: check => ['00', ...senseLabels(check).slice(1)] })
+  await near.link.open()
+  assert.deepEqual(near.fake.problems, [])
+  await near.close()
+  const answers = async (status: number) => new ChatVoice(new ChatModel({ baseURL: 'http://x/v1', key: 'k', model: MODEL, fetch: async () => new Response('{"error":{"message":"bad key"}}', { status }) }), {} as VoiceEvents, { sample }).open()
+  await assert.rejects(answers(401), /401：bad key$/)
+  await assert.rejects(answers(400), /不收声音或视频/)
 })
 
 test('speaking up while it thinks: that answer is dropped, and it hears both sentences', async () => {
@@ -139,16 +155,16 @@ test('told to leave it leaves; words without the word before them are said; a co
   } finally { await close() }
 })
 
-test('one that takes no video gets pictures; a passing error is tried again, one that stays is said, and one for good ends it', async () => {
+test('a passing error is tried again, one that stays is said, and one for good ends it; it always gets the video', async () => {
   const error = (status: number, message: string) => ({ reply: { error: { status, message } } })
-  const plan = [error(400, 'no video'), error(503, 'busy'), { heard: '好', say: '在' }, error(503, 'busy'), error(503, 'busy'), error(503, 'still busy'), error(402, '余额不足')]
+  const plan = [error(503, 'busy'), { heard: '好', say: '在' }, error(503, 'busy'), error(503, 'busy'), error(503, 'still busy'), error(402, '余额不足')]
   const { fake, link, events, kinds, speak, close } = await talking(({ n }) => plan[n]!)
   try {
     await link.open()
     speak()
     await until(() => events.includes('turnEnd'))
-    assert.deepEqual(kinds, ['video', 'newest', 'newest'])
-    assert.ok(events.includes('said 在') && !JSON.stringify(fake.requests[2]).includes('video_url'))
+    assert.deepEqual(kinds, ['video', 'video'])
+    assert.ok(events.includes('said 在') && JSON.stringify(fake.requests[1]).includes('video_url'))
     speak()
     await until(() => events.some(e => e.startsWith('trouble')))
     assert.match(events.find(e => e.startsWith('trouble'))!, /still busy。请再说一遍/)
@@ -156,7 +172,7 @@ test('one that takes no video gets pictures; a passing error is tried again, one
     await until(() => events.some(e => e.startsWith('ended')))
     assert.match(events.at(-1)!, /^ended .*余额不足/)
     speak()
-    assert.equal(fake.requests.length, 7)
+    assert.equal(fake.requests.length, 6)
   } finally { await close() }
 })
 

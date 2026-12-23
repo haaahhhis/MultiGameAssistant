@@ -62,6 +62,8 @@ export class AdgClient {
       void this.refreshSessions()
     })
 
+    c.on('capabilities/changed', ({ capabilities }) => { this.capabilities.set(new Set(capabilities.map(x => x.id))) })
+
     c.on('sessions/changed', change => {
       if (change.kind === 'removed') {
         // "Removed" is a session leaving the live registry. A sub-agent leaves it when it ends, and is

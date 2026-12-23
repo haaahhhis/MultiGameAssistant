@@ -105,7 +105,7 @@ export class ModeHost {
             link = (await this.deps.connector(model))({ instructions: 'Say nothing.', tools: [], speak: false }, { ...NOBODY, tokens: used => this.deps.used(model, used) })
             await link.open()
             const seconds = ((performance.now() - began) / 1000).toFixed(1)
-            return { ok: true, text: link.speaks ? `能用：${seconds} 秒连上了。` : `能用：它听到了声音，回答用了 ${seconds} 秒。操作时每一步大约也要这么久，再加上看画面的时间。` }
+            return { ok: true, text: link.speaks ? `能用：${seconds} 秒连上了。` : `能用：声音和视频它都收到了，回答用了 ${seconds} 秒。操作时每一步大约也要这么久，再加上看画面的时间。` }
           } catch (error) {
             return { ok: false, text: `不能用：${error instanceof Error ? error.message : String(error)}` }
           } finally {

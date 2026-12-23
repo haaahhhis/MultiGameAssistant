@@ -2,7 +2,7 @@
  * `live-control@1`: live control (实时操作) — a model that takes video or
  * pictures watches a window's moving picture and plays it for a while when an
  * agent calls `screen_live`. It is sent pictures and text only, never sound. The model is chosen in 设置 → 模型, apart from the agents'
- * own. Served by `@adg/live`.
+ * own. Served by `@adg/live`, while it is turned on in 设置 → 测试版功能 (beta.ts).
  */
 import { z } from 'zod'
 

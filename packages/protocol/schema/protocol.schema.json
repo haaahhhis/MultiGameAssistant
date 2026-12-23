@@ -480,6 +480,12 @@
     "intervene/release": {
       "capability": "intervene"
     },
+    "beta/get": {
+      "capability": "beta"
+    },
+    "beta/set": {
+      "capability": "beta"
+    },
     "liveControl/get": {
       "capability": "live-control"
     },
@@ -710,6 +716,7 @@
     }
   },
   "notifications": [
+    "capabilities/changed",
     "sessions/changed",
     "session/event",
     "session/live",
@@ -751,6 +758,7 @@
     "schedule/agentSet",
     "schedule/power",
     "intervene/changed",
+    "beta/changed",
     "liveControl/changed",
     "liveMode/changed",
     "liveMode/voice",
@@ -1797,13 +1805,9 @@
               "type": "string"
             },
             "turn": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
+              "type": [
+                "number",
+                "null"
               ]
             }
           },
@@ -1896,13 +1900,9 @@
               "type": "string"
             },
             "turn": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
+              "type": [
+                "number",
+                "null"
               ]
             },
             "error": {
@@ -2250,13 +2250,9 @@
                 "type": "string"
               },
               "title": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
+                "type": [
+                  "string",
+                  "null"
                 ]
               },
               "updatedAt": {
@@ -2384,13 +2380,9 @@
                 "type": "string"
               },
               "text": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
+                "type": [
+                  "string",
+                  "null"
                 ]
               }
             },
@@ -4123,13 +4115,9 @@
                     "type": "string"
                   },
                   "turn": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "null"
-                      }
+                    "type": [
+                      "number",
+                      "null"
                     ]
                   }
                 },
@@ -4222,13 +4210,9 @@
                     "type": "string"
                   },
                   "turn": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "null"
-                      }
+                    "type": [
+                      "number",
+                      "null"
                     ]
                   },
                   "error": {
@@ -4367,13 +4351,9 @@
           "type": "boolean"
         },
         "title": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         },
         "live": {
@@ -5634,13 +5614,9 @@
                     "type": "string"
                   },
                   "turn": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "null"
-                      }
+                    "type": [
+                      "number",
+                      "null"
                     ]
                   }
                 },
@@ -5733,13 +5709,9 @@
                     "type": "string"
                   },
                   "turn": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "null"
-                      }
+                    "type": [
+                      "number",
+                      "null"
                     ]
                   },
                   "error": {
@@ -11209,28 +11181,18 @@
                       ]
                     },
                     "default": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "boolean"
-                        }
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
                       ]
                     },
                     "enum": {
                       "type": "array",
                       "items": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "number"
-                          }
+                        "type": [
+                          "string",
+                          "number"
                         ]
                       }
                     },
@@ -11327,16 +11289,10 @@
             "type": "string"
           },
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              }
+            "type": [
+              "string",
+              "number",
+              "boolean"
             ]
           }
         },
@@ -11377,16 +11333,10 @@
             "type": "string"
           },
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              }
+            "type": [
+              "string",
+              "number",
+              "boolean"
             ]
           }
         },
@@ -11537,16 +11487,10 @@
                   "type": "string"
                 },
                 "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "boolean"
-                    }
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
                   ]
                 }
               },
@@ -12241,16 +12185,10 @@
             "type": "string"
           },
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              }
+            "type": [
+              "string",
+              "number",
+              "boolean"
             ]
           }
         },
@@ -12589,23 +12527,15 @@
           ]
         },
         "pcExe": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         },
         "pcProcess": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         },
         "androidPackage": {
@@ -12620,13 +12550,9 @@
           ]
         },
         "background": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "boolean",
+            "null"
           ]
         }
       },
@@ -13102,13 +13028,9 @@
       "type": "object",
       "properties": {
         "mumuManager": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         },
         "instance": {
@@ -13128,13 +13050,9 @@
           ]
         },
         "adbPath": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         },
         "autoStart": {
@@ -15749,13 +15667,9 @@
                       "type": "string"
                     },
                     "ok": {
-                      "anyOf": [
-                        {
-                          "type": "boolean"
-                        },
-                        {
-                          "type": "null"
-                        }
+                      "type": [
+                        "boolean",
+                        "null"
                       ]
                     },
                     "detail": {
@@ -16492,13 +16406,9 @@
                 "type": "string"
               },
               "ok": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
+                "type": [
+                  "boolean",
+                  "null"
                 ]
               },
               "detail": {
@@ -16907,13 +16817,9 @@
                 "type": "string"
               },
               "ok": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
+                "type": [
+                  "boolean",
+                  "null"
                 ]
               },
               "detail": {
@@ -17177,16 +17083,10 @@
                       "type": "string"
                     },
                     "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "boolean"
-                        }
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
                       ]
                     }
                   },
@@ -17982,16 +17882,10 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "number"
-                            },
-                            {
-                              "type": "boolean"
-                            }
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
                           ]
                         }
                       },
@@ -18793,16 +18687,10 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "number"
-                            },
-                            {
-                              "type": "boolean"
-                            }
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
                           ]
                         }
                       },
@@ -19693,16 +19581,10 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "number"
-                            },
-                            {
-                              "type": "boolean"
-                            }
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
                           ]
                         }
                       },
@@ -22190,6 +22072,63 @@
         "state",
         "paused",
         "startedAt"
+      ],
+      "additionalProperties": false
+    },
+    "beta/get.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "beta/get.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "liveMode": {
+          "type": "boolean"
+        },
+        "liveControl": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "liveMode",
+        "liveControl"
+      ],
+      "additionalProperties": false
+    },
+    "beta/set.params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "liveMode": {
+          "type": "boolean"
+        },
+        "liveControl": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "liveMode",
+        "liveControl"
+      ],
+      "additionalProperties": false
+    },
+    "beta/set.result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "liveMode": {
+          "type": "boolean"
+        },
+        "liveControl": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "liveMode",
+        "liveControl"
       ],
       "additionalProperties": false
     },
@@ -25315,23 +25254,15 @@
           ]
         },
         "startsAt": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "number",
+            "null"
           ]
         },
         "endsAt": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "number",
+            "null"
           ]
         },
         "kind": {
@@ -25357,13 +25288,9 @@
           ]
         },
         "url": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         },
         "cover": {
@@ -25637,13 +25564,9 @@
           "type": "string"
         },
         "source": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -29325,6 +29248,37 @@
       ],
       "additionalProperties": false
     },
+    "capabilities/changed.notification": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
     "sessions/changed.notification": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "oneOf": [
@@ -29342,13 +29296,9 @@
                   "type": "string"
                 },
                 "title": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "updatedAt": {
@@ -30457,13 +30407,9 @@
                   "type": "string"
                 },
                 "turn": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "null"
-                    }
+                  "type": [
+                    "number",
+                    "null"
                   ]
                 }
               },
@@ -30556,13 +30502,9 @@
                   "type": "string"
                 },
                 "turn": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "null"
-                    }
+                  "type": [
+                    "number",
+                    "null"
                   ]
                 },
                 "error": {
@@ -30847,13 +30789,9 @@
           "type": "string"
         },
         "title": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -31619,16 +31557,10 @@
             "type": "string"
           },
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              }
+            "type": [
+              "string",
+              "number",
+              "boolean"
             ]
           }
         },
@@ -32624,6 +32556,23 @@
         "state",
         "paused",
         "startedAt"
+      ],
+      "additionalProperties": false
+    },
+    "beta/changed.notification": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "liveMode": {
+          "type": "boolean"
+        },
+        "liveControl": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "liveMode",
+        "liveControl"
       ],
       "additionalProperties": false
     },

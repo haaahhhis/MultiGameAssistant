@@ -1,8 +1,9 @@
 /**
  * 设置 → 模型 → 实时模式: which model listens and plays there (@adg/live,
- * mode-host.ts). Models known to take sound and pictures are listed, those on
- * an open connection first. Whether one really hears cannot be told from its
- * name (relays leave recordings out), so choosing one tries it out.
+ * mode-host.ts). Only models known to take sound and video themselves are
+ * listed. Whether both reach one cannot be told from its name (relays leave
+ * recordings and videos out), so choosing one tries it out. Shown while the
+ * mode is turned on in 设置 → 测试版功能.
  */
 import { useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
@@ -46,9 +47,9 @@ export function LiveModeModelCard({ client }: { client: AdgClient }) {
   return (
     <section className="card">
       <div className="card-head"><div>
-        <h3>实时模式</h3>
+        <h3>实时模式 <span className="badge">测试版</span></h3>
         <p className="muted small">
-          左侧「实时模式」用的模型：你说话，它直接听、直接看游戏画面，自己操作并回答，不经过 agent。声音和画面都能直接收的模型才能用，有两种：
+          左侧「实时模式」用的模型：你说话，它直接听、直接看游戏画面，自己操作并回答，不经过 agent。只能用自己就能听声音、看视频的模型，选好后会自动测试它是不是都收得到。有两种：
         </p>
         <ul className="muted small live-mode-kinds">
           <li><strong>一次一问</strong>，例如 gemini-3.8-flash，通过中转服务也可以。你说完一句才把这句话和当时的画面发过去，没人说话、也不在操作时什么都不发；每一步要几秒。</li>

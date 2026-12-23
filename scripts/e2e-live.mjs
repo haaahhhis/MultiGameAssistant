@@ -92,9 +92,12 @@ const until = async (what, check, ms = 60_000) => {
   }
 }
 
-let window, before, modeBefore, defaultBefore
+let window, before, beta, modeBefore, defaultBefore
 try {
-  if (!gateway.capabilities.includes('live-control')) fail('capability live-control missing; rebuild and restart pnpm dev:host')
+  if (!gateway.capabilities.includes('beta')) fail('capability beta missing; rebuild and restart pnpm dev:host')
+  // Turned on in 设置 → 测试版功能 for this run.
+  beta = await rpc('beta/get', {})
+  await rpc('beta/set', { ...beta, liveControl: true })
   before = await rpc('liveControl/get', {})
   modeBefore = (await rpc('permissions/get', {})).mode
   runsCode = (await rpc('compaction/get', {})).applied.ptcSubagents
@@ -166,6 +169,7 @@ try {
 } finally {
   window?.kill()
   if (before !== undefined) await rpc('liveControl/set', before).catch(() => {})
+  if (beta !== undefined) await rpc('beta/set', beta).catch(() => {})
   if (modeBefore !== undefined) await rpc('permissions/set', { mode: modeBefore }).catch(() => {})
   if (defaultBefore !== undefined) await rpc('models/setDefault', defaultBefore).catch(() => {})
   await removeFakeProvider(rpc)

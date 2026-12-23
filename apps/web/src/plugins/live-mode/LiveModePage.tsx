@@ -31,7 +31,7 @@ export function LiveModePage({ client, openSettings }: PageProps) {
     <section className="main live-mode-page">
       <header className="page-header">
         <div className="breadcrumb"><h1>实时模式</h1></div>
-        <span className="badge">测试中</span>
+        <span className="badge">测试版</span>
       </header>
       <div className="live-mode-body">
         {state !== undefined && (
@@ -90,7 +90,7 @@ function Off({ client, state, busy, openSettings }: { client: AdgClient; state: 
       {model === null ? (
         <div className="notice info left">
           <Icon name="info" />
-          <span>先选一个能直接听声音、看画面的模型（例如 gemini-3.8-flash，或反应更快的 Gemini live 模型、千问 Omni 实时模型）。<button className="link-button" onClick={() => openSettings('api-keys')}>去「设置 → 模型 → 实时模式」选</button></span>
+          <span>先选一个自己就能听声音、看视频的模型（例如 gemini-3.8-flash，或反应更快的 Gemini live 模型、千问 Omni 实时模型）。<button className="link-button" onClick={() => openSettings('api-keys')}>去「设置 → 模型 → 实时模式」选</button></span>
         </div>
       ) : (
         <p className="muted small live-mode-model">模型：{model.model} <button className="link-button" onClick={() => openSettings('api-keys')}>更换</button></p>

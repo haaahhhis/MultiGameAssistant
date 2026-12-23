@@ -15,6 +15,7 @@ import { MonitorNotifications, MonitorRequests } from './monitor.ts'
 import { NotifyNotifications, NotifyRequests } from './notify.ts'
 import { PipelineNotifications, PipelineRequests } from './pipelines.ts'
 import { InterveneNotifications, InterveneRequests } from './intervene.ts'
+import { BetaNotifications, BetaRequests } from './beta.ts'
 import { LiveControlNotifications, LiveControlRequests } from './live-control.ts'
 import { LiveModeNotifications, LiveModeRequests } from './live-mode.ts'
 import { GamesNotifications, GamesRequests } from './games.ts'
@@ -763,6 +764,7 @@ export const Requests = {
   ...NotifyRequests,
   ...PipelineRequests,
   ...InterveneRequests,
+  ...BetaRequests,
   ...LiveControlRequests,
   ...LiveModeRequests,
   ...GamesRequests,
@@ -797,6 +799,8 @@ export type ApprovalRequested = z.infer<typeof ApprovalRequested>
 
 /** Notification method name → params schema. */
 export const Notifications = {
+  /** What the server offers changed while connected (a feature was turned on or off): all of it, as `initialize` gives it. */
+  'capabilities/changed': z.object({ capabilities: z.array(Capability) }),
   'sessions/changed': SessionsChanged,
   'session/event': z.object({ subscriptionId: z.string(), event: SessionEvent }),
   'session/live': z.object({ subscriptionId: z.string(), frame: LiveFrame }),
@@ -837,6 +841,7 @@ export const Notifications = {
   ...NotifyNotifications,
   ...PipelineNotifications,
   ...InterveneNotifications,
+  ...BetaNotifications,
   ...LiveControlNotifications,
   ...LiveModeNotifications,
   ...GamesNotifications,

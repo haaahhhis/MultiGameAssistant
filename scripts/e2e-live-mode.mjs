@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fakeQuiet, fakeSpeech, startFakeChatVoice, startFakeGeminiVoice, startFakeQwenVoice } from '../packages/test-kit/lib/index.js'
+import { senseLabels } from '../packages/live/lib/index.js'
 import { connectGateway } from './lib/gateway.mjs'
 
 const TITLE = `ADG E2E Live Mode ${process.pid}`
@@ -56,9 +57,16 @@ const SERVICES = [
 const gateway = await connectGateway({ name: 'adg-e2e-live-mode' })
 const { call: rpc } = gateway
 const fakes = []
-let window, before
+let window, before, beta
 try {
-  if (!gateway.capabilities.includes('live-mode')) fail('capability live-mode missing; rebuild and restart pnpm dev:host')
+  if (!gateway.capabilities.includes('beta')) fail('capability beta missing; rebuild and restart pnpm dev:host')
+  // Off, it is not there; turned on in 设置 → 测试版功能, it is at once.
+  beta = await rpc('beta/get', {})
+  await rpc('beta/set', { ...beta, liveMode: false })
+  const absent = await rpc('liveMode/get', {}).then(() => '', e => e.message)
+  if (absent === '') fail('it answers while it is turned off')
+  await rpc('beta/set', { ...beta, liveMode: true })
+  step('turned off it is not there, turned on it is', absent)
   before = (await rpc('liveMode/get', {})).settings
   window = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', join(dir, 'window.ps1')], { stdio: 'ignore', windowsHide: false })
   await until('the test window', () => existsSync(shown))
@@ -72,7 +80,7 @@ try {
       { heard: '一直往前走', call: { name: 'act', args: { picture: 2, commands: ['hold w 5000'] } } },
       { heard: '停', say: '停下了' },
     ]
-    const fake = await start({ key: 'fake-voice-key', model, respond: turn => { turns.push(turn); return answers[turn.n] ?? {} } })
+    const fake = await start({ key: 'fake-voice-key', model, sees: senseLabels, respond: turn => { turns.push(turn); return answers[turn.n] ?? {} } })
     fakes.push(fake)
     const { providers, revision } = await rpc('providers/list', {})
     await rpc('providers/save', { id: provider, create: !providers.some(p => p.id === provider), displayName: `ADG 模拟 ${name}`, api: 'openai-completions', baseURL: fake.baseURL, models: [{ id: model, input: ['text', 'image'] }], apiKey: 'fake-voice-key', expectedRevision: revision })
@@ -133,6 +141,7 @@ try {
     if (providers.some(p => p.id === provider)) await rpc('providers/remove', { id: provider, removeKey: true, expectedRevision: revision }).catch(() => {})
   }
   if (before?.model != null) await rpc('liveMode/set', before).catch(() => {})
+  if (beta !== undefined) await rpc('beta/set', beta).catch(() => {})
   window?.kill()
   gateway.close()
   for (const fake of fakes) await fake.close()

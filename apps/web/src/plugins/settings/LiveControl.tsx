@@ -3,7 +3,8 @@
  * while when an agent calls `screen_live` (@adg/live on the server), and
  * whether it is sent a video or pictures. Whether a model really sees every
  * frame cannot be told from its name or its service, so a button shows it a
- * short made-up clip and says how much of it it saw.
+ * short made-up clip and says how much of it it saw. Shown while the feature is
+ * turned on in 设置 → 测试版功能.
  */
 import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
@@ -65,7 +66,7 @@ export function LiveControlCard({ client }: { client: AdgClient }) {
   return (
     <section className="card">
       <div className="card-head"><div>
-        <h3>实时操作</h3>
+        <h3>实时操作 <span className="badge">测试版</span></h3>
         <p className="muted small">
           选一个能看视频或图片的模型（例如 Gemini、千问、豆包），agent 就能把一个游戏窗口交给它：它看着连续的画面自己点击、按键，做完或到时限再把结果交回 agent。适合画面一直在动、一张张截图跟不上的时候；从看到画面到操作要晚几秒，格挡、音游这类要马上反应的做不好。
           操作时窗口的画面会发给这个模型的服务（只有画面和文字，不录也不发声音），并占用你的鼠标键盘；动一下鼠标或切到别的窗口就会停。思考强度越低越跟得上画面，总要先思考的模型（例如 Kimi K3）偏慢。
