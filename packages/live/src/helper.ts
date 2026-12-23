@@ -9,10 +9,12 @@ import { compileCSharp, WIN_CSHARP } from '@adg/intervene'
 import type { Look, LookKind } from './model.ts'
 import { LIVE_CSHARP, LIVE_REFERENCES } from './native.ts'
 
+export interface LookOptions { readonly label?: string; readonly quality?: number; readonly sharp?: boolean }
+
 /** What the pilot looks at and acts through; coordinates in the small picture's pixels. */
 export interface Device {
-  /** The newest frame, with the last moments as this kind of model takes them. `label` is written in its corner. */
-  look(kind: LookKind, options?: { readonly label?: string; readonly quality?: number }): Promise<Look>
+  /** The newest frame, with the last moments as this kind of model takes them. `label` is written at its top; `sharp`: the newest frame large, for a model that has to find small things in it. */
+  look(kind: LookKind, options?: LookOptions): Promise<Look>
   /** Where the thing at (x, y) of the frame taken at `at` is now. */
   track(at: number, x: number, y: number): Promise<{ found: boolean; x?: number; y?: number }>
   /** What stops the control: the window gone (`fault`), or the person taking over (`taken`). */
@@ -33,6 +35,8 @@ export const CLIP_MS = 1500
 /** For a model that takes no video, the same moments as this many pictures, the newest included. */
 export const PICTURES = 5
 const MAX_EDGE = 768
+/** A sharp look. Measured with 21 small buttons on a 1920 × 1080 screen: deepseek-v4.1-flash places half of them right in a picture 768 wide and nearly all at this size, for 750 tokens more; gemini-3.8-flash all of them either way, for the same price. JPEG quality makes no difference. */
+const SHARP_EDGE = 1920
 /** Frames are kept this long, so a place in a look can still be followed after a slow answer. */
 const KEEP_SECONDS = 15
 
@@ -86,7 +90,7 @@ export class LiveHelper implements Device {
 
   /** Bring a window to the front and start recording it (`front: false`: leave it where it is; `minimized`: it may be minimized, and is opened). Resolves once there is enough to look at. */
   async start(hwnd: number, options: { front?: boolean; minimized?: boolean } = {}): Promise<void> {
-    await this.call('start', { hwnd, fps: FPS, maxEdge: MAX_EDGE, seconds: KEEP_SECONDS, minimized: options.minimized === true })
+    await this.call('start', { hwnd, fps: FPS, maxEdge: MAX_EDGE, bigEdge: SHARP_EDGE, seconds: KEEP_SECONDS, minimized: options.minimized === true })
     if (options.front !== false) await this.call('front')
     const deadline = Date.now() + 8000
     for (;;) {
@@ -98,7 +102,7 @@ export class LiveHelper implements Device {
     }
   }
 
-  look(kind: LookKind, options: { readonly label?: string; readonly quality?: number } = {}): Promise<Look> { return this.call<Look>('look', { ms: CLIP_MS, fps: FPS, slow: FPS, ...packed(kind), ...options }) }
+  look(kind: LookKind, options: LookOptions = {}): Promise<Look> { return this.call<Look>('look', { ms: CLIP_MS, fps: FPS, slow: FPS, ...packed(kind), ...options }) }
   /** Take control again after the person took over: the window comes to the front. */
   async again(): Promise<void> { await this.call('again') }
   /** These words one after another, a frame each. */

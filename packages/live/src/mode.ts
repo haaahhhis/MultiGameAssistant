@@ -158,7 +158,7 @@ export class LiveMode {
     this.run = hands(options.device, ms => this.sleep(ms))
     this.link = options.connect({ instructions: MODE_PROMPT, tools: TOOLS, speak: options.speak }, {
       picture: async () => (await this.look())?.still,
-      look: kind => this.look(kind),
+      look: kind => this.look(kind, false),
       voice: pcm => { this.think(false); this.used(); if (options.speak && !this.over) options.onVoice(pcm) },
       said: text => { this.think(false); this.write('said', text); if (options.speak && !this.link.speaks && !this.over) options.onSay(text) },
       heard: text => this.heard(text),
@@ -251,12 +251,12 @@ export class LiveMode {
     this.changed()
   }
 
-  /** The newest picture, numbered. */
-  private async look(kind: LookKind = 'newest'): Promise<(Look & { n: number }) | undefined> {
+  /** The newest picture, numbered; the number is written in it unless it is the only one the model is asked about, which is a sharp one then. */
+  private async look(kind: LookKind = 'newest', written = true): Promise<(Look & { n: number }) | undefined> {
     if (this.over) return undefined
     const n = ++this.number
     try {
-      const look = await this.options.device.look(kind, { label: `#${n}`, quality: 75 })
+      const look = await this.options.device.look(kind, { ...(written ? { label: `#${n}` } : { sharp: true }), quality: 75 })
       this.seen.set(n, look)
       this.seen.delete(n - 30)
       return { ...look, n }

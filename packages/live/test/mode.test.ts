@@ -20,7 +20,7 @@ function device() {
   }
   return {
     sent, box,
-    look: async (_kind: string, options?: { label?: string }) => { box.looks++; box.labels.push(options?.label ?? ''); return { at: box.looks * 100, width: 1000, height: 500, frames: 1, video: '', earlier: [], still: Buffer.from(`picture ${options?.label}`).toString('base64') } },
+    look: async (_kind: string, options?: { label?: string; sharp?: boolean }) => { box.looks++; box.labels.push(options?.label ?? (options?.sharp === true ? 'sharp' : '')); return { at: box.looks * 100, width: 1000, height: 500, frames: 1, video: '', earlier: [], still: Buffer.from(`picture ${options?.label}`).toString('base64') } },
     track: async (at: number, x: number, y: number) => (box.gone ? { found: false } : { found: true, x: x + at / 100, y }),
     state: async () => ({ now: 0, fault: box.fault, taken: box.taken }),
     click: (x: number, y: number) => send(`click ${x},${y}`),
@@ -87,6 +87,9 @@ test('what it is asked for is done in the window: a click follows from the pictu
   assert.match(text, /The user last said: “打开背包”/)
   assert.deepEqual(log(), ['heard: 打开背包', 'said: 好的', 'did: 点击（50%，50%），按 B'])
   assert.equal(window.box.labels[0], '#1')
+  // One asked anew each time is shown one picture: large, and with nothing written over it.
+  await model.box.events.look('video')
+  assert.equal(window.box.labels.at(-1), 'sharp')
   window.box.gone = true
   model.act('click 10 10')
   await until(() => model.box.results.length === 2)

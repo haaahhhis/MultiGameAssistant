@@ -61,7 +61,7 @@ export function parseLine(raw: string): Command | undefined {
   if (line === '' || line.startsWith('```') || line.startsWith('#')) return undefined
   const word = /^[a-zA-Z]+/.exec(line)?.[0].toLowerCase()
   if (word === undefined) return undefined
-  const rest = line.slice(word.length).replace(/^\s*[:(]?\s*/, '').replace(/\)\s*;?\s*$/, '')
+  const rest = line.slice(word.length).replace(/^\s*[:：(]?\s*/, '').replace(/\)\s*;?\s*$/, '')
   if (word === 'done' || word === 'fail' || word === 'ask') return { op: word, text: rest.slice(0, 500) }
   // `key ,` must keep its comma: only the commands with numbers take commas between them.
   if (word === 'key') return { op: 'key', keys: keyCodes(rest) }
@@ -76,7 +76,9 @@ export function parseLine(raw: string): Command | undefined {
   switch (word) {
     case 'click': {
       const extra = a.slice(2).map(p => p.toLowerCase())
-      return { op: 'click', x: place(a[0]), y: place(a[1]), right: extra.includes('right'), times: extra.includes('double') ? 2 : 1 }
+      // Some answer with the box around the thing: its middle.
+      const box = a.length >= 4 && a.slice(0, 4).every(p => /^[\d.]+$/.test(p)) ? a.slice(0, 4).map(place) : undefined
+      return { op: 'click', x: box ? (box[0]! + box[2]!) / 2 : place(a[0]), y: box ? (box[1]! + box[3]!) / 2 : place(a[1]), right: extra.includes('right'), times: extra.includes('double') ? 2 : 1 }
     }
     case 'drag': return { op: 'drag', x1: place(a[0]), y1: place(a[1]), x2: place(a[2]), y2: place(a[3]), ms: time(a[4], 400) }
     case 'scroll': return { op: 'scroll', x: place(a[0]), y: place(a[1]), amount: Math.max(-20, Math.min(20, Math.round(num(a[2], '格数')))) }

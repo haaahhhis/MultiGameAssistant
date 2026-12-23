@@ -15,8 +15,8 @@ export interface Seen {
   readonly height: number
 }
 
-/** The picture's pixels for 0–1000. */
-const pixels = (seen: Seen, x: number, y: number) => ({ x: Math.min(seen.width - 1, Math.round(x / 1000 * seen.width)), y: Math.min(seen.height - 1, Math.round(y / 1000 * seen.height)) })
+/** The picture's pixels for 0–1000, not rounded: one of them is several on the screen. */
+const pixels = (seen: Seen, x: number, y: number) => ({ x: x / 1000 * seen.width, y: y / 1000 * seen.height })
 
 /**
  * @param sleep ends early when the control is over or stopped.

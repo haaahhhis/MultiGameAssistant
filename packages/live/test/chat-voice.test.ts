@@ -67,7 +67,6 @@ test('what was said goes to it as a recording with the window as it is; what it 
     await until(() => events.includes('turnEnd'))
     assert.deepEqual(turns.map(t => t.by), ['speech', 'result'])
     assert.match(turns[1]!.text, /User: 打开背包\nYou said: 好\nYou did:\nkey b → sent/)
-    assert.match(turns[1]!.text, /The newest picture is #2\./)
     assert.equal(turns[1]!.picture![2], 2)
     assert.deepEqual(kinds, ['video', 'video'])
     assert.ok(JSON.stringify(fake.requests[0]).includes('data:video/mp4;base64,AAAA'))

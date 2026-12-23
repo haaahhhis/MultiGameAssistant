@@ -7,10 +7,13 @@
  * and exits, so nothing stays pressed if the host dies.
  *
  * - Recording: a thread copies the window (from the screen while it is in
- *   front, else PrintWindow) into a ring of small frames.
+ *   front, else PrintWindow) into a ring of small frames, and keeps the newest
+ *   one large as well: some models place things badly in a small picture.
  * - `look`: the last moments as an MP4 (H.264 by Media Foundation, part of
- *   Windows: no ffmpeg to ship) and the last frame of it as a JPEG.
- * - `track`: follows a place of an earlier frame to the newest one.
+ *   Windows: no ffmpeg to ship) and the last frame of it as a JPEG, small or
+ *   large. Places are in the small one's pixels either way.
+ * - `track`: whether what was at a place of an earlier frame is still there,
+ *   else where it went, frame by frame.
  * - Keys go as scan codes: games reading DirectInput or raw input ignore
  *   virtual keys.
  * - Taking over: another window coming to the front, or, once something was
@@ -57,6 +60,8 @@ public static class AdgLive {
   static volatile bool running;
   static volatile string fault;
   static int W, H, Stride, Edge;
+  /** The newest frame, large. */
+  static int BigW, BigH, BigEdge; static byte[] big; static long bigAt = -1;
   static RECT area;
   static IntPtr window;
   static uint owner;
@@ -70,14 +75,16 @@ public static class AdgLive {
     double k = Math.Min(1.0, (double)Edge / Math.Max(1, Math.Max(aw, ah)));
     area = a;
     W = Math.Max(48, (int)Math.Round(aw * k / 2) * 2); H = Math.Max(48, (int)Math.Round(ah * k / 2) * 2); Stride = W * 4;
+    k = Math.Min(1.0, (double)BigEdge / Math.Max(1, Math.Max(aw, ah)));
+    BigW = Math.Max(48, (int)Math.Round(aw * k)); BigH = Math.Max(48, (int)Math.Round(ah * k)); big = null; bigAt = -1;
   }
 
-  public static object Start(long hwnd, int fps, int maxEdge, int seconds, bool minimized) {
+  public static object Start(long hwnd, int fps, int maxEdge, int bigEdge, int seconds, bool minimized) {
     Stop();
     var handle = new IntPtr(hwnd);
     if (!IsWindow(handle)) throw new Exception("窗口已经关掉了");
     if (!minimized && IsIconic(handle)) throw new Exception("窗口最小化了");
-    window = handle; Edge = maxEdge;
+    window = handle; Edge = maxEdge; BigEdge = Math.Max(maxEdge, bigEdge);
     GetWindowThreadProcessId(handle, out owner);
     Size(Bounds(handle));
     lock (gate) ring.Clear();
@@ -91,12 +98,12 @@ public static class AdgLive {
     var t = thread; thread = null;
     if (t != null) t.Join(2000);
     Release();
-    lock (gate) ring.Clear();
+    lock (gate) { ring.Clear(); big = null; bigAt = -1; }
   }
 
   static void Loop(int fps, int seconds) {
     timeBeginPeriod(1);
-    Bitmap small = null, whole = null;
+    Bitmap small = null, large = null, whole = null; byte[] spare = null;
     try {
       double step = 1000.0 / fps, next = clock.Elapsed.TotalMilliseconds;
       while (running) {
@@ -110,16 +117,16 @@ public static class AdgLive {
         // Another size (a game going to its own resolution): the frames so far no longer match.
         if (small == null || Math.Abs(aw - (area.Right - area.Left)) > 2 || Math.Abs(ah - (area.Bottom - area.Top)) > 2) {
           lock (gate) { ring.Clear(); Size(a); }
-          if (small != null) small.Dispose();
-          small = new Bitmap(W, H, PixelFormat.Format32bppRgb);
+          if (small != null) { small.Dispose(); large.Dispose(); }
+          small = new Bitmap(W, H, PixelFormat.Format32bppRgb); large = new Bitmap(BigW, BigH, PixelFormat.Format32bppRgb); spare = null;
         }
         lock (gate) area = a;
-        using (var g = Graphics.FromImage(small)) {
+        using (var g = Graphics.FromImage(large)) {
           IntPtr d = g.GetHdc();
           SetStretchBltMode(d, 4); SetBrushOrgEx(d, 0, 0, IntPtr.Zero);
           if (GetForegroundWindow() == window) {
             IntPtr s = GetDC(IntPtr.Zero);
-            StretchBlt(d, 0, 0, W, H, s, a.Left, a.Top, aw, ah, 0x00CC0020);
+            StretchBlt(d, 0, 0, BigW, BigH, s, a.Left, a.Top, aw, ah, 0x00CC0020);
             ReleaseDC(IntPtr.Zero, s);
           } else {
             RECT full; GetWindowRect(window, out full);
@@ -128,28 +135,43 @@ public static class AdgLive {
             using (var gw = Graphics.FromImage(whole)) {
               IntPtr s = gw.GetHdc();
               PrintWindow(window, s, 2);
-              StretchBlt(d, 0, 0, W, H, s, a.Left - full.Left, a.Top - full.Top, aw, ah, 0x00CC0020);
+              StretchBlt(d, 0, 0, BigW, BigH, s, a.Left - full.Left, a.Top - full.Top, aw, ah, 0x00CC0020);
               gw.ReleaseHdc(s);
             }
           }
+          using (var gs = Graphics.FromImage(small)) {
+            IntPtr t = gs.GetHdc();
+            SetStretchBltMode(t, 4); SetBrushOrgEx(t, 0, 0, IntPtr.Zero);
+            StretchBlt(t, 0, 0, W, H, d, 0, 0, BigW, BigH, 0x00CC0020);
+            gs.ReleaseHdc(t);
+          }
           g.ReleaseHdc(d);
         }
-        Add(small, (long)t0, seconds);
+        spare = Add(small, large, spare, (long)t0, seconds);
         costMs = costMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
         next += step;
         double wait = next - clock.Elapsed.TotalMilliseconds;
         if (wait < -200) next = clock.Elapsed.TotalMilliseconds; else if (wait > 1) Thread.Sleep((int)wait);
       }
     } catch (Exception ex) { fault = ex.Message; }
-    finally { timeEndPeriod(1); if (small != null) small.Dispose(); if (whole != null) whole.Dispose(); }
+    finally { timeEndPeriod(1); if (small != null) { small.Dispose(); large.Dispose(); } if (whole != null) whole.Dispose(); }
   }
 
-  static void Add(Bitmap bmp, long at, int seconds) {
-    var px = new byte[Stride * H];
-    var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+  static byte[] Pixels(Bitmap bmp, byte[] px) {
+    var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+    if (px == null) px = new byte[data.Stride * bmp.Height];
     Marshal.Copy(data.Scan0, px, 0, px.Length);
     bmp.UnlockBits(data);
-    lock (gate) { ring.Add(new Frame { At = at, Px = px }); while (ring.Count > 1 && at - ring[0].At > seconds * 1000) ring.RemoveAt(0); }
+    return px;
+  }
+
+  /** @returns the large picture before this one, to be written over by the next: at ten a second new ones would keep the collector busy. */
+  static byte[] Add(Bitmap bmp, Bitmap large, byte[] spare, long at, int seconds) {
+    byte[] px = Pixels(bmp, null), full = Pixels(large, spare);
+    lock (gate) {
+      ring.Add(new Frame { At = at, Px = px }); while (ring.Count > 1 && at - ring[0].At > seconds * 1000) ring.RemoveAt(0);
+      var old = big; big = full; bigAt = at; return old;
+    }
   }
 
   static Frame[] Last(int ms) {
@@ -170,14 +192,16 @@ public static class AdgLive {
     };
   }
 
-  /** With a label: written in the top left corner, so that a model shown many pictures can say which one it means. */
-  static string Jpeg(byte[] px, int quality, string label = null) {
-    using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppRgb)) {
-      var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+  /** With a label: written at the top in the middle, so that a model shown many pictures can say which one it means. Not in a corner: games have their back and close buttons there. */
+  static string Jpeg(byte[] px, int quality, string label = null, int w = 0, int h = 0) {
+    if (w == 0) { w = W; h = H; }
+    using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb)) {
+      var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
       Marshal.Copy(px, 0, data.Scan0, px.Length); bmp.UnlockBits(data);
       if (label != null) using (var g = Graphics.FromImage(bmp)) using (var font = new Font("Arial", 15, FontStyle.Bold, GraphicsUnit.Pixel)) {
         var size = g.MeasureString(label, font);
-        g.FillRectangle(Brushes.Black, 0, 0, size.Width + 4, size.Height + 2); g.DrawString(label, font, Brushes.White, 2, 1);
+        float left = (w - size.Width - 4) / 2;
+        g.FillRectangle(Brushes.Black, left, 0, size.Width + 4, size.Height + 2); g.DrawString(label, font, Brushes.White, left + 2, 1);
       }
       ImageCodecInfo codec = null;
       foreach (var c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") codec = c;
@@ -189,10 +213,13 @@ public static class AdgLive {
     }
   }
 
-  /** The last ms of frames as an MP4 played at one frame a second for a model that samples so (slow = fps; bitrate 0: no MP4) or as some JPEGs spread evenly over them, and the last of them as a JPEG. */
-  public static Dictionary<string, object> Look(int ms, int fps, double slow, int bitrate, int earlier, int quality, string label) {
-    var frames = Last(ms);
-    return Pack(frames, fps, slow, bitrate, earlier, quality, label);
+  /** The last ms of frames as an MP4 played at one frame a second for a model that samples so (slow = fps; bitrate 0: no MP4) or as some JPEGs spread evenly over them, and the last of them as a JPEG, large if asked. */
+  public static Dictionary<string, object> Look(int ms, int fps, double slow, int bitrate, int earlier, int quality, string label, bool sharp) {
+    Frame[] frames; byte[] full = null; int w = 0, h = 0;
+    lock (gate) { frames = Last(ms); if (sharp && big != null && bigAt == frames[frames.Length - 1].At) { full = (byte[])big.Clone(); w = BigW; h = BigH; } }
+    var look = Pack(frames, fps, slow, bitrate, earlier, quality, label);
+    if (full != null) look["still"] = Jpeg(full, quality, label, w, h);
+    return look;
   }
 
   static Dictionary<string, object> Pack(Frame[] frames, int fps, double slow, int bitrate, int earlier, int quality = 85, string label = null) {
@@ -229,35 +256,112 @@ public static class AdgLive {
     return Pack(frames.ToArray(), 10, 10, bitrate, earlier);
   }
 
-  /**
-   * Where the thing at (x, y) of the frame taken at 'at' is in the newest frame: its patch followed frame by frame.
-   * A click then lands where the thing is now, not where the model saw it seconds ago; lost: it is gone or changed.
-   * @returns found, x, y (small-picture pixels), how far it moved and the match (mean difference per channel, 0 = same).
-   */
-  public static Dictionary<string, object> Track(long at, int x, int y, int half, int reach) {
-    Frame[] all; lock (gate) all = ring.ToArray();
-    int s = 0; while (s < all.Length && all[s].At < at) s++;
-    if (s >= all.Length || all[s].At != at) throw new Exception("那一帧已经不在缓冲里了");
-    x = Math.Max(half, Math.Min(W - 1 - half, x)); y = Math.Max(half, Math.Min(H - 1 - half, y));
-    int cx = x, cy = y; double score = 0; byte[] prev = all[s].Px; int px = x, py = y;
-    for (int n = s + 1; n < all.Length; n++) {
-      int bx = cx, by = cy; double best = Match(all[s].Px, x, y, all[n].Px, cx, cy, half, reach, ref bx, ref by);
-      if (best > 14) { int qx = cx, qy = cy; double q = Match(prev, px, py, all[n].Px, cx, cy, half, reach, ref qx, ref qy); if (q < best * 0.6) { best = q; bx = qx; by = qy; } }
-      if (best > 30) return new Dictionary<string, object> { { "found", false }, { "score", Math.Round(best, 1) }, { "frames", n - s } };
-      cx = bx; cy = by; score = best; prev = all[n].Px; px = cx; py = cy;
-    }
-    return new Dictionary<string, object> { { "found", true }, { "x", cx }, { "y", cy }, { "moved", Math.Round(Math.Sqrt((cx - x) * (cx - x) + (cy - y) * (cy - y))) }, { "score", Math.Round(score, 1) }, { "frames", all.Length - 1 - s } };
+  /** A frame drawn by a test instead of recorded. */
+  public static void Feed(long at, int width, int height, byte[] px) {
+    if (running) throw new Exception("正在录制");
+    lock (gate) { if (W != width || H != height) ring.Clear(); W = width; H = height; Stride = W * 4; ring.Add(new Frame { At = at, Px = px }); }
   }
 
-  static double Match(byte[] a, int ax, int ay, byte[] b, int bx, int by, int half, int reach, ref int ox, ref int oy) {
-    double best = double.MaxValue; int fx = bx, fy = by;
+  /**
+   * Where the thing at (x, y) of the frame taken at 'at' is now: a click then lands on it, not where the model saw it seconds ago.
+   * Most of what is clicked stands still, often in front of a world that moves (buttons and icons over a 3D scene): what is still in
+   * its place is clicked there. Only what has left it is followed, its patch frame by frame; lost: it is gone or changed.
+   * @returns found, x, y (small-picture pixels), how far it moved and the match (mean difference per channel, 0 = same).
+   */
+  public static Dictionary<string, object> Track(long at, double x, double y) {
+    Frame[] all; int w, h; lock (gate) { all = ring.ToArray(); w = W; h = H; }
+    int s = 0; while (s < all.Length && all[s].At < at) s++;
+    if (s >= all.Length || all[s].At != at) throw new Exception("那一帧已经不在缓冲里了");
+    int px = Math.Max(0, Math.Min(w - 1, (int)x)), py = Math.Max(0, Math.Min(h - 1, (int)y));
+    if (Stays(all, s, px, py)) return Place(x, y, 0, 0, 0, all.Length - 1 - s);
+    // Sizes are for a picture 768 wide.
+    int u = Math.Max(1, (int)Math.Round(Math.Max(w, h) / 768.0)), half = 18 * u, reach = 24 * u;
+    // The patch has to lie inside the picture; the place in it stays where it was.
+    int x0 = Math.Max(half, Math.Min(w - 1 - half, px)), y0 = Math.Max(half, Math.Min(h - 1 - half, py));
+    int cx = x0, cy = y0; double score = 0; byte[] prev = all[s].Px; int lx = x0, ly = y0;
+    for (int n = s + 1; n < all.Length; n++) {
+      int bx = cx, by = cy; double best = Match(all[s].Px, x0, y0, all[n].Px, cx, cy, half, reach, u, ref bx, ref by);
+      if (best > 14) { int qx = cx, qy = cy; double q = Match(prev, lx, ly, all[n].Px, cx, cy, half, reach, u, ref qx, ref qy); if (q < best * 0.6) { best = q; bx = qx; by = qy; } }
+      if (best > 30) return new Dictionary<string, object> { { "found", false }, { "score", Math.Round(best, 1) }, { "frames", n - s } };
+      cx = bx; cy = by; score = best; prev = all[n].Px; lx = cx; ly = cy;
+    }
+    return Place(x + cx - x0, y + cy - y0, cx - x0, cy - y0, score, all.Length - 1 - s);
+  }
+
+  static Dictionary<string, object> Place(double x, double y, int dx, int dy, double score, int frames) {
+    return new Dictionary<string, object> { { "found", true }, { "x", Math.Round(x, 2) }, { "y", Math.Round(y, 2) }, { "moved", Math.Round(Math.Sqrt(dx * dx + dy * dy)) }, { "score", Math.Round(score, 1) }, { "frames", frames } };
+  }
+
+  static int Apart(byte[] a, byte[] b, int p) { return Math.Max(Math.Abs(a[p] - b[p]), Math.Max(Math.Abs(a[p + 1] - b[p + 1]), Math.Abs(a[p + 2] - b[p + 2]))); }
+
+  /** Whether what was at (x, y) of frame s is still there, going by a small box around it in some of the frames since. */
+  static bool Stays(Frame[] all, int s, int x, int y) {
+    int last = all.Length - 1; if (last == s) return true;
+    byte[] a = all[s].Px; int u = Math.Max(1, (int)Math.Round(Math.Max(W, H) / 768.0));
+    var since = new List<byte[]>(); int count = Math.Min(6, last - s);
+    for (int i = 1; i <= count; i++) since.Add(all[s + (int)Math.Round((last - s) * (double)i / count)].Px);
+    var near = new Box(a, since, x, y, 7 * u, 2 * u);
+    if (near.Same >= near.Total * 0.95) return true;
+    // Its signs (letters, edges) are all still there while the rest may change: a see-through button.
+    if (near.Kept >= near.Total * 0.06 && near.Kept >= near.Signs * 0.6 && near.InnerKept >= near.Inner * 0.4) return true;
+    // Everything around has moved and a few signs have not: they are in front of the world, and so is an empty spot beside them.
+    // A little outside the button counts too: a model aims a few pixels off, and following the world from there ends far away.
+    if (Around(a, since, x, y, u) >= 0.4 && (near.Holds(0.06) || new Box(a, since, x, y, 14 * u, u).Holds(0.03))) return true;
+    // The same picture brighter or darker: a button that glows.
+    return near.Alike >= 0.9;
+  }
+
+  /** What became of the pixels around a place: the same all the time; those that differ from the box's own middle colour (signs), and which of them were kept; how alike its first and last look are apart from brightness. */
+  sealed class Box {
+    public int Total, Same, Signs, Kept, Inner, InnerKept, Lost, Strange; public double Alike;
+    /** Enough signs kept, and not by chance: on another page that opened here, their colour is missing in places and turns up in others. */
+    public bool Holds(double part) { return Kept >= Total * part && Kept > Lost + Strange; }
+    public Box(byte[] a, List<byte[]> since, int x, int y, int half, int core) {
+      byte[] now = since[since.Count - 1];
+      int left = Math.Max(0, x - half), right = Math.Min(W - 1, x + half), top = Math.Max(0, y - half), bottom = Math.Min(H - 1, y + half);
+      Total = (right - left + 1) * (bottom - top + 1);
+      var bins = new int[3, 256];
+      for (int v = top; v <= bottom; v++) for (int w = left; w <= right; w++) for (int c = 0; c < 3; c++) bins[c, a[v * Stride + w * 4 + c]]++;
+      var middle = new int[3]; for (int c = 0; c < 3; c++) { int sum = 0, m = 0; while ((sum += bins[c, m]) * 2 < Total) m++; middle[c] = m; }
+      double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0; var sign = new double[3];
+      for (int v = top; v <= bottom; v++) for (int w = left; w <= right; w++) {
+        int p = v * Stride + w * 4, most = 0; foreach (var f in since) most = Math.Max(most, Apart(a, f, p));
+        if (most <= 10) Same++;
+        if (Math.Max(Math.Abs(a[p] - middle[0]), Math.Max(Math.Abs(a[p + 1] - middle[1]), Math.Abs(a[p + 2] - middle[2]))) >= 35) { Signs++; if (most <= 25) { Kept++; for (int c = 0; c < 3; c++) sign[c] += a[p + c]; } }
+        if (Math.Abs(w - x) <= core && Math.Abs(v - y) <= core) { Inner++; if (most <= 25) InnerKept++; }
+        double la = a[p] + 2 * a[p + 1] + a[p + 2], lb = now[p] + 2 * now[p + 1] + now[p + 2]; sa += la; sb += lb; saa += la * la; sbb += lb * lb; sab += la * lb;
+      }
+      for (int v = top; v <= bottom && Kept > 0; v++) for (int w = left; w <= right; w++) {
+        int p = v * Stride + w * 4; bool then = true, still = true;
+        for (int c = 0; c < 3; c++) { double k = sign[c] / Kept; if (Math.Abs(a[p + c] - k) > 40) then = false; if (Math.Abs(now[p + c] - k) > 40) still = false; }
+        if (then && !still) Lost++; else if (still && !then) Strange++;
+      }
+      double va = saa / Total - sa / Total * (sa / Total), vb = sbb / Total - sb / Total * (sb / Total);
+      Alike = va > 24 * 24 && vb > 24 * 24 ? (sab / Total - sa / Total * (sb / Total)) / Math.Sqrt(va * vb) : 0;
+    }
+  }
+
+  /** How much of what is around a place has changed since (0-1). */
+  static double Around(byte[] a, List<byte[]> since, int x, int y, int u) {
+    int changed = 0, count = 0;
+    for (int dv = -36; dv <= 36; dv += 4) for (int dw = -36; dw <= 36; dw += 4) {
+      if (Math.Abs(dv) < 16 && Math.Abs(dw) < 16) continue;
+      int w = x + dw * u, v = y + dv * u; if (w < 0 || v < 0 || w >= W || v >= H) continue;
+      int p = v * Stride + w * 4, most = 0; foreach (var f in since) most = Math.Max(most, Apart(a, f, p));
+      count++; if (most > 25) changed++;
+    }
+    return count == 0 ? 0 : (double)changed / count;
+  }
+
+  static double Match(byte[] a, int ax, int ay, byte[] b, int bx, int by, int half, int reach, int u, ref int ox, ref int oy) {
+    double best = double.MaxValue; int fx = bx, fy = by, grid = 3 * u;
     for (int pass = 0; pass < 2; pass++) {
-      int step = pass == 0 ? 3 : 1, r = pass == 0 ? reach : 2, mx = fx, my = fy;
+      int step = pass == 0 ? grid : 1, r = pass == 0 ? reach : grid - 1, mx = fx, my = fy;
       for (int dy = -r; dy <= r; dy += step) for (int dx = -r; dx <= r; dx += step) {
         int tx = mx + dx, ty = my + dy; if (tx < half || ty < half || tx >= W - half || ty >= H - half) continue;
         long sum = 0; int count = 0;
-        for (int v = -half; v <= half; v += 3) { int p = (ay + v) * Stride + (ax - half) * 4, q = (ty + v) * Stride + (tx - half) * 4; for (int u = -half; u <= half; u += 3, p += 12, q += 12) { sum += Math.Abs(a[p] - b[q]) + Math.Abs(a[p + 1] - b[q + 1]) + Math.Abs(a[p + 2] - b[q + 2]); count += 3; } }
-        double d = (double)sum / count + 0.02 * Math.Sqrt((tx - bx) * (tx - bx) + (ty - by) * (ty - by)); // the nearer of two that look the same
+        for (int v = -half; v <= half; v += grid) { int p = (ay + v) * Stride + (ax - half) * 4, q = (ty + v) * Stride + (tx - half) * 4; for (int k = -half; k <= half; k += grid, p += 4 * grid, q += 4 * grid) { sum += Math.Abs(a[p] - b[q]) + Math.Abs(a[p + 1] - b[q + 1]) + Math.Abs(a[p + 2] - b[q + 2]); count += 3; } }
+        double d = (double)sum / count + 0.02 / u * Math.Sqrt((tx - bx) * (tx - bx) + (ty - by) * (ty - by)); // the nearer of two that look the same
         if (d < best) { best = d; fx = tx; fy = ty; }
       }
     }
@@ -390,12 +494,15 @@ public static class AdgLive {
   }
   static void After() { sent = true; expected = null; quietUntil = clock.Elapsed.TotalMilliseconds + 150; }
 
-  static int[] Screen(int x, int y) {
-    lock (gate) return new int[] { area.Left + (int)Math.Round((double)x * (area.Right - area.Left) / W), area.Top + (int)Math.Round((double)y * (area.Bottom - area.Top) / H) };
+  static int[] Screen(double x, double y) {
+    lock (gate) {
+      int w = area.Right - area.Left, h = area.Bottom - area.Top;
+      return new int[] { area.Left + Math.Max(0, Math.Min(w - 1, (int)(x * w / W))), area.Top + Math.Max(0, Math.Min(h - 1, (int)(y * h / H))) };
+    }
   }
 
   /** x, y in the small picture. Pressed for a moment: a game that reads the mouse once a frame misses a click without length. */
-  public static void Click(int x, int y, bool right, int times) {
+  public static void Click(double x, double y, bool right, int times) {
     Before();
     try {
       var p = Screen(x, y); SetCursorPos(p[0], p[1]); Thread.Sleep(20);
@@ -403,7 +510,7 @@ public static class AdgLive {
     } finally { After(); }
   }
 
-  public static void Drag(int x1, int y1, int x2, int y2, int ms) {
+  public static void Drag(double x1, double y1, double x2, double y2, int ms) {
     Before();
     try {
       var a = Screen(x1, y1); var b = Screen(x2, y2);
@@ -413,7 +520,7 @@ public static class AdgLive {
     } finally { After(); }
   }
 
-  public static void Scroll(int x, int y, int notches) {
+  public static void Scroll(double x, double y, int notches) {
     Before();
     try { var p = Screen(x, y); SetCursorPos(p[0], p[1]); Mouse(0x800, 0, 0, notches * 120); } finally { After(); }
   }
@@ -443,20 +550,22 @@ public static class AdgLive {
 
 static class LiveProgram {
   static int I(Dictionary<string, object> d, string k, int fallback) { object v; return d.TryGetValue(k, out v) && v != null ? (int)Math.Round(Convert.ToDouble(v, CultureInfo.InvariantCulture)) : fallback; }
+  static double F(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToDouble(v, CultureInfo.InvariantCulture) : 0; }
   static ushort[] Keys(Dictionary<string, object> d) { var list = new List<ushort>(); foreach (object v in (System.Collections.IEnumerable)d["vks"]) list.Add(Convert.ToUInt16(v, CultureInfo.InvariantCulture)); return list.ToArray(); }
 
   static object Run(Dictionary<string, object> q) {
     switch ((string)q["op"]) {
-      case "start": return AdgLive.Start(Convert.ToInt64(q["hwnd"], CultureInfo.InvariantCulture), I(q, "fps", 10), I(q, "maxEdge", 768), I(q, "seconds", 8), I(q, "minimized", 0) != 0);
+      case "start": return AdgLive.Start(Convert.ToInt64(q["hwnd"], CultureInfo.InvariantCulture), I(q, "fps", 10), I(q, "maxEdge", 768), I(q, "bigEdge", 0), I(q, "seconds", 8), I(q, "minimized", 0) != 0);
       case "front": AdgLive.Front(); return true;
       case "again": AdgLive.Again(); return true;
       case "state": return AdgLive.State();
-      case "look": return AdgLive.Look(I(q, "ms", 1500), I(q, "fps", 10), I(q, "slow", 10), I(q, "bitrate", 1500000), I(q, "earlier", 0), I(q, "quality", 85), q.ContainsKey("label") ? (string)q["label"] : null);
+      case "look": return AdgLive.Look(I(q, "ms", 1500), I(q, "fps", 10), I(q, "slow", 10), I(q, "bitrate", 1500000), I(q, "earlier", 0), I(q, "quality", 85), q.ContainsKey("label") ? (string)q["label"] : null, q.ContainsKey("sharp") && (bool)q["sharp"]);
       case "sample": { var words = new List<string>(); foreach (object w in (System.Collections.IEnumerable)q["words"]) words.Add((string)w); return AdgLive.Sample(words.ToArray(), I(q, "bitrate", 800000), I(q, "earlier", 0)); }
-      case "track": return AdgLive.Track(Convert.ToInt64(q["at"], CultureInfo.InvariantCulture), I(q, "x", 0), I(q, "y", 0), 18, 24);
-      case "click": AdgLive.Click(I(q, "x", 0), I(q, "y", 0), q.ContainsKey("right") && (bool)q["right"], I(q, "times", 1)); return true;
-      case "drag": AdgLive.Drag(I(q, "x1", 0), I(q, "y1", 0), I(q, "x2", 0), I(q, "y2", 0), I(q, "ms", 400)); return true;
-      case "scroll": AdgLive.Scroll(I(q, "x", 0), I(q, "y", 0), I(q, "notches", 0)); return true;
+      case "feed": AdgLive.Feed(Convert.ToInt64(q["at"], CultureInfo.InvariantCulture), I(q, "width", 0), I(q, "height", 0), Convert.FromBase64String((string)q["px"])); return true;
+      case "track": return AdgLive.Track(Convert.ToInt64(q["at"], CultureInfo.InvariantCulture), F(q, "x"), F(q, "y"));
+      case "click": AdgLive.Click(F(q, "x"), F(q, "y"), q.ContainsKey("right") && (bool)q["right"], I(q, "times", 1)); return true;
+      case "drag": AdgLive.Drag(F(q, "x1"), F(q, "y1"), F(q, "x2"), F(q, "y2"), I(q, "ms", 400)); return true;
+      case "scroll": AdgLive.Scroll(F(q, "x"), F(q, "y"), I(q, "notches", 0)); return true;
       case "move": AdgLive.Move(I(q, "dx", 0), I(q, "dy", 0)); return true;
       case "keyDown": AdgLive.Key(Keys(q), false); return true;
       case "keyUp": AdgLive.Key(Keys(q), true); return true;

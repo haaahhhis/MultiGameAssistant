@@ -56,7 +56,12 @@ const MAX_LINES = 12
 const MAX_FAILURES = 3
 const STATE_EVERY_MS = 300
 
-/** For a model that is asked afresh at every look. */
+/**
+ * For a model that is asked afresh at every look. The line `see` is for the
+ * model itself: without it one that does not think clicks again though the
+ * picture shows it is done (deepseek-v4.1-flash-1214, 13 times of 15). Reading
+ * out what tells it is what helps; a word on how things stand helped by half.
+ */
 export function systemPrompt(delaySeconds: number, kind: Exclude<LookKind, 'newest'>): string {
   const video = kind === 'video'
   const picture = video ? 'THE PICTURE' : 'THE NEWEST PICTURE'
@@ -68,7 +73,8 @@ export function systemPrompt(delaySeconds: number, kind: Exclude<LookKind, 'newe
 Your answer is run line by line while you write it. Your commands reach the game about ${delaySeconds.toFixed(1)} s after the ${video ? '' : 'newest '}picture.
 - Clicks: give the place of the thing IN ${picture}, even if it moves. The program follows it and clicks where it is by then. Do not aim ahead.
 - Keys and movement: nothing corrects them. Work out from the ${video ? 'video' : 'pictures'} what the situation will be ${delaySeconds.toFixed(1)} s after the ${video ? '' : 'newest '}picture and act for that moment.
-Answer ONLY with command lines, at most 5, no explanations:
+Answer ONLY with command lines, at most 5, no explanations. The first is always see:
+see TEXT                   the part of the newest picture that tells whether the goal is reached, as it stands there (its words, or how it looks), then "reached" or "not yet". After reached the next line is done
 ${COMMANDS}`
 }
 
@@ -152,7 +158,8 @@ export async function fly(options: PilotOptions): Promise<Flight> {
   /** One look and its answer. */
   const turn = async (): Promise<void> => {
     const t0 = performance.now()
-    const look = await device.look(kind)
+    // A model on an open connection is shown one after another, and remembers them all: those stay small.
+    const look = await device.look(kind, { sharp: kind !== 'newest' })
     looks++
     firstAt ??= look.at
     const splitter = new LineSplitter()
@@ -162,7 +169,7 @@ export async function fly(options: PilotOptions): Promise<Flight> {
     if (over()) cancel()
     let stalled = false
     const stall = setTimeout(() => { stalled = true; cancel() }, stallMs)
-    let lines = 0, sent = 0, first = true
+    let lines = 0, sent = 0, first = true, seen = ''
     let queue: Promise<void> = Promise.resolve()
 
     const one = async (raw: string): Promise<void> => {
@@ -188,9 +195,11 @@ export async function fly(options: PilotOptions): Promise<Flight> {
     }
     const take = (raw: string): void => {
       if (raw.trim() === '' || ++lines > MAX_LINES) return
+      clearTimeout(stall)
+      const see = /^\W*see\b\s*[:：]?\s*(.*)$/i.exec(raw)
+      if (see !== null) { seen = see[1]!.trim(); return }
       if (first) {
         first = false
-        clearTimeout(stall)
         const ms = performance.now() - t0
         delays.push(ms)
         delay = delay * 0.6 + ms / 1000 * 0.4
@@ -208,6 +217,8 @@ export async function fly(options: PilotOptions): Promise<Flight> {
         onText: text => { for (const line of splitter.push(text)) take(line) },
       })
       for (const line of splitter.end()) take(line)
+      // It said that the goal is reached and left it at that.
+      if (first && /\breached\W*$/i.test(seen) && !/\bnot\b[^.。]*$/i.test(seen)) take(`done ${seen.replace(/\W*reached\W*$/i, '')}`)
       tokens.input += used.input
       tokens.output += used.output
       if (lines === 0) throw new Error('模型没有返回操作')

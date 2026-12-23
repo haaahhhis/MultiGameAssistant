@@ -77,7 +77,7 @@ test('an answer that does not come, a turn without a call and a lost connection 
   const d = device()
   const flight = await run(d.it, model(), { stallMs: 200 })
   assert.equal(flight.outcome, 'done')
-  assert.deepEqual(d.log, ['click 0 0', 'click 767 431'])
+  assert.deepEqual(d.log, ['click 0 0', 'click 768 432'])
   assert.deepEqual(server.pictures.map(p => p.connection), [0, 1, 1, 2, 2, 3])
   assert.deepEqual(server.problems, [])
   const recent = flight.recent.join('\n')

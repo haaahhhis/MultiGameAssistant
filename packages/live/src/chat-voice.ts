@@ -157,7 +157,7 @@ export class ChatVoice implements VoiceLink {
       const lines = new LineSplitter()
       try {
         const tokens = await this.model.ask({
-          system: linesPrompt(this.delay), text: this.text(look.n, sound.length > 0), look, takes: this.takes, ...(sound.length === 0 ? {} : { sound: wav(sound) }),
+          system: linesPrompt(this.delay), text: this.text(sound.length > 0), look, takes: this.takes, ...(sound.length === 0 ? {} : { sound: wav(sound) }),
           signal: AbortSignal.any([mine.signal, AbortSignal.timeout(this.answerMs)]), onText: text => lines.push(text).forEach(line),
         })
         lines.end().forEach(line)
@@ -192,11 +192,10 @@ export class ChatVoice implements VoiceLink {
 
   private next(): string { return `line-${++this.calls}` }
 
-  private text(n: number, recorded: boolean): string {
+  private text(recorded: boolean): string {
     return [
       this.talk.length === 0 ? 'Nothing has happened so far.' : `What happened so far, oldest first:\n${this.talk.join('\n')}`,
       recorded ? 'The recording is what was said just now: begin with heard.' : 'Nobody has spoken since. This is how the window looks after your last commands.',
-      `The newest picture is #${n}.`,
     ].join('\n\n')
   }
 }

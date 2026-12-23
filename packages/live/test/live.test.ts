@@ -63,6 +63,9 @@ test('command lines: written several ways, and refused when wrong or when they l
   assert.deepEqual(parseLine('turn -200 0'), { op: 'turn', dx: -200, dy: 0 })
   assert.deepEqual(parseLine('done 到了传送点'), { op: 'done', text: '到了传送点' })
   for (const none of ['', '```', '# note', 'I will click the circle', '点击 1 2']) assert.equal(parseLine(none), undefined, none)
+  // A box around the thing, as some models point: its middle.
+  assert.deepEqual(parseLine('click 100 200 300 260'), { op: 'click', x: 200, y: 230, right: false, times: 1 })
+  assert.deepEqual(parseLine('click [100, 200, 300, 260] double'), { op: 'click', x: 200, y: 230, right: false, times: 2 })
   assert.throws(() => parseLine('click 1200 10'), /0–1000/)
   assert.throws(() => parseLine('click here'), /不是数字/)
   assert.throws(() => parseLine('click 5'), /不是数字/)
@@ -100,10 +103,22 @@ test('done in the same answer as an input does not count: the picture it was sai
   assert.match(model.asked[1]!.text, /look at the result first/)
 })
 
+test('a model says first what it sees: that is no command, and what follows runs', async () => {
+  const d = device()
+  const model = script(['see 按钮还在 not yet\nclick 10 10\n', 'see Last clicked 已变 reached\ndone：完成了\n'])
+  const flight = await run(d.it, model)
+  assert.match(model.asked[0]!.system, /The first is always see:/)
+  assert.deepEqual([flight.outcome, flight.text, flight.looks, flight.actions], ['done', '完成了', 2, 1])
+  assert.deepEqual(flight.recent, ['click 10 10'])
+  // Reached, and nothing after it: done. Not reached, and nothing after it: another look.
+  const short = await run(device().it, script(['see 还没变 not yet\n', 'see 还没变, not reached\n', 'see Last clicked: OK reached']))
+  assert.deepEqual([short.outcome, short.text, short.looks, short.actions], ['done', 'Last clicked: OK', 3, 0])
+})
+
 test('commands run in order, each before the next', async () => {
   const d = device({ click: async () => { await new Promise(r => setTimeout(r, 30)); d.log.push('clicked') } })
   await run(d.it, script(['click 1 1\nkey a\nscroll 500 500 3\ndrag 0 0 1000 1000 200\n', 'done\n']))
-  assert.deepEqual(d.log.slice(0, 5), ['clicked', 'down 65', 'up 65', 'scroll 384 216 -3', 'drag 5 0 767 431 200'])
+  assert.deepEqual(d.log.slice(0, 5), ['clicked', 'down 65', 'up 65', 'scroll 384 216 -3', 'drag 5 0 768 432 200'])
 })
 
 test('the person taking the mouse ends it at once, in the middle of a long hold, and every key is let go', async () => {
@@ -166,7 +181,10 @@ test('an answer that does not come is dropped for a fresh look with nothing held
 test('a model that takes pictures is shown them with their times, and told of no video', async () => {
   const kinds: LookKind[] = []
   const model = { ...script(['click 500 500\n', 'done 好了\n']), takes: 'pictures' as const }
-  const flight = await run(device({ look: async kind => { kinds.push(kind); return PICTURES } }).it, model)
+  const sharp: unknown[] = []
+  const flight = await run(device({ look: async (kind, options) => { kinds.push(kind); sharp.push(options?.sharp); return PICTURES } }).it, model)
+  // The one it goes by is large; the last look, for the agent, is not.
+  assert.deepEqual([sharp[0], sharp.at(-1)], [true, undefined])
   assert.equal(flight.outcome, 'done')
   assert.deepEqual(kinds, ['pictures', 'pictures', 'newest'])
   assert.match(model.asked[0]!.text, /^Goal: 点红色的圆\nPictures taken, in seconds before the newest: 1\.5, 0\.7, 0\n/)
