@@ -9,7 +9,11 @@
  * one call of its own (`pending_changes` apply) without the arguments (a whole pack) passing through
  * its conversation; the tool then runs as the lead's, asking the user where 设置 → 权限 says so.
  *
- * Kept in `<dataDir>/held-changes.json`; decided ones and anything older than a week drop out.
+ * A change that failed when its lead made it stays: the reason may lie outside the call (a plugin not
+ * loaded, a file in use, the user away from the approval), and the call, a whole pack at times, is
+ * only kept here. The lead makes it again or drops it.
+ *
+ * Kept in `<dataDir>/held-changes.json`; made or dropped ones and anything older than a week drop out.
  */
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -43,6 +47,9 @@ export interface HeldChange {
 export const HELD_FOR_MS = 7 * 24 * 60 * 60_000
 const MAX_KEPT = 300
 
+/** Still the lead's to make or drop: not decided yet, or it failed when made. */
+const open = (change: HeldChange): boolean => change.state === 'held' || change.state === 'failed'
+
 export class HeldChanges {
   readonly #items = new Map<string, HeldChange>()
   readonly #file: string | undefined
@@ -55,7 +62,7 @@ export class HeldChanges {
     if (file === undefined) return
     try {
       const saved = JSON.parse(readFileSync(file, 'utf8')) as unknown
-      if (Array.isArray(saved)) for (const item of saved as HeldChange[]) if (typeof item?.id === 'string' && item.state === 'held') this.#items.set(item.id, item)
+      if (Array.isArray(saved)) for (const item of saved as HeldChange[]) if (typeof item?.id === 'string' && open(item)) this.#items.set(item.id, item)
     } catch {
       // none yet
     }
@@ -73,10 +80,10 @@ export class HeldChanges {
     return change
   }
 
-  /** The undecided changes a lead's conversation (or another of the same agent's, `sameAgent`) holds, oldest first. */
+  /** The changes a lead's conversation (or another of the same agent's, `sameAgent`) still has to make or drop, oldest first. */
   waiting(lead: string, sameAgent: (a: string, b: string) => boolean = (a, b) => a === b): HeldChange[] {
     const since = this.#now() - HELD_FOR_MS
-    return [...this.#items.values()].filter(c => c.state === 'held' && c.at >= since && sameAgent(c.lead, lead))
+    return [...this.#items.values()].filter(c => open(c) && c.at >= since && sameAgent(c.lead, lead))
   }
 
   get(id: string): HeldChange | undefined {
@@ -98,8 +105,8 @@ export class HeldChanges {
   #save(): void {
     const file = this.#file
     if (file === undefined) return
-    // Only what is still to decide is kept across restarts.
-    const items = [...this.#items.values()].filter(c => c.state === 'held')
+    // Only what is still to make or drop is kept across restarts.
+    const items = [...this.#items.values()].filter(open)
     this.#saving = this.#saving.then(async () => {
       mkdirSync(dirname(file), { recursive: true })
       await writeFileAtomic(file, `${JSON.stringify(items)}\n`)
@@ -142,6 +149,9 @@ const Args = z.object({
   reason: z.string().trim().max(500).nullish(),
 })
 
+/** What a lead is told of changes that failed. */
+const FAILED_NOTE = '没有成功的还留着，内容没有丢：原因在内容以外的（插件没加载、文件被占用、没等到批准），排除后再 apply 一次；内容本身要改的，让子 agent 改好重新提交，再 discard 这一条；用户拒绝的，用户改口以前不要再 apply。'
+
 const MAX_FULL = 20_000
 const MAX_OUTCOME = 600
 
@@ -156,7 +166,7 @@ export function pendingChangesTool(deps: PendingDeps): ToolDefinition {
     name: 'pending_changes',
     description: [
       '待定改动：你的子 agent 要做、但要你决定的改动（安装、更新、删除脚本，写脚本包，改脚本配置，改流水线和定时，存技能，加游戏或日常周常），软件替它记下、没有执行；子 agent 交回时会在「需要决定的」里写上编号。',
-      'action=list 列出还没决定的（带 id 看这一条的完整参数）；apply 按 ids 的顺序执行，结果逐条返回；discard 放弃，reason 写为什么。',
+      'action=list 列出还没决定的（带 id 看这一条的完整参数）；apply 按 ids 的顺序执行，结果逐条返回，没有成功的还留着、可以再 apply；discard 放弃，reason 写为什么。',
       '用户已经明确要这样改的（交给你的事就是这个），直接 apply；用户没说过的、收不回的（删脚本、删记录），先问用户；没人可问（软件自动交给你的事）时按你的判断，在结论里说明。',
     ].join(''),
     parameters: {
@@ -184,17 +194,20 @@ export function pendingChangesTool(deps: PendingDeps): ToolDefinition {
         if (id) {
           const change = deps.store.get(id)
           if (!mine(change)) throw new Error(`没有这一条待定改动：${id}`)
-          return { id: change.id, state: change.state, tool: change.tool, kind: change.areaTitle, args: clip(JSON.stringify(change.args, null, 1), MAX_FULL) }
+          return { id: change.id, state: change.state, tool: change.tool, kind: change.areaTitle, ...(change.state === 'failed' ? { failed: clip(change.outcome ?? '', MAX_OUTCOME) } : {}), args: clip(JSON.stringify(change.args, null, 1), MAX_FULL) }
         }
         const waiting = deps.store.waiting(lead, sameAgent)
         if (waiting.length === 0) return { waiting: [], note: '没有待定改动。' }
-        return { waiting: waiting.map(c => ({ id: c.id, kind: c.areaTitle, tool: c.tool, summary: c.summary })) }
+        return {
+          waiting: waiting.map(c => ({ id: c.id, kind: c.areaTitle, tool: c.tool, summary: c.summary, ...(c.state === 'failed' ? { failed: clip(c.outcome ?? '', MAX_OUTCOME) } : {}) })),
+          ...(waiting.some(c => c.state === 'failed') ? { note: FAILED_NOTE } : {}),
+        }
       }
       if (!ids || ids.length === 0) throw new Error(`${action} 要写 ids`)
       const changes = ids.map(want => deps.store.get(want))
       const unknown = ids.filter((_, i) => !mine(changes[i]))
       if (unknown.length > 0) throw new Error(`没有这些待定改动：${unknown.join('、')}`)
-      const decided = (changes as HeldChange[]).filter(c => c.state !== 'held')
+      const decided = (changes as HeldChange[]).filter(c => !open(c))
       if (decided.length > 0) throw new Error(`这些已经决定过了：${decided.map(c => `${c.id}（${c.state}）`).join('、')}`)
       if (action === 'discard') {
         for (const change of changes as HeldChange[]) deps.store.settle(change.id, 'discarded', reason ?? '')
@@ -212,7 +225,7 @@ export function pendingChangesTool(deps: PendingDeps): ToolDefinition {
           results.push({ id: change.id, tool: change.tool, ok: false, result: clip(why, MAX_OUTCOME) })
         }
       }
-      return { applied: results }
+      return { applied: results, ...(results.some(r => !r.ok) ? { note: FAILED_NOTE } : {}) }
     },
     presentCall: args => {
       const a = (args ?? {}) as { action?: unknown; ids?: unknown }

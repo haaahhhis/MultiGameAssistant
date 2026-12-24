@@ -18,6 +18,9 @@ export interface CompactOutcome {
   readonly message: string
 }
 
+/** dsh's compaction is not in the session's preset: this app's always has it, so another plugin took it out. */
+export const NO_COMPACTION = 'dsh 自带的对话压缩没有在运行（可能由别的插件接管了，比如 billion-context），这里不能手动压缩'
+
 interface AgentResolver { resolveAgent(sessionId: string): Promise<{ agent: unknown } | { error: { code?: string; message?: string } }> }
 interface CommandRunner { execute(agent: unknown, line: string, attachments: readonly never[], signal: AbortSignal): Promise<{ result: { kind: 'success' | 'error'; text?: string } } | undefined> }
 
@@ -29,7 +32,7 @@ export async function compactSession(ctx: Context, sessionId: string, signal: Ab
   const found = await agents.resolveAgent(sessionId)
   if ('error' in found) throw new Error(found.error.code === 'session/agent-busy' ? 'agent 正在工作，等它停下再压缩' : `打不开这个对话：${found.error.message ?? found.error.code ?? '未知原因'}`)
   const execution = await commands.execute(found.agent, '/compact', [], signal)
-  if (execution === undefined) throw new Error('这个对话的 agent 没有压缩功能')
+  if (execution === undefined) throw new Error(NO_COMPACTION)
   return compactOutcome(execution.result)
 }
 

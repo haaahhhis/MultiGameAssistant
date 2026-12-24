@@ -7,7 +7,9 @@
  * kept, older compacted once a task is over) and its archiving (summaries of
  * conversation older than some days leave the context too) are read each
  * time: they need no restart. Which model writes the summaries (the
- * conversation's own, or one picked here) is read at start too.
+ * conversation's own, or one picked here) is read at start too. Where another
+ * plugin of the same dsh took dsh's compaction over, the page says that its
+ * settings do nothing and locks them.
  */
 import { useEffect, useState } from 'react'
 import type { AdgClient } from '@adg/client-core'
@@ -19,7 +21,7 @@ import { desktop } from '../../desktop.ts'
 import { useModelCatalog, useStore } from '../../hooks.ts'
 import { errorText } from '../scripts/data.ts'
 
-type State = { settings: CompactionSettings; applied: CompactionSettings }
+type State = { settings: CompactionSettings; applied: CompactionSettings; available: boolean }
 
 type Summarizer = CompactionSettings['summarizer']
 const sameSummarizer = (a: Summarizer, b: Summarizer) => (a === null || b === null) ? a === b : a.provider === b.provider && a.model === b.model
@@ -81,6 +83,9 @@ export function CompactionPage({ client }: { client: AdgClient }) {
   }
 
   const picked = state?.settings.summarizer ?? null
+  /** dsh's compaction does not run here: nothing on it can be set. */
+  const off = state?.available === false
+  const locked = busy || off
   const missing = picked !== null && catalog !== null && !catalog.groups.some(g => g.id === picked.provider && g.models.some(m => m.id === picked.model))
 
   return (
@@ -92,10 +97,13 @@ export function CompactionPage({ client }: { client: AdgClient }) {
         <li>摘要可能漏掉或写错内容，而且不能撤销；</li>
         <li>界面上的聊天记录还在，只是 agent 看不到了。</li>
       </ul>
+      {off && (
+        <div className="notice warn-box left compaction-taken"><Icon name="alert" /><span>dsh 自带的对话压缩没有在运行，可能由这个 dsh 里的别的插件接管了（比如 billion-context）。对话照常能用，但下面的自动压缩、低上下文模式和 <kbd>/压缩</kbd> 现在都不起作用；要用它们，先在 dsh 里关掉那个插件，再重启 dsh。</span></div>
+      )}
       {state !== null && (
         <section className="card">
           <label className="check-label">
-            <input type="checkbox" checked={state.settings.auto} disabled={busy} onChange={e => void save({ ...state.settings, auto: e.target.checked })} />
+            <input type="checkbox" checked={state.settings.auto} disabled={locked} onChange={e => void save({ ...state.settings, auto: e.target.checked })} />
             对话太长时自动压缩
           </label>
           <p className="muted small">{state.settings.auto
@@ -103,7 +111,7 @@ export function CompactionPage({ client }: { client: AdgClient }) {
             : '已关闭：对话超过模型的上下文长度时会出错，需要手动压缩或开新对话。'}</p>
           <label className="field compaction-threshold">
             <span className="field-title">占满上下文的多少时压缩：<strong>{threshold ?? state.settings.threshold}%</strong>{(threshold ?? state.settings.threshold) === DEFAULT_COMPACTION_THRESHOLD ? '（默认）' : ''}</span>
-            <input type="range" min={MIN_COMPACTION_THRESHOLD} max={MAX_COMPACTION_THRESHOLD} step={5} value={threshold ?? state.settings.threshold} disabled={!state.settings.auto}
+            <input type="range" min={MIN_COMPACTION_THRESHOLD} max={MAX_COMPACTION_THRESHOLD} step={5} value={threshold ?? state.settings.threshold} disabled={!state.settings.auto || off}
               aria-label="压缩阈值（百分比）" onChange={e => setThreshold(Number(e.target.value))} />
             <span className="muted small">调低：压缩得早，回复快、花费少，但记得的细节少；调高：记得的多，但更可能临时压缩一大段。100% 是到上下文快满时才压缩（会留出回复的空间）。</span>
             {(threshold ?? state.settings.threshold) < LOW_COMPACTION_THRESHOLD && state.settings.auto && (
@@ -112,7 +120,7 @@ export function CompactionPage({ client }: { client: AdgClient }) {
           </label>
           <label className="field compaction-summarizer">
             <span className="field-title">写摘要的模型</span>
-            <Select aria-label="写摘要的模型" value={keyOf(state.settings.summarizer)} disabled={busy || catalog === null}
+            <Select aria-label="写摘要的模型" value={keyOf(state.settings.summarizer)} disabled={locked || catalog === null}
               onChange={value => {
                 const [provider = '', model = ''] = value.split(SEP)
                 void save({ ...state.settings, summarizer: value === '' ? null : { provider, model } })
@@ -140,19 +148,19 @@ export function CompactionPage({ client }: { client: AdgClient }) {
       {state !== null && (
         <section className="card">
           <label className="check-label">
-            <input type="checkbox" checked={state.settings.lowContext} disabled={busy} onChange={e => void save({ ...state.settings, lowContext: e.target.checked })} />
+            <input type="checkbox" checked={state.settings.lowContext} disabled={locked} onChange={e => void save({ ...state.settings, lowContext: e.target.checked })} />
             低上下文模式
           </label>
           <p className="muted small">只保留最近 12 小时的对话，更早的在任务做完后压缩成摘要；对话安静超过 4 小时后再来新消息，会先把之前的内容压成摘要再开始，agent 从摘要起步、需要时再查原文。任务做完时，过长的工具输出（日志、运行记录）也会截成头尾。</p>
           <label className="check-label compaction-archive">
-            <input type="checkbox" checked={state.settings.archiveDays !== null} disabled={busy || !state.settings.lowContext}
+            <input type="checkbox" checked={state.settings.archiveDays !== null} disabled={locked || !state.settings.lowContext}
               onChange={e => void save({ ...state.settings, archiveDays: e.target.checked ? 7 : null })} />
             摘要也归档
           </label>
           {state.settings.archiveDays !== null && (
             <label className="field compaction-archive-days">
               <span className="field-title">对话过了多久，它的摘要就移出上下文</span>
-              <Select aria-label="多久以后归档" value={String(state.settings.archiveDays)} disabled={busy || !state.settings.lowContext}
+              <Select aria-label="多久以后归档" value={String(state.settings.archiveDays)} disabled={locked || !state.settings.lowContext}
                 onChange={value => void save({ ...state.settings, archiveDays: Number(value) })}
                 options={[...new Set<number>([...ARCHIVE_DAYS_CHOICES, state.settings.archiveDays])].sort((a, b) => a - b).map(days => ({ value: String(days), label: `${days} 天` }))} />
             </label>

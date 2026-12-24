@@ -29,6 +29,11 @@
  * `ptcSubagents` (in the same file, for the same reason: what the agents cost)
  * starts sub-agents under dsh's ptc preset, read when the service starts.
  *
+ * `available` in the answers: whether dsh's compaction runs in the app's
+ * agents at all. False when another plugin of the same dsh took it over
+ * (billion-context switches it off in every preset): these settings then do
+ * nothing, and neither does session/compact.
+ *
  * `summarizer` picks the model that writes the summaries (null: the
  * conversation's own), read when the service starts as well.
  */
@@ -86,7 +91,7 @@ export type CompactionSettings = z.infer<typeof CompactionSettings>
 /** What dsh asks a summary to fit in when nothing says less (dsh-compaction-basic's own default). */
 export const SUMMARY_MAX_TOKENS = 65536
 
-const State = z.object({ settings: CompactionSettings, applied: CompactionSettings })
+const State = z.object({ settings: CompactionSettings, applied: CompactionSettings, available: z.boolean() })
 
 export const CompactionRequests = {
   'compaction/get': {

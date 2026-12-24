@@ -60,6 +60,13 @@
  * (scripts/lib/standard-preset.mjs), so it reaches that group's engine. It
  * reads compaction.json each time (a stat, and the file only when it
  * changed), so turning it on or off applies at once.
+ *
+ * dsh's compaction is not a condition of the preset: in a dsh shared with
+ * other plugins, one that compresses conversations itself (billion-context)
+ * switches dsh's compaction off in every preset, this app's too. Declared in
+ * `inject`, that would keep the whole preset from loading and no conversation
+ * would open; so this part waits for it on its own, does nothing without it,
+ * and the gateway says so in 设置 → 对话压缩 (AdgGateway.compactionScope).
  */
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { readFileSync, statSync } from 'node:fs'
@@ -76,7 +83,8 @@ declare module '@deepseek-ai/dsh-llm/types' {
 }
 
 export const name = 'adg-low-context'
-export const inject = ['compaction']
+/** Nothing: see above, `apply` waits for dsh's compaction by itself. */
+export const inject: readonly string[] = []
 
 export interface Config {
   /** compaction.json in the app's data. */
@@ -788,7 +796,26 @@ export function taskOver(agent: StoppingAgent, work: WorkView | undefined): bool
   return work?.workPending?.(agent.session.id) !== true
 }
 
+/** What this part uses of a scope beyond dsh's own types: waiting for a service without the preset waiting too. */
+interface Waiting {
+  inject(services: readonly string[], run: (inner: Context) => void): unknown
+  get(name: string): unknown
+  effect(run: () => () => void, label: string): void
+}
+
 export function apply(ctx: Context, config: Config = {}): void {
+  const scope = ctx as unknown as Waiting
+  // Whether dsh's compaction runs here, asked each time: it may come after this part, or never.
+  scope.inject(['adgGateway'], inner => {
+    const gateway = (inner as unknown as { adgGateway: { compactionScope?(runs: () => boolean): () => void } }).adgGateway
+    const leave = gateway.compactionScope?.(() => scope.get('compaction') !== undefined)
+    if (leave !== undefined) (inner as unknown as Waiting).effect(() => leave, 'adg-low-context compaction state')
+  })
+  scope.inject(['compaction'], inner => lowContext(inner, config))
+}
+
+/** Low-context mode on the compaction of `ctx`. */
+function lowContext(ctx: Context, config: Config): void {
   const log = ctx.logger('adg-low-context')
   const settings = settingsReader(config.file)
   const engine = (ctx as unknown as { compaction: Engine }).compaction

@@ -418,6 +418,7 @@ export class AdgGateway extends Service {
    */
   private memoryViews: MemoryViews | undefined
   private compaction: CompactionStore | undefined
+  private readonly compactionScopes = new Set<() => boolean>()
   /** A model's declared output limit, from the routes in 设置 → 模型服务 (while that service is there). */
   private outputLimit: OutputLimit | undefined
   /** How to call a model of those routes directly (modelRoute; while that service is there). */
@@ -1196,7 +1197,7 @@ export class AdgGateway extends Service {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(config.memoryIdleMs === undefined ? {} : { idleMs: config.memoryIdleMs }),
         // Low-context mode compacts all but the last hours: what is worth keeping must be read out first.
-        forced: () => this.compaction?.state().settings.lowContext === true,
+        forced: () => this.compaction?.state().settings.lowContext === true && this.compacts(),
       })
       ctx.effect(() => () => auto.dispose(), 'adg-gateway automatic memory')
       ctx.on('api-session/status', (sessionId, running) => { if (this.isOwn(sessionId)) auto.activity(sessionId, running) })
@@ -1306,8 +1307,8 @@ export class AdgGateway extends Service {
         id: COMPACTION_CAPABILITY,
         version: 1,
         methods: {
-          'compaction/get': () => compaction.state(),
-          'compaction/set': params => compaction.set((params as RequestParams<'compaction/set'>).settings, this.outputLimit),
+          'compaction/get': () => ({ ...compaction.state(), available: this.compacts() }),
+          'compaction/set': async params => ({ ...await compaction.set((params as RequestParams<'compaction/set'>).settings, this.outputLimit), available: this.compacts() }),
         },
       }), 'adg-gateway capability compaction')
     }
@@ -2195,6 +2196,18 @@ export class AdgGateway extends Service {
    */
   generalSkill(skill: ScopedSkillInput, register: () => () => void): () => void {
     return this.shared ? this.skillScope.register(skill) : register()
+  }
+
+  /** A preset's compaction group (low-context.ts) says whether dsh's compaction runs in it. @returns its disposer. */
+  compactionScope(runs: () => boolean): () => void {
+    this.compactionScopes.add(runs)
+    return () => { this.compactionScopes.delete(runs) }
+  }
+
+  /** Whether dsh's compaction runs in the app's agents: not when another plugin of this dsh took it out of their presets. */
+  private compacts(): boolean {
+    const scopes = [...this.compactionScopes]
+    return scopes.length === 0 || scopes.some(runs => runs())
   }
 
   /** The agent preset's scope (agent.ts) takes every part, and later ones. @returns its disposer. */

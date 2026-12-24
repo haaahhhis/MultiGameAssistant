@@ -48,11 +48,40 @@ test('the lead sees, applies and drops what its sub-agents left; nobody else doe
   assert.equal(store.get(config.id)!.state, 'applied')
   assert.equal(store.get(skill.id)!.state, 'failed')
   await assert.rejects(tool.execute({ action: 'apply', ids: [config.id] }, exec('lead-1')), /已经决定过了/)
+  await tool.execute({ action: 'discard', ids: [skill.id], reason: '用户不要' }, exec('lead-1'))
+  await assert.rejects(tool.execute({ action: 'apply', ids: [skill.id] }, exec('lead-1')), /已经决定过了/, 'a failed one can be dropped')
 
   await tool.execute({ action: 'discard', ids: [other.id], reason: '用户没要' }, exec('lead-9'))
   assert.equal(store.get(other.id)!.state, 'discarded')
   assert.deepEqual(await tool.execute({ action: 'list' }, exec('lead-9')), { waiting: [], note: '没有待定改动。' })
   await assert.rejects(tool.execute({ action: 'apply' }, exec('lead-1')), /apply 要写 ids/)
+})
+
+test('a change that failed when made stays with its lead, also over a restart, and can be made again', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'adg-held-')), 'held-changes.json')
+  const pack = { pack_id: 'maa-end', manifest: 'id: maa-end\n'.padEnd(5000, '#') }
+  const first = new HeldChanges(file)
+  const change = first.hold({ tool: 'pack_propose', args: pack, area: area('scripts-install'), from: 'sub-1', lead: 'lead-1' })
+  const missing = pendingChangesTool({ store: first, run: async name => { throw new Error(`${name} 现在不可用（提供它的插件没有加载）`) } })
+  type Applied = { applied: Array<{ ok: boolean; result: string }>; note?: string }
+  const failed = await missing.execute({ action: 'apply', ids: [change.id] }, exec('lead-1')) as Applied
+  assert.deepEqual(failed.applied.map(r => r.ok), [false])
+  assert.match(failed.note!, /还留着.*再 apply.*用户拒绝的.*不要再 apply/)
+  await first.saved()
+
+  const store = new HeldChanges(file)
+  const ran: unknown[] = []
+  const tool = pendingChangesTool({ store, run: async (_name, args) => { ran.push(args); return { ok: true } } })
+  const listed = await tool.execute({ action: 'list' }, exec('lead-1')) as { waiting: Array<{ id: string; failed?: string }>; note?: string }
+  assert.deepEqual(listed.waiting.map(c => [c.id, c.failed]), [[change.id, 'pack_propose 现在不可用（提供它的插件没有加载）']], 'listed with why it failed')
+  assert.match(listed.note!, /内容没有丢/)
+  const again = await tool.execute({ action: 'apply', ids: [change.id] }, exec('lead-1')) as Applied
+  assert.deepEqual(again.applied.map(r => r.ok), [true])
+  assert.equal(again.note, undefined)
+  assert.deepEqual(ran, [pack], 'the whole pack, as the sub-agent wrote it')
+  assert.deepEqual(await tool.execute({ action: 'list' }, exec('lead-1')), { waiting: [], note: '没有待定改动。' })
+  await store.saved()
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [], 'made: no longer kept')
 })
 
 test('a lead\'s other conversation of the same agent sees them too', async () => {

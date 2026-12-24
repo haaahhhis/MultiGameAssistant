@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { ARCHIVE_MARK } from '@adg/protocol'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import { apply, archiveRange, assemble, coverOf, IDLE_COMPACT_MS, idleRange, isMessage, isPointer, keepSummaries, lowContextRange, MIN_PRUNE_CHARS, MIN_SPAN_TOKENS, ownSummaries, parseArchiveDays, parseLowContext, pointerStep, pointerText, prunableChars, pruneStale, Refusals, refusedForSize, settingsReader, spanChars, spanTokens, summariesReader, summarizeSpan, summaryBudget, summaryInstruction, SummaryError, summaryTarget, taskOver, type StoppingAgent, type SurfaceEvent, type SurfaceView } from '../src/low-context.ts'
+import { apply, archiveRange, assemble, coverOf, IDLE_COMPACT_MS, idleRange, inject, isMessage, isPointer, keepSummaries, lowContextRange, MIN_PRUNE_CHARS, MIN_SPAN_TOKENS, ownSummaries, parseArchiveDays, parseLowContext, pointerStep, pointerText, prunableChars, pruneStale, Refusals, refusedForSize, settingsReader, spanChars, spanTokens, summariesReader, summarizeSpan, summaryBudget, summaryInstruction, SummaryError, summaryTarget, taskOver, type StoppingAgent, type SurfaceEvent, type SurfaceView } from '../src/low-context.ts'
 
 const HOUR = 60 * 60_000
 const NOW = Date.parse('2026-11-13T12:00:00Z')
@@ -32,6 +32,25 @@ function session(turns: readonly { at: number; summary?: boolean }[]): SurfaceVi
     eventAt: seq => events[seqs.indexOf(seq)],
     seqOf: turn => seqs[starts[turn]!]!,
   }
+}
+
+/** A preset scope for `apply`: waits for a service as Cordis does (run once it is there), the services being the fake's own members. */
+function scopeOf<T extends object>(ctx: T): T & { arrive(name: string, service: unknown): void } {
+  const waits: { services: readonly string[]; run: (inner: unknown) => void }[] = []
+  const members = ctx as Record<string, unknown> & { get?: (name: string) => unknown }
+  const own = members.get
+  const scope = Object.assign(ctx, {
+    get: (name: string) => (name === 'compaction' ? members['compaction'] : own?.(name)),
+    inject: (services: readonly string[], run: (inner: unknown) => void) => {
+      if (services.every(name => members[name] !== undefined)) run(scope)
+      else waits.push({ services, run })
+    },
+    arrive: (name: string, service: unknown) => {
+      members[name] = service
+      for (const wait of waits.splice(0)) scope.inject(wait.services, wait.run)
+    },
+  })
+  return scope
 }
 
 test("a message is what someone said: not a summary, not the harness's notes on a turn", () => {
@@ -340,7 +359,7 @@ test("at the end of a task the span is summarized by the app's step, the archive
     on: (name: string, handler: typeof stopping) => { if (name === 'agent/turn-stopping') stopping = handler },
   }
   const dshStep = engine.summarize
-  apply(ctx as never, { file })
+  apply(scopeOf(ctx) as never, { file })
   const agent = { session: view, inbox: {} } as unknown as StoppingAgent
   await stopping!({ agent, signal: new AbortController().signal })
   assert.deepEqual(warnings, [])
@@ -416,7 +435,7 @@ test('at the end of a task, a span too small to condense waits, and one dsh refu
     get: (name: string) => (name === 'tokenMeter' ? { measure: () => ({ nodes: view.surface.nodes.map(seq => ({ seq, tokens })) }) } : undefined),
     on: (name: string, handler: typeof stopping) => { if (name === 'agent/turn-stopping') stopping = handler },
   }
-  apply(ctx as never, { file })
+  apply(scopeOf(ctx) as never, { file })
   const end = () => stopping!({ agent: { session: view, inbox: {} }, signal: new AbortController().signal })
   await end()
   assert.ok(6 * tokens < MIN_SPAN_TOKENS)
@@ -512,7 +531,7 @@ test('a turn that starts after a long silence is compacted first, the compaction
     get: (name: string) => (name === 'tokenMeter' ? { measure: () => ({ nodes: view.surface.nodes.map(seq => ({ seq, tokens: 1000 })) }) } : name === 'adgGateway' ? { workPending: () => busy } : undefined),
     on: (name: string, handler: typeof preStep) => { if (name === 'agent/pre-step') preStep = handler },
   }
-  apply(ctx as never, { file })
+  apply(scopeOf(ctx) as never, { file })
   const agent = { session: view, inbox: {} } as unknown as StoppingAgent
   const step = () => preStep!({ agent, signal: new AbortController().signal }, async () => 'enter')
   assert.equal(await step(), 'enter', 'the step goes on after it')
@@ -551,9 +570,30 @@ test('at the end of a task the long tool results are trimmed, also when nothing 
     get: (name: string) => (name === 'toolResultPruner' ? pruner : undefined),
     on: (name: string, handler: typeof stopping) => { if (name === 'agent/turn-stopping') stopping = handler },
   }
-  apply(ctx as never, { file })
+  apply(scopeOf(ctx) as never, { file })
   await stopping!({ agent: { session: view as never, inbox: {} }, signal: new AbortController().signal })
   assert.equal(pruner.cut.length, 1)
   await stopping!({ agent: { session: view as never, inbox: { nextTurn: ['又来一条'] } }, signal: new AbortController().signal })
   assert.equal(pruner.cut.length, 1, 'the task is not over (a message is queued): nothing is rewritten under it')
+})
+
+test("without dsh's compaction (another plugin took it over) the preset still loads: low-context mode does nothing, and the app is told", () => {
+  assert.deepEqual(inject, [], 'a service named here would keep the whole preset, so every conversation, from loading')
+  const asked: (() => boolean)[] = []
+  const listening: string[] = []
+  const warnings: string[] = []
+  const ctx = scopeOf({
+    logger: () => ({ info: () => {}, warn: (text: string) => warnings.push(text) }),
+    adgGateway: { compactionScope: (runs: () => boolean) => { asked.push(runs); return () => {} } },
+    effect: (run: () => () => void) => { run() },
+    get: () => undefined,
+    on: (name: string) => { listening.push(name) },
+  })
+  apply(ctx as never, {})
+  assert.deepEqual(listening, [], 'nothing of the conversation is touched')
+  assert.deepEqual(asked.map(runs => runs()), [false])
+  ctx.arrive('compaction', { compactRegion: async () => ({ shadowedSeqs: [] }), summarize: async () => ({}) })
+  assert.deepEqual(listening, ['agent/pre-step', 'agent/turn-stopping'], 'it may only come later: then as ever')
+  assert.deepEqual(asked.map(runs => runs()), [true])
+  assert.deepEqual(warnings, [])
 })
