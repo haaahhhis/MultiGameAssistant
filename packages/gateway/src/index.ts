@@ -65,7 +65,7 @@ import { resumeAfterError, TakenInput, type InboxMessage, type ResumableAgent } 
 import { AgentHomes, HandOffs } from './homes.ts'
 import { remindersOf, type ScheduleService } from './reminders.ts'
 import { LastReplies } from './last-reply.ts'
-import { handsOn, HANDS_ON_REFUSAL, hiddenTools, SessionRoles, shownSections, subAgentSpec, teamPrompt, type RoleSpec } from './roles.ts'
+import { CUA_TOOLS, handsOn, HANDS_ON_REFUSAL, hiddenTools, SessionRoles, shownSections, subAgentSpec, teamPrompt, type RoleSpec } from './roles.ts'
 import { AgentModels, type AgentModelTarget } from './agent-models.ts'
 import { ModelFallback, type FallbackAgent } from './model-fallback.ts'
 import { Peer } from './peer.ts'
@@ -280,8 +280,11 @@ export const MAIN_AGENT: RoleSpec = {
     'schedule_task_*',
     'monitor_incidents', 'monitor_stall_check', 'emulator_status', 'window_list',
     // Looking, for its sub-agents ("截个图看看", the background desktop too): its own conversation hands
-    // screenshots out (roles.ts HANDS_ON); clicking and typing stay 干预's, 脚本's and 游戏's.
+    // screenshots out (roles.ts HANDS_ON); clicking and typing in games and emulators stay 干预's, 脚本's and 游戏's.
     'screen_capture', 'background_desktop_status',
+    // The windows of ordinary programs (an installer, a launcher, the browser the user has open), for its sub-agents:
+    // no other agent's work, like the commands and files they do for it.
+    ...CUA_TOOLS,
     // The user's chat and the runs' logs to a folder, in one call (history-export.ts).
     'history_export',
     // The built-in browser, for its sub-agents (its own conversation hands it out: roles.ts HANDS_ON).
@@ -307,8 +310,11 @@ function sameChoice(current: { provider: string; model: string; reasoningEffort?
 /** 助手 as the others know it. */
 const MAIN_AGENT_MEMBER = { id: MAIN_AGENT.id, name: MAIN_AGENT.name, description: '和用户对话，分发任务，做决定' }
 
-/** The main agent's duty, with who it can hand work to; read when the prompt is built, since the roster changes. */
-function mainDuty(roles: readonly { readonly name: string; readonly description: string }[]): string {
+/**
+ * The main agent's duty, with who it can hand work to; read when the prompt is built, since the roster changes.
+ * @param computer - its sub-agents have dsh's computer use (Windows and macOS, and not turned off in 设置 → 权限).
+ */
+export function mainDuty(roles: readonly { readonly name: string; readonly description: string }[], computer: boolean): string {
   return [
     `# 你的角色：${MAIN_AGENT_NAME}`,
     `你是「${MAIN_AGENT_NAME}」，用户的主 agent：` + '和用户对话，弄清要做什么，安排谁来做。截图点击、安装脚本、改脚本设置、分析脚本和写脚本包、读游戏、排流水线这些具体的事交给对应的 agent（agent_delegate），你自己不做。分析脚本、写或改脚本包交给「脚本助手」：保存脚本包的 pack_propose 只有它有，你的子 agent 没有。新建、修改流水线和它们的定时交给「编排助手」：保存流水线只有它能做。',
@@ -317,11 +323,12 @@ function mainDuty(roles: readonly { readonly name: string; readonly description:
     roles.length === 0 ? '现在没有可以交给的 agent，能做的你自己做。' : '可以交给谁、各自做什么，见「团队」里的主 agent 列表：按那里写的交，交错了，对方没有做这件事的工具。',
     '这些你自己做，不交出去，也不开子 agent：导出聊天记录和脚本运行日志用 history_export，一次调用就把整个文件夹写好，不要去翻软件的数据目录或源码；提醒（schedule_create）和到点让某个 agent 做一件事的定时任务（schedule_task_save）你自己设；查脚本、运行记录和日志、游戏活动、流水线状态这些看一眼的事，用你自己的工具。',
     '运行命令、改文件这些工具不在你的对话里：用户要的这类事（整理文件、查系统），还有查资料、比较几个方案，开自己的子 agent（subagent）去做，它把结果交回来，你告诉用户。',
+    computer ? '操作电脑上普通程序的窗口也开自己的子 agent 去做：启动器、安装程序、程序的设置窗口，还有用户自己开着的浏览器（例如他已经登录的 Chrome）。它能读窗口里的文字和按钮，在后台点击、填写，不用看图；第一次操作某个程序时软件会问用户，你不用先问。任务里写明是哪个程序、哪个窗口。这不包括游戏画面、模拟器和脚本的设置，那些照上面说的交给对应的 agent。' : '',
     '交出去的事在那个 agent 自己的对话里做，它看不到你和用户的对话。agent_delegate 的 task 写目标和你已经知道的情况，limits 写边界，done_when 写完成标准，expecting 写要它带回的证据；用户已经明确要做的改动（装、删、改设置、存技能），那一类写进 allow，它就直接做，不然它会先交回去决定。不写一步步怎么做，用什么工具由它决定。交出去以后用一句话告诉用户交给了谁、做什么，然后结束这一轮：不要等它，也不要替它回答。',
     '它做的过程中可能回头问你（消息开头是「（「某 agent」在线索 … 里问你：…）」），这种消息会插进你正在做的事：它在等，先回答它。能答就用 agent_message 回答；要用户决定的，先用 kind: update 说一声、去问用户，有了结果再回答。它也可能只是告诉你一件事（「… 里告诉你：…」），不用回它。你要补充或改主意，同样用 agent_message 发到那条线索，马上送到它那里。',
     '它做完后，回复会作为一条新消息发到这里，开头是「（「某 agent」交回了…）」或「（「某 agent」没有做完…）」。收到后先看它带回的证据对不对得上完成标准（看得到的用你的工具看一眼，不要重做），对不上就用 agent_message 让它补，或者照实告诉用户没做成；对得上就用一两句话把要点告诉用户：结论、要用户做的事。没做成就直说：没做成、当时请它做什么、你接下来能做什么。',
     '软件自己也会把事交给 agent（比如监控发现脚本出了问题，交给干预处理），结果同样发到这里，你照样把要点告诉用户。主 agent 之间可以直接交流，不会叫醒你；要知道它们说了什么，用 agent_threads 看。用户也可以直接去某个 agent 的对话里找它，那些你看不到。',
-  ].join('\n\n')
+  ].filter(part => part !== '').join('\n\n')
 }
 
 /** The slice of dsh's `agent/pre-step` waterfall (dsh-agent runtime-types) the stale-context reminder uses. */
@@ -1559,7 +1566,7 @@ export class AdgGateway extends Service {
     try {
       // Every agent, sub-agents too: the app's own program, data and settings are not theirs (the guard refuses those writes).
       const duty = [spec.duty, APP_FILES_RULE, REFUSAL_RULE, spec.subAgentOf === undefined ? ROLE_CLOSING : undefined].filter(text => text !== undefined && text !== '').join('\n\n')
-      const text = spec === MAIN_AGENT ? () => `${mainDuty(this.roles.members())}\n\n${APP_FILES_RULE}\n\n${REFUSAL_RULE}` : () => duty
+      const text = spec === MAIN_AGENT ? () => `${mainDuty(this.roles.members(), this.ctx.get('computerUse' as never) !== undefined && !deniedTools.includes('cua'))}\n\n${APP_FILES_RULE}\n\n${REFUSAL_RULE}` : () => duty
       // After the app's identity, before the reply style.
       disposers.push(agent.ctx.systemPrompt.section({ name: 'adg:role', order: 10_095, interpolate: false, text }))
       // What it remembers of the user (memory.ts): a sub-agent reads its lead's, and leaves the writing to it.

@@ -9,8 +9,10 @@
  * 2. The sub-agent opens the program: the question reaches the conversation it works for and names the
  *    program. Allowed, the program starts, its window is read, and its button is pressed.
  * 3. The next sub-agent of that conversation operates it without another question.
- * 4. Another program, refused: it is not started, and the sub-agent reads why.
- * 5. 「操作屏幕和模拟器」 set to 不允许: a sub-agent has neither the tool nor its instructions.
+ * 4. 助手, asked for the same, has its own sub-agent do it, with a question in its own conversation; its
+ *    sub-agent has no tools for game screens (`screen_tap`), and 助手 itself has no computer use.
+ * 5. Another program, refused: it is not started, and the sub-agent reads why.
+ * 6. 「操作屏幕和模拟器」 set to 不允许: a sub-agent has neither the tool nor its instructions.
  *
  *   DSH_HOME=<a scratch folder> ADG_GATEWAY_TOKEN=dev-token pnpm dev:host
  *   ADG_GATEWAY_TOKEN=dev-token pnpm e2e:computer-use
@@ -74,8 +76,7 @@ var id = /\\d+(?:\\/-?\\d+)+/.exec(line)[0];
 var done = await win.invoke(id);
 inspect('E2E-TREE', line, 'E2E-DONE', JSON.stringify(done), await win.getAccessibilityTree());`
 
-const children = new Map()
-let lead
+const children = new Map(), leads = new Map()
 const llm = await startFakeLlm({
   models: [FAKE_MODEL],
   respond: body => {
@@ -92,7 +93,7 @@ const llm = await startFakeLlm({
     }
     const asked = [...all.matchAll(new RegExp(`${LEAD}-(\\w+)`, 'g'))].at(-1)
     if (asked !== undefined) {
-      lead ??= { tools: toolsOf(body), system: systemOf(body) }
+      if (!leads.has(asked[1])) leads.set(asked[1], { tools: toolsOf(body), system: systemOf(body) })
       if (last?.role === 'user' && !all.slice(asked.index).includes('"tool_calls"')) return call('subagent', { description: '操作启动器', prompt: `${CHILD}-${asked[1]} 点一下启动器里的「开始运行」` })
     }
     return { text: '好的。' }
@@ -124,7 +125,8 @@ try {
   await rpc('permissions/area/set', { area: 'shell', policy: 'allow' })
   await until('the fake model as the default', () => rpc('models/setDefault', { provider: FAKE_PROVIDER, model: FAKE_MODEL }).then(() => true, () => false))
   const { sessionId } = await rpc('agents/home', { agentId: 'intervene' })
-  const ask = task => rpc('session/prompt', { sessionId, requestId: `p-${task}-${Date.now()}`, text: `${LEAD}-${task} 帮我点一下启动器`, mode: 'queue' })
+  const main = (await rpc('agents/home', { agentId: 'main' })).sessionId
+  const ask = (task, session = sessionId) => rpc('session/prompt', { sessionId: session, requestId: `p-${task}-${Date.now()}`, text: `${LEAD}-${task} 帮我点一下启动器`, mode: 'queue' })
   const question = (ms = 45_000) => waitFor(m => m.method === 'approval/requested' && m.params.toolName === 'cua', 'the question about the program', ms)
   const about = system => system.includes('computer-use') || system.includes('connectCua')
 
@@ -133,7 +135,8 @@ try {
   first.catch(() => {})
   await ask('open')
   const child = await until('the sub-agent', () => children.get('open'))
-  if (lead.tools.some(t => t.startsWith('cua')) || lead.system.includes('connectCua') || lead.system.includes('操作电脑上的程序（cua）')) fail('干预助手 itself has computer use')
+  const operates = lead => lead.tools.some(t => t.startsWith('cua')) || lead.system.includes('connectCua') || lead.system.includes('操作电脑上的程序（cua）')
+  if (operates(leads.get('open'))) fail('干预助手 itself has computer use')
   if (!about(child.system) || !child.system.includes('操作电脑上的程序（cua）')) fail(`the sub-agent has no computer use; tools: ${child.tools.join(', ')}`)
   step('computer use is the sub-agent’s, not the home conversation’s')
   const asked = await Promise.race([first, until('a result before any question', () => child.result, 44_000).then(r => fail(`no question; the program said: ${r.slice(0, 900)}`))])
@@ -156,7 +159,21 @@ try {
   if (lines(started).trim().split('\n').length !== 1) fail('the program was started twice')
   step('the next sub-agent operates it without another question')
 
-  // 4. refused
+  // 4. 助手: ordinary programs are its own sub-agents' work
+  const fromMain = question()
+  fromMain.catch(() => {})
+  await ask('main', main)
+  const own = await fromMain
+  if (own.sessionId !== main) fail('the question of 助手’s sub-agent is not in 助手’s conversation')
+  await rpc('approval/respond', { approvalId: own.approvalId, decision: 'allow-once' })
+  const ofMain = await until('the result of 助手’s sub-agent', () => children.get('main')?.result && children.get('main'))
+  if (operates(leads.get('main'))) fail('助手 itself has computer use')
+  if (!leads.get('main').system.includes('普通程序的窗口')) fail('助手 is not told that its sub-agents operate programs')
+  if (/\bscreen_tap: /.test(ofMain.system) || ofMain.tools.includes('screen_tap')) fail('助手’s sub-agent has the tools for game screens')
+  if (lines(pressed) !== 'xxx') fail(`助手’s sub-agent did not press the button: ${ofMain.result.slice(0, 900)}`)
+  step('助手 has its own sub-agent operate a program, asked about in its conversation')
+
+  // 5. refused
   const refusing = question()
   refusing.catch(() => {})
   await ask('refused')
@@ -168,7 +185,7 @@ try {
   if (lines(started).includes('Other')) fail('the refused program was started')
   step('refused: the program is not started, and the sub-agent reads why')
 
-  // 5. not allowed at all
+  // 6. not allowed at all
   await rpc('permissions/area/set', { area: 'screen', policy: 'deny' })
   await ask('denied')
   const denied = await until('the sub-agent without it', () => children.get('denied'))

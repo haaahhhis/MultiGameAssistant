@@ -63,7 +63,8 @@ const NOBODY = ['subagent_fork', 'wait_agent', 'plugin_manager', 'plugin_market'
 
 /**
  * dsh's computer use (dsh-cua), which it gives every agent: `cua`, and the program tool that calls it. It
- * operates programs by their controls, so an agent has it where it has the app's own `screen_tap`.
+ * operates programs by their controls, so an agent has it where it has the app's own `screen_tap`, or
+ * where its `tools` name it (助手's: ordinary programs, not games).
  */
 export const CUA_TOOLS: readonly string[] = ['cua', 'cua_run_code']
 /** Its section of the system prompt. */
@@ -144,7 +145,7 @@ export function hiddenTools(spec: Pick<RoleSpec, 'tools' | 'hide'>, appTools: Re
   const hide = [...NOBODY, ...(spec.hide ?? []), ...(home ? [...HANDS_ON, ...AT_HOME] : [])]
   return [...visible].filter(name => matches(hide, name)
     || (appTools.has(name) && !keeps(spec.tools, name) && !ALWAYS.includes(name))
-    || (CUA_TOOLS.includes(name) && !keeps(spec.tools, 'screen_tap')))
+    || (CUA_TOOLS.includes(name) && !keeps(spec.tools, 'screen_tap') && !keeps(spec.tools, name)))
 }
 
 /**

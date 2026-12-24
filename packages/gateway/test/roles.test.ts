@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { MAIN_AGENT } from '../src/index.ts'
+import { MAIN_AGENT, mainDuty } from '../src/index.ts'
 import { hiddenTools, keeps, LIGHT, REPORT_SHAPE, SessionRoles, shownSections, subAgentSpec, teamPrompt } from '../src/roles.ts'
 
 const INTERVENE = { id: 'intervene', name: '干预', description: '脚本出错、卡住时处理', order: 10, titles: ['干预'] }
@@ -35,13 +35,14 @@ test("助手's sub-agents can look at the screen and the background desktop, not
   assert.ok(!home.includes('background_desktop_status'), 'looking up the state stays')
 })
 
-test("dsh's computer use goes where screen_tap goes: sub-agents of the agents that operate the screen", () => {
+test("dsh's computer use goes to the sub-agents of the agents that operate the screen, and to 助手's for ordinary programs", () => {
   const cua = ['cua', 'cua_run_code']
   const app = new Set(['screen_tap'])
   const scripts = { id: 'scripts', name: '脚本', description: '', order: 30, tools: ['script_*', 'screen_*'] }
   assert.deepEqual(hiddenTools(subAgentSpec(scripts), app, cua), [])
   assert.deepEqual(hiddenTools(scripts, app, cua, true), cua, 'not in its own conversation')
-  assert.deepEqual(hiddenTools(subAgentSpec(MAIN_AGENT), app, cua), cua, '助手 only looks')
+  assert.deepEqual(hiddenTools(subAgentSpec(MAIN_AGENT), app, ['screen_tap', ...cua]), ['screen_tap'], 'programs, not the game screens')
+  assert.deepEqual(hiddenTools(MAIN_AGENT, app, cua, true), cua, 'nor in 助手 own conversation')
   assert.deepEqual(hiddenTools(subAgentSpec({ ...scripts, tools: ['script_*'] }), app, cua), cua)
 })
 
@@ -276,4 +277,11 @@ test('every lead decides its sub-agents\' lasting changes; a sub-agent only leav
   const team = teamPrompt(lead, { id: 'main', name: '助手', description: '' }, [])
   assert.match(team, /先记成待定改动交回给你，你用 pending_changes 决定：用户已经明确要这样改的直接 apply/)
   assert.match(team, /加一行「允许直接做的改动：…」/)
+})
+
+test("助手 is told to have a sub-agent operate a program's window only where there is computer use", () => {
+  const roles = [{ name: '脚本助手', description: '脚本' }]
+  assert.match(mainDuty(roles, true), /普通程序的窗口也开自己的子 agent 去做/)
+  assert.doesNotMatch(mainDuty(roles, false), /普通程序的窗口/)
+  assert.doesNotMatch(mainDuty(roles, false), /\n\n\n/, 'no gap where it was')
 })
