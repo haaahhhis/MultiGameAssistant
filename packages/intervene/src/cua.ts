@@ -127,7 +127,7 @@ export class ComputerUse<Exec extends CuaCall> {
         await select().catch(() => undefined)
         // Nothing asked: consented to before, refused for good in dsh, or no such program. The call itself says which.
         if (consent.app === undefined) return
-        const allowed = await this.#deps.approve(exec, `agent 想要操作电脑上的「${consent.app}」：没打开时先打开它，读取它的窗口内容、截图，在里面点击和输入（点按钮、填输入框在后台进行；滚动、粘贴、逐字输入时会短暂用到你的鼠标键盘）。同意后，这个对话里再操作它不会再问`)
+        const allowed = await this.#deps.approve(exec, `agent 想要操作电脑上的「${consent.app}」：没打开时先打开它，读取它的窗口内容、截图，在里面点击和输入（在后台进行，不占用你的鼠标键盘；只有滚动时会短暂用到你的鼠标，粘贴会改掉剪贴板）。同意后，这个对话里再操作它不会再问`)
         if (!allowed) throw new Error(`用户没有同意操作「${consent.app}」：这一轮不要再试，也不要换别的办法操作它，告诉用户想做什么、需要他做什么`)
         consent.allowed = true
         await this.#onDesktop(sessionId, select)
@@ -173,8 +173,8 @@ export class ComputerUse<Exec extends CuaCall> {
 
 /** Beside dsh's own instructions for `cua`, which say how to call it: when to. */
 export const CUA_PROMPT = `# 操作电脑上的程序（cua）
-cua 按控件操作 Windows 程序。读窗口、点按钮（invoke、click）、填输入框（setValue）在后台进行，不占用用户的鼠标键盘；scroll、paste、typeText 在 Windows 上用的是真的鼠标键盘，有别的办法就不用。第一次用之前先读 computer-use 技能。
+cua 按控件操作 Windows 程序。读窗口、点按钮（invoke、click）、填输入框（setValue、typeText）、按键在后台进行，不占用用户的鼠标键盘；scroll 用的是用户真的鼠标，paste 会改掉用户的剪贴板，有别的办法就不用。第一次用之前先读 computer-use 技能。
 - 适合：脚本自己的界面、启动器、安装程序、设置窗口这类有按钮、文字、输入框的普通程序。读这类窗口也直接用它，得到的是文字：不先截图，也不用 PowerShell 自己写 UI Automation、窗口消息去读去点（那样绕过了用户的同意）。
-- 不适合：游戏画面和模拟器（画面里没有控件，用 screen_* 工具），以及后台桌面里的窗口（cua 看不到，用 screen_capture 等的 background / background_window）。
+- 不适合：游戏画面和模拟器（画面里没有控件）。它们用 screen_capture 看、screen_tap 等操作，对着一个窗口（target=window）也是在后台进行，不占用用户的鼠标键盘。后台桌面里的窗口 cua 也看不到，用 screen_capture 等的 background / background_window。
 - 网页：读网页、查资料用 web_fetch 或内置浏览器（browser_*）。只有用户要你在他自己开着的浏览器里做（例如 Chrome 里已经登录的页面）时才用 cua，因为内置浏览器里没有他的登录；只动他说的那个页面，别的窗口和标签页不看、不动。
 - 有专门的工具或命令能做的（script_config_set 改配置、script_run 运行……），不去点界面。`

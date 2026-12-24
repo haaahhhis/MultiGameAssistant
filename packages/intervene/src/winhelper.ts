@@ -258,11 +258,18 @@ public static class AdgWin {
     if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) != inputs.Length) throw new Exception("SendInput 被拒绝（可能是桌面被锁定，或目标窗口以管理员身份运行而本程序不是）");
   }
 
+  /** How long a button or a key is held: a game that looks at them once a frame misses one let go at once. */
+  const int HOLD = 50;
+
   public static void Click(int x, int y, string button, bool twice) {
     SetCursorPos(x, y);
     uint down = button == "right" ? 0x0008u : 0x0002u, up = button == "right" ? 0x0010u : 0x0004u;
-    Send(Mouse(down, 0), Mouse(up, 0));
-    if (twice) { System.Threading.Thread.Sleep(60); Send(Mouse(down, 0), Mouse(up, 0)); }
+    for (int i = 0; i < (twice ? 2 : 1); i++) {
+      if (i > 0) System.Threading.Thread.Sleep(60);
+      Send(Mouse(down, 0));
+      System.Threading.Thread.Sleep(HOLD);
+      Send(Mouse(up, 0));
+    }
   }
 
   public static void Drag(int x1, int y1, int x2, int y2, int ms) {
@@ -279,10 +286,12 @@ public static class AdgWin {
   }
 
   public static void Keys(ushort[] vks) {
-    var inputs = new List<INPUT>();
-    foreach (var vk in vks) inputs.Add(Key(vk, 0, 0));
-    for (int i = vks.Length - 1; i >= 0; i--) inputs.Add(Key(vks[i], 0, 2));
-    Send(inputs.ToArray());
+    var down = new List<INPUT>();
+    var up = new List<INPUT>();
+    foreach (var vk in vks) { down.Add(Key(vk, 0, 0)); up.Insert(0, Key(vk, 0, 2)); }
+    Send(down.ToArray());
+    System.Threading.Thread.Sleep(HOLD);
+    Send(up.ToArray());
   }
 
   public static void Type(string text) {
@@ -309,6 +318,192 @@ public static class AdgWin {
 
   /** The window that has the keyboard (0 when none). */
   public static long ForegroundWindow() { return GetForegroundWindow().ToInt64(); }
+
+  // Input given to one window as messages: the pointer, the keyboard and the window in front stay the person's.
+  // Programs that read the pointer or the keys themselves (many 3D games, WPF) do not notice it.
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+  [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT point, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetClassLongW(IntPtr hwnd, int index);
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cbSize; public uint flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint thread, uint to, bool attach);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wparam, lparam; public uint time; public POINT point; public uint extra; }
+  [DllImport("user32.dll")] static extern bool PeekMessageW(out MSG message, IntPtr hwnd, uint first, uint last, uint remove);
+
+  /** Share a thread's input state. Windows refuses while this thread has no message queue, which looking for a message gives it. */
+  static bool Share(uint thread) {
+    MSG none;
+    PeekMessageW(out none, IntPtr.Zero, 0, 0, 0);
+    return AttachThreadInput(GetCurrentThreadId(), thread, true);
+  }
+  static void Unshare(uint thread) { AttachThreadInput(GetCurrentThreadId(), thread, false); }
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+  static void Post(IntPtr hwnd, uint message, long wparam, long lparam) {
+    if (PostMessageW(hwnd, message, new IntPtr(wparam), new IntPtr(lparam))) return;
+    throw new Exception(Marshal.GetLastWin32Error() == 5 ? "目标窗口以管理员身份运行而本程序不是，不能操作它" : "窗口已经关掉了，先重新截图");
+  }
+
+  static long At(IntPtr hwnd, int x, int y) {
+    var p = new POINT { X = x, Y = y };
+    ScreenToClient(hwnd, ref p);
+    return ((p.Y & 0xFFFF) << 16) | (p.X & 0xFFFF);
+  }
+
+  /** The control of a window at a point of the screen, whatever covers the window there. */
+  static IntPtr Under(IntPtr hwnd, int x, int y) {
+    if (!IsWindow(hwnd)) throw new Exception("窗口已经关掉了，先重新截图");
+    while (true) {
+      var p = new POINT { X = x, Y = y };
+      ScreenToClient(hwnd, ref p);
+      var child = ChildWindowFromPointEx(hwnd, p, 7); // not the invisible, disabled or transparent ones
+      if (child == IntPtr.Zero) throw new Exception("这个位置在窗口的标题栏或边框上，后台操作点不到；要点它就设 real_input=true");
+      if (child == hwnd) return hwnd;
+      hwnd = child;
+    }
+  }
+
+  /**
+   * A program may bring itself to the front when it is given input (one just started is let to by Windows):
+   * the window that was in front gets its place, and the keyboard, back.
+   */
+  static void KeepFront(IntPtr front, long hwnd) {
+    var target = new IntPtr(hwnd);
+    if (front == IntPtr.Zero || front == target) return;
+    // Windows changes the front only once the window that had it has noticed: a few tenths of a second.
+    for (int i = 0; i < 20; i++) {
+      if (GetForegroundWindow() == target) {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(target, out pid);
+        // Only the program in front may hand the front over: share its input state for that.
+        bool shared = Responds(target) && Share(thread);
+        try { SetForegroundWindow(front); } finally { if (shared) Unshare(thread); }
+        return;
+      }
+      System.Threading.Thread.Sleep(25);
+    }
+  }
+
+  public static void PostClick(long hwnd, int x, int y, string button, bool twice) {
+    var front = GetForegroundWindow();
+    PostClickOnly(hwnd, x, y, button, twice);
+    // A menu a right click opened closes when its window leaves the front.
+    if (button != "right") KeepFront(front, hwnd);
+  }
+
+  static void PostClickOnly(long hwnd, int x, int y, string button, bool twice) {
+    var to = Under(new IntPtr(hwnd), x, y);
+    long at = At(to, x, y);
+    bool right = button == "right";
+    // A .NET Forms button takes the mouse only where it is the window seen on the screen: behind another, tell it it is clicked.
+    var cls = new StringBuilder(256);
+    GetClassNameW(to, cls, cls.Capacity);
+    if (!right && cls.ToString().StartsWith("WindowsForms10.BUTTON") && WindowFromPoint(new POINT { X = x, Y = y }) != to) {
+      // It takes that only once something in its window has the focus, which a mouse click gives it first.
+      uint pid;
+      uint thread = GetWindowThreadProcessId(to, out pid);
+      if (Responds(to) && Share(thread)) {
+        // In a window never active before, the first time only makes the window active.
+        for (int i = 0; i < 3; i++) { SetFocus(to); if (FocusIn(to, thread) == to) break; System.Threading.Thread.Sleep(30); }
+        Unshare(thread);
+      }
+      for (int i = 0; i < (twice ? 2 : 1); i++) Post(to, 0x00F5, 0, 0);
+      return;
+    }
+    uint down = right ? 0x0204u : 0x0201u, up = right ? 0x0205u : 0x0202u;
+    int held = right ? 2 : 1;
+    Post(to, 0x0200, 0, at);
+    Post(to, down, held, at);
+    System.Threading.Thread.Sleep(HOLD);
+    Post(to, up, 0, at);
+    if (!twice) return;
+    System.Threading.Thread.Sleep(60);
+    Post(to, (GetClassLongW(to, -26) & 8) != 0 ? down + 2 : down, held, at); // CS_DBLCLKS: told of a double click
+    System.Threading.Thread.Sleep(HOLD);
+    Post(to, up, 0, at);
+  }
+
+  public static void PostDrag(long hwnd, int x1, int y1, int x2, int y2, int ms) {
+    var front = GetForegroundWindow();
+    var to = Under(new IntPtr(hwnd), x1, y1);
+    Post(to, 0x0200, 0, At(to, x1, y1));
+    Post(to, 0x0201, 1, At(to, x1, y1));
+    int steps = Math.Max(5, ms / 15);
+    for (int i = 1; i <= steps; i++) { Post(to, 0x0200, 1, At(to, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)); System.Threading.Thread.Sleep(Math.Max(1, ms / steps)); }
+    Post(to, 0x0202, 0, At(to, x2, y2));
+    KeepFront(front, hwnd);
+  }
+
+  public static void PostScroll(long hwnd, int x, int y, int notches) {
+    var to = Under(new IntPtr(hwnd), x, y);
+    long at = ((y & 0xFFFF) << 16) | (x & 0xFFFF); // the wheel's message has the screen's coordinates
+    for (int i = 0; i < Math.Abs(notches); i++) { Post(to, 0x020A, (long)(Math.Sign(notches) * 120) << 16, at); System.Threading.Thread.Sleep(15); }
+  }
+
+  static IntPtr FocusIn(IntPtr hwnd, uint thread) {
+    var info = new GUITHREADINFO();
+    info.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    if (!GetGUIThreadInfo(thread, ref info) || info.focus == IntPtr.Zero) return IntPtr.Zero;
+    return info.focus == hwnd || IsChild(hwnd, info.focus) ? info.focus : IntPtr.Zero;
+  }
+
+  /**
+   * Run work with this thread sharing the window's input state, and the control that has (or, left to the
+   * window, gets) the focus among the window's own. The person's window stays in front.
+   */
+  static void WithFocus(long hwnd, Action<IntPtr> work) {
+    var top = new IntPtr(hwnd);
+    var front = GetForegroundWindow();
+    uint pid;
+    uint thread = GetWindowThreadProcessId(top, out pid);
+    if (thread == 0) throw new Exception("窗口已经关掉了，先重新截图");
+    // Sharing the input state of a thread that is stopped would stop this one.
+    if (!Responds(top)) throw new Exception("窗口没有响应（程序卡住了，或被暂停），现在不能按键或输入");
+    if (!Share(thread)) throw new Exception("这个窗口不接受后台的按键和输入；设 real_input=true 再试");
+    try {
+      var to = FocusIn(top, thread);
+      if (to == IntPtr.Zero) { SetFocus(top); to = FocusIn(top, thread); }
+      work(to == IntPtr.Zero ? top : to);
+    } finally { Unshare(thread); }
+    KeepFront(front, hwnd);
+  }
+
+  public static void PostKeys(long hwnd, ushort[] vks) {
+    WithFocus(hwnd, to => {
+      var before = new byte[256];
+      GetKeyboardState(before);
+      var state = (byte[])before.Clone();
+      bool alt = false;
+      try {
+        for (int i = 0; i < vks.Length * 2; i++) {
+          bool down = i < vks.Length;
+          ushort vk = vks[down ? i : vks.Length * 2 - 1 - i];
+          state[vk] = (byte)(down ? 0x80 : 0);
+          SetKeyboardState(state);
+          uint scan = MapVirtualKeyW(vk, 0);
+          bool extended = (vk >= 0x21 && vk <= 0x2E) || vk == 0x5B;
+          long lparam = 1 | ((long)scan << 16) | (extended ? 1L << 24 : 0) | (alt || vk == 0x12 ? 1L << 29 : 0) | (down ? 0 : 3L << 30);
+          bool system = alt || vk == 0x12;
+          Post(to, (system ? 0x0104u : 0x0100u) + (down ? 0u : 1u), vk, lparam);
+          if (vk == 0x12) alt = down;
+          System.Threading.Thread.Sleep(HOLD); // a message does not carry the held keys: they are read when it is handled
+        }
+      } finally { SetKeyboardState(before); }
+    });
+  }
+
+  public static void PostType(long hwnd, string text) {
+    WithFocus(hwnd, to => {
+      foreach (char c in text.Replace("\r\n", "\n")) { Post(to, 0x0102, c == '\n' ? '\r' : c, 1); System.Threading.Thread.Sleep(5); }
+    });
+  }
 }
 `
 
@@ -356,6 +551,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'scroll' { [AdgWin]::Scroll([int]$req.x, [int]$req.y, [int]$req.notches); $true }
       'keys' { [AdgWin]::Keys([uint16[]]@(([string]$req.keys).Split('+') | ForEach-Object { Get-Vk $_ })); $true }
       'type' { [AdgWin]::Type([string]$req.text); $true }
+      'postClick' { [AdgWin]::PostClick([long]$req.hwnd, [int]$req.x, [int]$req.y, [string]$req.button, [bool]$req.double); $true }
+      'postDrag' { [AdgWin]::PostDrag([long]$req.hwnd, [int]$req.x1, [int]$req.y1, [int]$req.x2, [int]$req.y2, [int]$req.ms); $true }
+      'postScroll' { [AdgWin]::PostScroll([long]$req.hwnd, [int]$req.x, [int]$req.y, [int]$req.notches); $true }
+      'postKeys' { [AdgWin]::PostKeys([long]$req.hwnd, [uint16[]]@(([string]$req.keys).Split('+') | ForEach-Object { Get-Vk $_ })); $true }
+      'postType' { [AdgWin]::PostType([long]$req.hwnd, [string]$req.text); $true }
       'suspend' { $n = 0; foreach ($p in (Get-Tree ([int]$req.pid))) { if ([AdgWin]::Suspend([uint32]$p, [bool]$req.resume)) { $n++ } }; $n }
       'cursor' { $c = [AdgWin]::CursorPos(); if ($null -eq $c) { $null } else { @{ x = $c[0]; y = $c[1] } } }
       'foreground' { [AdgWin]::ForegroundWindow() }

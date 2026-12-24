@@ -7,7 +7,12 @@
  * the run it paused; anywhere else the screen must be free, and the agent
  * asks the user once per session before it first acts. Looking needs no lock.
  *
- * Before an agent starts working on the person's own desktop (its first
+ * An action on one window of the person's own desktop (`target=window`) is
+ * given to that window in the background: their pointer, keyboard and front
+ * window stay theirs. A program that does not notice it (it reads the pointer
+ * or the keys itself) needs `real_input`, which uses the real ones.
+ *
+ * Before an agent starts using the person's own mouse and keyboard (its first
  * action there, or the first after a while), the desktop is cleared the way
  * Win+D does: every window minimized but the one it works in, so nothing
  * covers what it looks for and the person sees what it does. A click on the
@@ -23,7 +28,7 @@ import type { BackdeskBridge, Holder } from '@adg/runner'
 import { z } from 'zod'
 import { coveredShare } from './hidden.ts'
 import type { Interventions } from './interventions.ts'
-import { monitorOf, type Desk, type Frame, type Screens, type TargetKind } from './screens.ts'
+import { inBackground, monitorOf, type Desk, type Frame, type Screens, type TargetKind } from './screens.ts'
 
 /** Acting on the person's desktop again after this long clears it again: they may have used the computer in between. */
 export const CLEAR_AGAIN_MS = 10 * 60_000
@@ -64,8 +69,13 @@ function parse<T>(schema: z.ZodType<T>, args: unknown): T {
 
 const TARGET: JsonSchemaNode = {
   type: 'string', enum: ['emulator', 'desktop', 'monitor', 'window', 'background', 'background_window'],
-  description: 'emulator：模拟器（ADB，不占用鼠标）；desktop：整个桌面（所有屏幕拼在一起）；monitor：一块屏幕；window：某个窗口；background：后台桌面（在后台桌面运行的脚本和它的游戏在这里，操作它不占用用户的鼠标键盘）；background_window：后台桌面里的某个窗口。点击、输入前要先用 screen_capture 截过这个目标。',
+  description: 'emulator：模拟器（ADB，不占用鼠标）；desktop：整个桌面（所有屏幕拼在一起）；monitor：一块屏幕；window：某个窗口（点击、输入直接发给这个窗口，在后台进行，不占用用户的鼠标键盘，窗口被挡住也可以）；background：后台桌面（在后台桌面运行的脚本和它的游戏在这里，操作它不占用用户的鼠标键盘）；background_window：后台桌面里的某个窗口。点击、输入前要先用 screen_capture 截过这个目标。',
 }
+const REAL_INPUT: JsonSchemaNode = {
+  type: 'boolean',
+  description: '只用于 target=window，默认 false（后台操作）。后台操作后再截图，画面一直没有反应，说明这个程序只认真的鼠标键盘（不少 3D 游戏这样），才设为 true：会把窗口切到最前，占用用户的鼠标键盘。',
+}
+const Real = z.boolean().nullish()
 const Target = z.enum(['emulator', 'desktop', 'monitor', 'window', 'background', 'background_window'])
 
 /**
@@ -129,11 +139,13 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     return deps.screens.clearDesk(keep).catch(() => undefined)
   }
 
-  const act = async (exec: ToolRunContext, target: TargetKind, work: (frame: Frame) => Promise<void>, settleMs = 600) => {
+  const act = async (exec: ToolRunContext, target: TargetKind, real: boolean | null | undefined, work: (frame: Frame, real: boolean) => Promise<void>, settleMs = 600) => {
     const frame = frameFor(exec, target)
     const release = await permit(exec, frame)
+    const behind = inBackground(frame, real === true)
     try {
-      const cleared = await clearFirst(exec, target, frame.hwnd)
+      // Given to the window itself, an action needs nothing out of its way.
+      const cleared = behind ? undefined : await clearFirst(exec, target, frame.hwnd)
       // The whole desktop or a monitor looks different now: its screenshot's coordinates no longer point where they did.
       if (cleared !== undefined && cleared.length > 0 && target !== 'window') {
         return {
@@ -141,7 +153,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
           next: '开始操作你的桌面前，已经像 Win+D 一样把窗口都最小化了（上面这些），画面变了，所以这一步没有执行：先用 screen_capture 重新截图，再按新图的坐标操作；要用的窗口用 window_focus 切回来',
         }
       }
-      await work(frame)
+      await work(frame, real === true)
       if (cleared !== undefined && cleared.length > 0) {
         await new Promise(resolve => setTimeout(resolve, settleMs))
         return { ok: true, cleared_desktop: cleared.slice(0, 20), next: `开始操作前已经像 Win+D 一样把其他窗口都最小化了，只留下${frame.label}；用 screen_capture 再截一张图确认结果` }
@@ -150,6 +162,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
       release()
     }
     await new Promise(resolve => setTimeout(resolve, settleMs))
+    if (behind) return { ok: true, background: true, next: '用 screen_capture 再截一张图确认结果；画面没有反应，说明这个程序不认后台操作，再做一次并设 real_input=true（会占用用户的鼠标键盘）' }
     return { ok: true, next: '用 screen_capture 再截一张图确认结果' }
   }
 
@@ -211,19 +224,20 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'screen_tap',
-      description: '在最近一次截图的坐标 (x, y) 处点击（模拟器是点按，桌面是鼠标点击）。点完会等一下，再截图确认。在用户的桌面上开始操作时（这个对话第一次，或隔了 10 分钟以上），会先像 Win+D 一样把窗口都最小化（target=window 时留下这个窗口）：整个桌面或一块屏幕的那一步不执行，按返回的提示重新截图再点。',
+      description: '在最近一次截图的坐标 (x, y) 处点击（模拟器是点按，桌面是鼠标点击）。点完会等一下，再截图确认。能用 target=window 就用它：在后台点，不占用用户的鼠标。target=desktop、monitor 或 real_input=true 用的是用户真的鼠标，开始用时（这个对话第一次，或隔了 10 分钟以上）会先像 Win+D 一样把窗口都最小化（target=window 时留下这个窗口）：整个桌面或一块屏幕的那一步不执行，按返回的提示重新截图再点。',
       properties: {
         target: TARGET,
         x: { type: 'number', description: '截图里的横坐标（像素）。' },
         y: { type: 'number', description: '截图里的纵坐标（像素）。' },
         button: { type: 'string', enum: ['left', 'right'], description: '桌面：鼠标键，默认 left。' },
         double: { type: 'boolean', description: '双击。' },
+        real_input: REAL_INPUT,
       },
       required: ['target', 'x', 'y'],
       title: a => `点击 ${String(a['x'])}, ${String(a['y'])}`,
       execute: async (args, exec) => {
-        const a = parse(z.object({ target: Target, x: z.number(), y: z.number(), button: z.enum(['left', 'right']).nullish(), double: z.boolean().nullish() }), args)
-        return act(exec, a.target, frame => deps.screens.tap(frame, a.x, a.y, { button: a.button ?? 'left', double: a.double === true }))
+        const a = parse(z.object({ target: Target, x: z.number(), y: z.number(), button: z.enum(['left', 'right']).nullish(), double: z.boolean().nullish(), real_input: Real }), args)
+        return act(exec, a.target, a.real_input, (frame, real) => deps.screens.tap(frame, a.x, a.y, { button: a.button ?? 'left', double: a.double === true, real }))
       },
     }),
     tool({
@@ -233,51 +247,52 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
         target: TARGET,
         x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' },
         duration_ms: { type: 'integer', description: '用时（毫秒），默认 400。' },
+        real_input: REAL_INPUT,
       },
       required: ['target', 'x1', 'y1', 'x2', 'y2'],
       title: () => '滑动',
       execute: async (args, exec) => {
-        const a = parse(z.object({ target: Target, x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number(), duration_ms: z.number().int().nullish() }), args)
-        return act(exec, a.target, frame => deps.screens.swipe(frame, a.x1, a.y1, a.x2, a.y2, a.duration_ms ?? 400))
+        const a = parse(z.object({ target: Target, x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number(), duration_ms: z.number().int().nullish(), real_input: Real }), args)
+        return act(exec, a.target, a.real_input, (frame, real) => deps.screens.swipe(frame, a.x1, a.y1, a.x2, a.y2, a.duration_ms ?? 400, real))
       },
     }),
     tool({
       name: 'screen_scroll',
       description: '在 (x, y) 处滚动：amount 正数往下、负数往上，单位是滚轮的一格。',
-      properties: { target: TARGET, x: { type: 'number' }, y: { type: 'number' }, amount: { type: 'integer', description: '格数，例如 3 或 -3。' } },
+      properties: { target: TARGET, x: { type: 'number' }, y: { type: 'number' }, amount: { type: 'integer', description: '格数，例如 3 或 -3。' }, real_input: REAL_INPUT },
       required: ['target', 'x', 'y', 'amount'],
       title: a => `滚动 ${String(a['amount'] ?? '')}`,
       execute: async (args, exec) => {
-        const a = parse(z.object({ target: Target, x: z.number(), y: z.number(), amount: z.number().int() }), args)
+        const a = parse(z.object({ target: Target, x: z.number(), y: z.number(), amount: z.number().int(), real_input: Real }), args)
         // Wheel notches: positive = down the page, which is a negative wheel delta.
-        return act(exec, a.target, frame => deps.screens.scroll(frame, a.x, a.y, -a.amount))
+        return act(exec, a.target, a.real_input, (frame, real) => deps.screens.scroll(frame, a.x, a.y, -a.amount, real))
       },
     }),
     tool({
       name: 'screen_key',
       description: '按键。桌面：enter、esc、tab、space、backspace、delete、方向键、f1–f12、字母数字，组合键用 +，例如 ctrl+a、alt+f4。模拟器：back、home、enter、esc、tab、方向键、menu、recent。',
-      properties: { target: TARGET, key: { type: 'string', description: '按键，例如 enter、esc、ctrl+a、back。' } },
+      properties: { target: TARGET, key: { type: 'string', description: '按键，例如 enter、esc、ctrl+a、back。' }, real_input: REAL_INPUT },
       required: ['target', 'key'],
       title: a => `按键 ${String(a['key'] ?? '')}`,
       execute: async (args, exec) => {
-        const a = parse(z.object({ target: Target, key: z.string().min(1).max(40) }), args)
-        return act(exec, a.target, frame => deps.screens.key(frame, a.key))
+        const a = parse(z.object({ target: Target, key: z.string().min(1).max(40), real_input: Real }), args)
+        return act(exec, a.target, a.real_input, (frame, real) => deps.screens.key(frame, a.key, real))
       },
     }),
     tool({
       name: 'screen_type',
       description: '在当前输入框里输入文字（先点一下输入框）。桌面支持中文；模拟器只能输入英文、数字和符号。不要输入密码。',
-      properties: { target: TARGET, text: { type: 'string', description: '要输入的文字。' } },
+      properties: { target: TARGET, text: { type: 'string', description: '要输入的文字。' }, real_input: REAL_INPUT },
       required: ['target', 'text'],
       title: () => '输入文字',
       execute: async (args, exec) => {
-        const a = parse(z.object({ target: Target, text: z.string().max(2000) }), args)
-        return act(exec, a.target, frame => deps.screens.type(frame, a.text))
+        const a = parse(z.object({ target: Target, text: z.string().max(2000), real_input: Real }), args)
+        return act(exec, a.target, a.real_input, (frame, real) => deps.screens.type(frame, a.text, real))
       },
     }),
     tool({
       name: 'window_list',
-      description: '列出桌面上可见的窗口（从最上面的开始：标题、进程和进程号、位置大小、在第几块屏幕、是不是对话框、有没有被挡住）和各块屏幕，用来找游戏或脚本的窗口和被挡住的报错框。在后台桌面运行的脚本，background 设为 true 列后台桌面里的窗口。',
+      description: '列出桌面上可见的窗口（从最上面的开始：标题、进程和进程号、位置大小、在第几块屏幕、是不是对话框、有没有被挡住）和各块屏幕，用来找游戏或脚本的窗口和被挡住的报错框。要操作其中一个窗口：游戏画面用 screen_tap 等（target=window，在后台进行，不占用用户的鼠标键盘，被挡住也可以），有按钮、输入框的普通程序用 cua（有这个工具时）。在后台桌面运行的脚本，background 设为 true 列后台桌面里的窗口。',
       properties: {
         filter: { type: 'string', description: '只看标题或进程名里含这段文字的。' },
         background: { type: 'boolean', description: '列后台桌面（Windows 子会话）里的窗口，而不是用户桌面上的。' },
@@ -298,7 +313,7 @@ export function screenTools(deps: ScreenToolDeps): ToolDefinition[] {
     }),
     tool({
       name: 'window_focus',
-      description: '把一个窗口切到最前面（例如游戏窗口被别的窗口挡住时）。需要桌面可以操作。后台桌面里的窗口 background 设为 true。',
+      description: '把一个窗口切到最前面，会占用用户的桌面：只有要用整个桌面（target=desktop、monitor）操作它时才需要；截图、后台操作（target=window）不用先切。需要桌面可以操作。后台桌面里的窗口 background 设为 true。',
       properties: {
         title: { type: 'string', description: '窗口标题里的一段文字。' },
         background: { type: 'boolean', description: '后台桌面（Windows 子会话）里的窗口。' },

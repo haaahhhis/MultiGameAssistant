@@ -485,7 +485,7 @@ function windowLines(windows: readonly RunWindow[]): string[] {
   const name = (s: RunWindow) => `「${s.window.title}」${s.window.dialog === true ? '（对话框）' : ''}${s.window.minimized ? '（最小化）' : s.covered ? '（被别的窗口挡住）' : ''}`
   const lines = [`这次运行在桌面上的窗口（从上到下）：${windows.slice(0, 12).map(name).join('、')}。`]
   if (windows.some(s => s.window.dialog === true)) lines.push('有对话框时多半就是报错或提示，先看清它写了什么。')
-  if (windows.some(s => s.window.minimized || s.covered)) lines.push('被挡住或最小化的窗口在桌面截图里看不到：用 screen_capture（target=window，window 填它的标题）单独截它；对 window 目标点击、按键或输入前会先把它切到最前。')
+  if (windows.some(s => s.window.minimized || s.covered)) lines.push('被挡住或最小化的窗口在桌面截图里看不到：用 screen_capture（target=window，window 填它的标题）单独截它；对 window 目标点击、按键或输入在后台进行，不用先把它切到最前；没有反应时再设 real_input=true（会切到最前，用真的鼠标键盘）。')
   return lines
 }
 

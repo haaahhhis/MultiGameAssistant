@@ -77,7 +77,7 @@ test('screens: the emulator through ADB, a window through the helper, in screens
 
   const window = await screens.capture('window', { window: '终末', signal: AbortSignal.timeout(5000) })
   assert.equal(window.frame.label, '窗口「终末地」')
-  await screens.tap(window.frame, 640, 360, { double: true })
+  await screens.tap(window.frame, 640, 360, { double: true, real: true })
   assert.deepEqual(calls.slice(-2), [{ op: 'focus', hwnd: 42 }, { op: 'click', x: 740, y: 410, button: 'left', double: true }])
   const desktop = await screens.capture('desktop', { signal: AbortSignal.timeout(5000) })
   assert.equal(desktop.frame.scale, 0.5)
@@ -321,10 +321,16 @@ test('starting to work on the person\'s desktop clears it first, as Win+D does; 
   const second = await run('screen_tap', { target: 'desktop', x: 10, y: 10 }, 'a')
   assert.deepEqual([second['ok'], second['cleared_desktop'], clicks(), minimized.length], [true, undefined, 1, 1], 'not cleared again while it works')
 
-  // A window keeps its place: everything else is minimized and the click goes on.
+  // A window is clicked in the background: nothing minimized, the real mouse not used.
   await run('screen_capture', { target: 'window', window: '终末' }, 'b')
-  const inWindow = await run('screen_tap', { target: 'window', x: 10, y: 10 }, 'b')
-  assert.deepEqual([inWindow['ok'], clicks(), minimized.at(-1)], [true, 2, [42]])
+  const behind = await run('screen_tap', { target: 'window', x: 10, y: 10 }, 'b')
+  assert.deepEqual([behind['ok'], behind['background'], behind['cleared_desktop'], clicks(), minimized.length], [true, true, undefined, 1, 1])
+  assert.deepEqual(calls.at(-1), { op: 'postClick', hwnd: 42, x: 110, y: 60, button: 'left', double: false })
+  assert.match(String(behind['next']), /没有反应.*real_input=true/)
+
+  // With the real mouse the window keeps its place: everything else is minimized and the click goes on.
+  const inWindow = await run('screen_tap', { target: 'window', x: 10, y: 10, real_input: true }, 'b')
+  assert.deepEqual([inWindow['ok'], inWindow['background'], clicks(), minimized.at(-1)], [true, undefined, 2, [42]])
 
   const focused = await run('window_focus', { title: '终末' }, 'c')
   assert.deepEqual([focused['window'], focused['cleared_desktop'], minimized.at(-1)], ['终末地', ['MultiGameAssistant', '记事本'], [42]])
@@ -448,20 +454,44 @@ test('screens: a click follows a window that moved since its screenshot; one clo
   const shot = await screens.capture('window', { window: '终末地', signal: AbortSignal.timeout(5000) })
   rect = { x: 400, y: 300, width: 1280, height: 720 }
   await screens.tap(shot.frame, 10, 10)
-  assert.deepEqual(calls.at(-1), { op: 'click', x: 410, y: 310, button: 'left', double: false }, 'where the window is now')
+  assert.deepEqual(calls.at(-1), { op: 'postClick', hwnd: 42, x: 410, y: 310, button: 'left', double: false }, 'where the window is now')
   rect = { x: 400, y: 300, width: 1600, height: 900 }
   await assert.rejects(screens.tap(shot.frame, 10, 10), /窗口「终末地」的大小变了（1280×720 → 1600×900）：先用 screen_capture 重新截图/)
   rect = undefined
   await assert.rejects(screens.swipe(shot.frame, 10, 10, 20, 20, 300), /已经关掉或最小化了/)
 })
 
-test('screens: keys and text into a window that would not take the focus are refused; a tap still goes', async () => {
+test('screens: one window is operated in the background, without the focus; a whole desktop with the real mouse', async () => {
+  const { win, calls } = fakeWin()
+  const screens = new Screens({ adb: () => undefined, win, maxEdge: () => 1280 })
+  const { frame } = await screens.capture('window', { window: '终末地', signal: AbortSignal.timeout(5000) })
+  calls.length = 0
+  await screens.tap(frame, 10, 10, { button: 'right' })
+  await screens.swipe(frame, 10, 10, 20, 30, 300)
+  await screens.scroll(frame, 10, 10, -3)
+  await screens.key(frame, 'ctrl+a')
+  await screens.type(frame, '你好')
+  assert.deepEqual(calls, [
+    { op: 'postClick', hwnd: 42, x: 110, y: 60, button: 'right', double: false },
+    { op: 'postDrag', hwnd: 42, x1: 110, y1: 60, x2: 120, y2: 80, ms: 300 },
+    { op: 'postScroll', hwnd: 42, x: 110, y: 60, notches: -3 },
+    { op: 'postKeys', hwnd: 42, keys: 'ctrl+a' },
+    { op: 'postType', hwnd: 42, text: '你好' },
+  ])
+  const desktop = (await screens.capture('desktop', { signal: AbortSignal.timeout(5000) })).frame
+  calls.length = 0
+  await screens.tap(desktop, 10, 10)
+  await screens.key(desktop, 'esc')
+  assert.deepEqual(calls.map(c => c['op']), ['click', 'keys'])
+})
+
+test('screens: with the real keyboard, keys and text into a window that would not take the focus are refused; a tap still goes', async () => {
   const { win, calls } = fakeWin({ focused: false })
   const screens = new Screens({ adb: () => undefined, win, maxEdge: () => 1280 })
   const shot = await screens.capture('window', { window: '终末地', signal: AbortSignal.timeout(5000) })
-  await assert.rejects(screens.key(shot.frame, 'enter'), /没能把窗口「终末地」切到最前/)
-  await assert.rejects(screens.type(shot.frame, 'ok'), /没能把窗口「终末地」切到最前/)
-  await screens.tap(shot.frame, 10, 10)
+  await assert.rejects(screens.key(shot.frame, 'enter', true), /没能把窗口「终末地」切到最前/)
+  await assert.rejects(screens.type(shot.frame, 'ok', true), /没能把窗口「终末地」切到最前/)
+  await screens.tap(shot.frame, 10, 10, { real: true })
   assert.equal(calls.at(-1)?.['op'], 'click')
   assert.equal(calls.filter(c => c['op'] === 'keys' || c['op'] === 'type').length, 0)
 })

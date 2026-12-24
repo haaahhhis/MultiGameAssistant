@@ -11,7 +11,7 @@ description: 用 cua（run_code 或 cua_run_code 里）操作电脑上的程序�
 
 1. 有工具能做的用工具：改脚本配置用 `script_config_set`，运行、停止脚本用 `script_run` / `script_stop`，装脚本用 `script_install`。其次是命令行、改文件。
 2. 只有点界面才行时用 cua：启动器、安装程序、脚本自己的设置窗口。
-3. 游戏画面、模拟器没有控件，用 `screen_capture` 看、`screen_tap` 等操作。后台桌面里的窗口 cua 看不到。
+3. 游戏画面、模拟器没有控件，用 `screen_capture` 看、`screen_tap` 等操作（target=window 也在后台，不占用鼠标键盘）。后台桌面里的窗口 cua 看不到。
 4. 网页用 web_fetch 或内置浏览器（`browser_*`）。只有用户要你在他自己开着的浏览器里做（例如 Chrome 里已经登录的页面）时才用 cua：只动他说的那个页面，别的窗口和标签页不看、不动、不关。
 5. 不要用命令或脚本去找窗口、读窗口内容、模拟按键鼠标、移动窗口：这些都用 cua。
 
@@ -24,7 +24,7 @@ description: 用 cua（run_code 或 cua_run_code 里）操作电脑上的程序�
 - `app.activate()` 会抢走用户的焦点：后台办法都试过不行、而且任务写明可以时才用；不能就停下来，写进结论。
 - 不用系统鼠标键盘（`useSystemInput`）。
 - 用户正在用的窗口只看不动：不输入、不关闭、不移动。用户改过、关掉、撤销的，不要改回去。
-- `scroll`、`typeText`、`paste` 在 Windows 上用的是用户真的鼠标键盘（`paste` 还会改掉剪贴板）：填内容用 `setValue`；要看下面的内容先读整个窗口（没显示出来的也常常读得到），不急着滚动。
+- `scroll` 用的是用户真的鼠标，`paste` 会改掉用户的剪贴板：填内容用 `setValue`，不行再点一下输入框用 `typeText`（都在后台）；要看下面的内容先读整个窗口（没显示出来的也常常读得到），列表要滚动先试 `performAction` 的 `Scroll.SetScrollPercent`（在后台；网页里不一定有用）。
 - 按下（`sendKeyEvent`、`toggleMouse` 的 down）之后一定要松开（up）。
 
 ## 一步一看
@@ -37,6 +37,7 @@ description: 用 cua（run_code 或 cua_run_code 里）操作电脑上的程序�
 
 - `STALE_SNAPSHOT`：重新读内容，用新的元素编号。
 - `WINDOW_CHANGED`、`SCREENSHOT_REQUIRED`：重新读或重新截图再做。
+- `screenshot` 每次都报 `WINDOW_CHANGED: The window size changed during capture`：Windows 10 上带普通边框的窗口都会这样，不用再试。读文字，按元素操作；一定要看画面、又有 `screen_capture` 时用它（target=window），再用 `screen_tap`（target=window，也在后台）按那张图的坐标点。
 - `FOREGROUND_REQUIRED`：先找能在后台做的控件操作；没有就停下来，写明这一步要用户自己做。
 - `USER_ACTIVE`：用户正在用电脑，这一步没有做；先做别的，或等一会儿再试一次。
 - 「桌面正被…使用」：脚本或别的操作占着桌面，等它结束，不要绕过去。

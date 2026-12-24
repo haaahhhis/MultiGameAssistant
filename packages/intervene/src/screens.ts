@@ -89,6 +89,14 @@ export interface Shot {
   readonly frame: Frame
 }
 
+/**
+ * Whether an action is given to the window itself: one window of the person's own desktop, unless the real
+ * mouse and keyboard are asked for (`real`). The background desktop has a pointer and a keyboard of its own.
+ */
+export function inBackground(frame: Pick<Frame, 'target' | 'hwnd'>, real?: boolean): boolean {
+  return frame.target === 'window' && frame.hwnd !== undefined && real !== true
+}
+
 /** Device coordinates for a point in the screenshot. @throws Error when it lies outside the image. */
 export function toDevice(frame: Frame, x: number, y: number): { x: number; y: number } {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > frame.width || y > frame.height) {
@@ -319,7 +327,7 @@ export class Screens {
     return rect.x === frame.originX && rect.y === frame.originY ? frame : { ...frame, originX: rect.x, originY: rect.y }
   }
 
-  async tap(frame: Frame, x: number, y: number, options: { button?: 'left' | 'right'; double?: boolean } = {}): Promise<void> {
+  async tap(frame: Frame, x: number, y: number, options: { button?: 'left' | 'right'; double?: boolean; real?: boolean } = {}): Promise<void> {
     frame = await this.#now(frame)
     const at = toDevice(frame, x, y)
     if (frame.target === 'emulator') {
@@ -327,21 +335,25 @@ export class Screens {
       if (options.double === true) await this.#shell(frame, ['input', 'tap', String(at.x), String(at.y)])
       return
     }
+    const click = { x: at.x, y: at.y, button: options.button ?? 'left', double: options.double === true }
+    if (inBackground(frame, options.real)) return void await this.#main.call('postClick', { hwnd: frame.hwnd, ...click })
     await this.#focusFor(frame, false)
-    await this.#win(deskOf(frame.target)).call('click', { x: at.x, y: at.y, button: options.button ?? 'left', double: options.double === true })
+    await this.#win(deskOf(frame.target)).call('click', click)
   }
 
-  async swipe(frame: Frame, x1: number, y1: number, x2: number, y2: number, ms: number): Promise<void> {
+  async swipe(frame: Frame, x1: number, y1: number, x2: number, y2: number, ms: number, real?: boolean): Promise<void> {
     frame = await this.#now(frame)
     const a = toDevice(frame, x1, y1)
     const b = toDevice(frame, x2, y2)
     const duration = Math.max(50, Math.min(5000, Math.round(ms)))
     if (frame.target === 'emulator') return void await this.#shell(frame, ['input', 'swipe', String(a.x), String(a.y), String(b.x), String(b.y), String(duration)])
+    const drag = { x1: a.x, y1: a.y, x2: b.x, y2: b.y, ms: duration }
+    if (inBackground(frame, real)) return void await this.#main.call('postDrag', { hwnd: frame.hwnd, ...drag }, duration + 10_000)
     await this.#focusFor(frame, false)
-    await this.#win(deskOf(frame.target)).call('drag', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, ms: duration }, duration + 10_000)
+    await this.#win(deskOf(frame.target)).call('drag', drag, duration + 10_000)
   }
 
-  async scroll(frame: Frame, x: number, y: number, notches: number): Promise<void> {
+  async scroll(frame: Frame, x: number, y: number, notches: number, real?: boolean): Promise<void> {
     frame = await this.#now(frame)
     const at = toDevice(frame, x, y)
     if (frame.target === 'emulator') {
@@ -349,25 +361,30 @@ export class Screens {
       const dy = Math.round(-notches * 120 / frame.scale)
       return void await this.#shell(frame, ['input', 'swipe', String(at.x), String(at.y), String(at.x), String(Math.max(0, at.y + dy)), '300'])
     }
-    await this.#win(deskOf(frame.target)).call('scroll', { x: at.x, y: at.y, notches: Math.round(notches) })
+    const scroll = { x: at.x, y: at.y, notches: Math.round(notches) }
+    if (inBackground(frame, real)) return void await this.#main.call('postScroll', { hwnd: frame.hwnd, ...scroll })
+    await this.#focusFor(frame, false)
+    await this.#win(deskOf(frame.target)).call('scroll', scroll)
   }
 
-  async key(frame: Frame, key: string): Promise<void> {
+  async key(frame: Frame, key: string, real?: boolean): Promise<void> {
     if (frame.target === 'emulator') {
       const code = ANDROID_KEYS[key.trim().toLowerCase()]
       if (code === undefined) throw new Error(`模拟器上能按的键：${Object.keys(ANDROID_KEYS).join('、')}`)
       return void await this.#shell(frame, ['input', 'keyevent', String(code)])
     }
+    if (inBackground(frame, real)) return void await this.#main.call('postKeys', { hwnd: frame.hwnd, keys: key })
     await this.#focusFor(frame, true)
     await this.#win(deskOf(frame.target)).call('keys', { keys: key })
   }
 
-  async type(frame: Frame, text: string): Promise<void> {
+  async type(frame: Frame, text: string, real?: boolean): Promise<void> {
     if (frame.target === 'emulator') {
       if (!/^[\x20-\x7e]*$/.test(text)) throw new Error('模拟器里只能直接输入英文、数字和符号；中文请让用户输入，或点选候选项')
       // `input text` takes %s for spaces; quote everything else for the device shell.
       return void await this.#shell(frame, ['input', 'text', `'${text.replace(/ /g, '%s').replace(/'/g, `'\\''`)}'`])
     }
+    if (inBackground(frame, real)) return void await this.#main.call('postType', { hwnd: frame.hwnd, text }, 10_000 + text.length * 40)
     await this.#focusFor(frame, true)
     await this.#win(deskOf(frame.target)).call('type', { text })
   }
